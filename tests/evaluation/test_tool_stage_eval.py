@@ -220,3 +220,40 @@ def test_warm_loads_local_models_once(monkeypatch):
     se.warm(cfg, "chat")
     se.warm(cfg, "tools_base")
     assert seen == [("q", "org/repo")]
+
+
+def test_stage_input_matches_real_turn(conn, tmp_path):
+    """같은 대화·말에서 _stage_turn과 실제 턴(backend/assistant.py turn)이 도구 단계 게이트웨이에 넘기는
+    system·messages·tools가 같다 — _stage_turn이 _turn 앞부분을 따라 쓰므로 어긋나면 여기서 걸린다"""
+    from backend import assistant
+    from evaluation.assistant import PART, scenario_db
+
+    kw = _kw(conn, tmp_path)
+    real_gw = ScriptedGateway([[PATIENT, DONE], [DRAFT, DONE]], replies=[A_ROW["turns"][0]])
+    real = scenario_db(tmp_path, kw["app_db"], kw["source_db"])
+    try:
+        first = assistant.turn(
+            real, real_gw, assistant.NO_INDEX_SEARCHER, CLINIC,
+            conversation_id=None, text=SC["turns"][0]["user"], part=PART,
+        )  # fmt: skip
+        assistant.turn(
+            real, real_gw, assistant.NO_INDEX_SEARCHER, CLINIC,
+            conversation_id=first["conversation_id"], text=SC["turns"][1]["user"], part=PART,
+        )  # fmt: skip
+    finally:
+        real.close()
+    a_row = {**A_ROW, "turns": [{"text": first["text"], "cards": first["cards"]}, {}]}
+    stage_gw = ScriptedGateway([[DRAFT, DONE]])
+    sub = tmp_path / "stage"
+    sub.mkdir()
+    staged = scenario_db(sub, kw["app_db"], kw["source_db"])
+    try:
+        cid = se._seed(staged, SC, a_row, 1)
+        se._stage_turn(staged, stage_gw, "tools_base", CLINIC, cid, SC["turns"][1]["user"])
+    finally:
+        staged.close()
+    want = [c for c in real_gw.captured if c["turn"] == 1][0]
+    got = stage_gw.captured[0]
+    assert {k: got[k] for k in ("system", "messages", "tools")} == {
+        k: want[k] for k in ("system", "messages", "tools")
+    }
