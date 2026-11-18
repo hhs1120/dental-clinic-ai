@@ -91,3 +91,20 @@ def test_pick_rows_in_valid_order_with_pred(tmp_path):
     rows = [{"id": "a"}, {"id": "b"}, {"id": "c"}]
     assert [r["id"] for r in cv.pick(rows, {"c": {}, "a": {}}, 5)] == ["a", "c"]
     assert [r["id"] for r in cv.pick(rows, {"a": {}, "b": {}, "c": {}}, 2)] == ["a", "b"]
+
+
+def test_main_fails_when_no_row_to_compare(tmp_path, monkeypatch, capsys):
+    """노트북 예측과 valid id가 하나도 안 겹치면 맞춰 볼 줄이 0 — 통과(0)가 아니라 실패로, 변환도 하지 않는다"""
+    merged = _merged(tmp_path)
+    pred = merged.parent / "valid_pred.jsonl"
+    pred.write_text(json.dumps({"id": "other", "text": CALL}) + "\n")
+    valid = tmp_path / "grpo_valid.jsonl"
+    valid.write_text(json.dumps({"id": "v1", "prompt": [], "tools": []}) + "\n")
+    monkeypatch.setattr(cv, "VALID", valid)
+
+    def never(*a, **kw):
+        raise AssertionError("맞춰 볼 줄이 없으면 변환하지 않는다")
+
+    monkeypatch.setattr(cv, "convert", never)
+    assert cv.main([str(merged), "2b-sft"]) == 1
+    assert "0건" in capsys.readouterr().out

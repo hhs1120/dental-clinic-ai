@@ -9,7 +9,7 @@
   호출(WRONG_SUFFIX — 등록 이름 어디에도 들지 않는 말)을 넣는다. 틀린 호출 예(train False)는 SFT·GRPO 목표에서 빼고,
   다음 예의 prior_calls에 실패한 호출로 남는다
 - 대본의 학습 목표 호출이 실제 도구에서 실패한 변형(정답 계산과 도구가 어긋난 뼈대)도 버리고 센다
-- 분할: 뼈대 VALID_SHARE(최소 1개)가 valid — 같은 뼈대의 변형은 한쪽에만
+- 분할: 뼈대 VALID_SHARE(최소 1개)가 valid — 같은 뼈대의 변형은 한쪽에만. 버린 뒤 어느 쪽이든 비면 쓰지 않고 실패
 - SFT 줄 {id, messages: to_qwen 메시지 + 목표 assistant 메시지(tool_calls), tools}, GRPO 줄 {id, prompt: to_qwen 메시지,
   tools, gold_turn, prior_calls}(같은 순서 — 목표는 같은 줄 SFT의 마지막 메시지). id = <시나리오 id>:<예 번호>.
   prior_calls의 ok는 capture가 실제 도구 결과로 채운 것
@@ -231,6 +231,11 @@ def write(out: dict, data: Path, train_json: Path) -> None:
     )
 
 
+def empty_sides(out: dict) -> list[str]:
+    """버린 뒤 빈 쪽 — ["sft valid", …]. 하나라도 있으면 쓰지 않는다(빈 valid면 노트북 확인·convert 맞춰 보기가 0건)"""
+    return [f"{k} {s}" for s in ("train", "valid") for k in ("sft", "grpo") if not out[k][s]]
+
+
 def _spread(xs: list[int]) -> str:
     if not xs:
         return "없음"
@@ -263,6 +268,12 @@ def main(argv=None) -> int:
         print("지금 뼈대와 맞는 말투 캐시 줄이 없음 — 뼈대를 다시 뽑았으면 phrasing export부터")
         return 1
     out = build(skeletons, cache, seed=sks._seed(), **kw)
+    if empty := empty_sides(out):
+        print(
+            f"버린 뒤 빈 쪽 {', '.join(empty)} — 쓰지 않음. 버린 수:",
+            dict(out["dropped"].most_common()),
+        )
+        return 1
     train_json = p["assistant_scenarios"].with_name("assistant_train.json")
     write(out, DATA, train_json)
     n = {k: {s: len(out[k][s]) for s in ("train", "valid")} for k in ("sft", "grpo")}

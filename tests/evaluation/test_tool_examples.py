@@ -275,3 +275,39 @@ def test_current_entries_match_hashes_not_attempt(conn, tmp_path):
     assert got[sk["id"]]["cards"] == [t["cards"] for t in x["checks"]["turns"]]
     ph.write_jsonl(cache, [line(2, "old", "옛 뼈대")])
     assert ex.current_entries([sk], cache, conn, **kw) == {}
+
+
+def test_empty_sides(made):
+    """버린 뒤 SFT·GRPO의 train·valid 어느 쪽이든 비면 이름을 돌려준다"""
+    assert ex.empty_sides(made) == []
+    empty = {k: {"train": [], "valid": made[k]["valid"]} for k in ("sft", "grpo")}
+    assert ex.empty_sides(empty) == ["sft train", "grpo train"]
+
+
+def test_cli_fails_when_a_side_is_empty(tmp_path, capsys, monkeypatch):
+    """버린 뒤 valid(또는 train)가 비면 파일을 쓰지 않고 실패 — 노트북이 빈 valid로 확인을 건너뛰지 않게"""
+    from collections import Counter
+
+    sk = tmp_path / "skeletons.json"
+    sk.write_text("[]", encoding="utf-8")
+    cache = tmp_path / "cache.jsonl"
+    cache.write_text(json.dumps({"status": "ok"}) + "\n", encoding="utf-8")
+    monkeypatch.setattr(ex, "SKELETONS", sk)
+    monkeypatch.setattr(ex, "CACHE", cache)
+    paths = {"app": tmp_path / "a", "source": tmp_path / "s"}
+    monkeypatch.setattr(ex, "output_paths", lambda: paths)
+    monkeypatch.setattr(ex, "load_clinic", lambda: CLINIC)
+    monkeypatch.setattr(ex, "gold_conn", lambda *a: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(ex, "current_entries", lambda *a, **kw: {"tr-001": {}})
+    rows = {"train": [{"id": "x"}], "valid": []}
+    got = {"sft": rows, "grpo": rows, "scenarios": [], "dropped": Counter({"정답 호출 실패": 3})}
+    monkeypatch.setattr(ex, "build", lambda *a, **kw: got)
+    monkeypatch.setattr(ex.sks, "_seed", lambda: 7)
+
+    def never(*a):
+        raise AssertionError("빈 쪽이 있으면 쓰지 않는다")
+
+    monkeypatch.setattr(ex, "write", never)
+    assert ex.main(["build"]) == 1
+    out = capsys.readouterr().out
+    assert "sft valid" in out and "정답 호출 실패" in out

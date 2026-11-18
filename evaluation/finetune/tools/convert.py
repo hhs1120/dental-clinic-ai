@@ -7,7 +7,8 @@
   MODEL_TYPES로 바꾼다(mlx-lm qwen3_5는 text_config가 없으면 평평한 config를 글 config로 읽는다)
 - 변환 뒤 valid 앞 N건(grpo_valid.jsonl 순서, 노트북 예측이 있는 것)을 게이트웨이 로컬 갈래 생성(shared.llm._mlx_generate —
   같은 채팅 템플릿·생각 끔·탐욕 디코딩)으로 다시 내 노트북 예측(valid_pred.jsonl, 기본은 merged/ 옆)과 글·첫 호출이 같은지
-  출력한다. GPU(fp16·4비트)와 MLX(bf16)의 수치 차이로 글이 갈릴 수 있어 첫 호출을 따로 본다
+  출력한다. GPU(fp16·4비트)와 MLX(bf16)의 수치 차이로 글이 갈릴 수 있어 첫 호출을 따로 본다. 맞춰 볼 줄이 0건이면
+  변환하지 않고 실패
 - mlx_lm은 import하지 않고 하위 프로세스로 부른다(mlx_lm import는 게이트웨이 mlx 갈래 안에서만)
 
   uv run --group finetune python -m evaluation.finetune.tools.convert <merged_dir> <name> [--pred <jsonl>] [--n 5]
@@ -125,6 +126,11 @@ def main(argv=None) -> int:
             f"{VALID} 없음 — python -m evaluation.finetune.tools.examples build 먼저(노트북에 올린 것과 같은 파일)"
         )
         return 1
+    preds = {p["id"]: p for p in _read_jsonl(pred)}
+    rows = pick(_read_jsonl(VALID), preds, args.n)
+    if not rows:  # 맞춰 볼 줄이 없으면 변환을 확인할 수 없다 — 통과로 치지 않는다
+        print(f"맞춰 볼 줄 0건 — {pred}의 id가 {VALID}에 없다(노트북에 올린 것과 같은 valid인지)")
+        return 1
     try:
         out = convert(args.merged, args.name)
     except (FileNotFoundError, FileExistsError) as e:
@@ -135,8 +141,6 @@ def main(argv=None) -> int:
     from shared.llm import _mlx_generate
 
     cfg = {"base": str(out)}
-    preds = {p["id"]: p for p in _read_jsonl(pred)}
-    rows = pick(_read_jsonl(VALID), preds, args.n)
     diffs = compare(
         rows, preds, lambda r: _mlx_generate(args.name, cfg, r["prompt"], tools=r["tools"]).text
     )
