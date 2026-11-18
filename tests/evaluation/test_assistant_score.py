@@ -10,7 +10,7 @@ from datetime import date
 import pytest
 
 from evaluation import assistant as ev
-from evaluation.assistant_score import score_call, score_run, score_turn
+from evaluation.assistant_score import score_call, score_run, score_step, score_turn
 from shared.llm import JsonlLog
 from tests.backend.test_assistant import DONE, Turns, reply
 from tests.backend.test_emr_bridge import CLINIC, conn, src
@@ -273,3 +273,42 @@ def test_run_version_includes_tools_version(monkeypatch):
     a = ev.current_version()
     monkeypatch.setattr(ev.assistant_tools, "TOOLS_VERSION", "v99")
     assert ev.current_version() != a and ev.current_version().endswith("/v99")
+
+
+G = {"tools": ["unbooked_requests", "free_slots"], "args": {"date": "2026-12-04"}, "end": None}
+
+
+def test_remaining_tool_scores_like_score_call():
+    prior = [{"name": "unbooked_requests", "args": {}, "ok": True}]
+    r = score_step(G, prior, {"name": "free_slots", "args": {"date": "2026-12-04"}})
+    assert r == {"tool_ok": True, "args_ok": True, "reward": 1.5}
+
+
+def test_already_called_tool_is_not_remaining():
+    prior = [{"name": "unbooked_requests", "args": {}, "ok": True}]
+    assert score_step(G, prior, {"name": "unbooked_requests", "args": {"x": 1}})["reward"] == 0.0
+
+
+def test_exact_repeat_is_penalized():
+    prior = [{"name": "free_slots", "args": {"date": "2026-12-04"}, "ok": False}]
+    assert (
+        score_step(G, prior, {"name": "free_slots", "args": {"date": "2026-12-04"}})["reward"]
+        == -0.5
+    )
+
+
+def test_done_when_nothing_remains():
+    prior = [{"name": t, "args": {}, "ok": True} for t in G["tools"]]
+    assert score_step(G, prior, {"name": "done_tools", "args": {}})["reward"] == 1.5
+
+
+def test_done_too_early_scores_zero():
+    assert score_step(G, [], {"name": "done_tools", "args": {}})["reward"] == 0.0
+
+
+def test_unexpected_draft_still_minus_one():
+    assert score_step(G, [], {"name": "draft_appointment", "args": {}})["reward"] == -1.0
+
+
+def test_format_failure():
+    assert score_step(G, [], None)["reward"] == -0.5
