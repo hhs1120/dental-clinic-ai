@@ -211,3 +211,44 @@ def test_saturday_draft_never_pm(rich):
             for c in t["calls"]:
                 if "draft" in c and date.fromisoformat(c["draft"]["date"]).weekday() == 5:
                     assert "pm" not in c["when"], s["id"]
+
+
+def test_balance_appends_without_touching_base(rich):
+    """균형 뼈대는 기존 뼈대 뒤에 덧붙는다 — 같은 seed로 앞 뼈대는 그대로, id는 이어서, 같은 입력이면 같은 결과"""
+    base = sk.skeletons(rich, CLINIC, n=40, seed=3)
+    more = sk.balance(rich, CLINIC, base, seed=3)
+    assert sk.skeletons(rich, CLINIC, n=40, seed=3) == base
+    assert more and more == sk.balance(rich, CLINIC, base, seed=3)
+    ids = [x["id"] for x in base + more]
+    assert ids == [f"tr-{i:03d}" for i in range(1, len(ids) + 1)]
+    assert more != sk.balance(rich, CLINIC, base, seed=4)
+
+
+def test_balance_lifts_every_tool_to_target(rich):
+    """도구마다 그 도구를 정답으로 부르는 뼈대 수가 기존 최대(목표)에 닿는다 — 못 닿은 도구는 shortfall에 실제 수"""
+    base = sk.skeletons(rich, CLINIC, n=40, seed=3)
+    before = sk.tool_counts(base)
+    target = max(before.values())
+    short = {}
+    more = sk.balance(rich, CLINIC, base, seed=3, shortfall=short)
+    after = sk.tool_counts(base + more)
+    assert min(before.values()) < target  # 균형 전에는 모자란 도구가 있다
+    for tool in sk.BALANCE:
+        assert after[tool] >= target or short.get(tool) == after[tool], (tool, after, short)
+    # 손으로 만든 source에 재료가 있는 도구는 닿고, 통화·청구 항목·일계표 재료가 없는 도구는 shortfall에 남는다
+    assert {"query_schedule", "ask_records", "query_claims", "prep_rows", "free_slots"} <= {
+        t for t in sk.BALANCE if after[t] >= target
+    }
+    assert {"find_calls", "unbooked_requests", "missed_patients", "recon_days"} <= set(short)
+    built = sk.build_skeletons(rich, CLINIC, more)
+    assert len(built) == len(more)
+    taken = _taken()
+    for s in built:  # 격리·토요일 pm 금지는 기존 뼈대와 같다
+        assert not scenario_keys(s)["patient"] & taken["patient"], s["id"]
+    texts = sk.dev_test_texts()
+    assert not [x for s in more for x in s["seeds"] if sk.similar(x, texts)]
+    for s in more:
+        for t in s["plan"][2:]:
+            for c in t["calls"]:
+                if "draft" in c and date.fromisoformat(c["draft"]["date"]).weekday() == 5:
+                    assert "pm" not in c["when"], s["id"]

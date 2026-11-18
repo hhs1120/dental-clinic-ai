@@ -12,7 +12,11 @@ evaluation/assistant_scenarios.py build가 그대로 계산한다(문장은 다�
 - 받아들이는 흠(§5.1): 옮긴 기준일 뒤의 통화·예약이 데이터에 이미 있어 미예약 목록이 드물다(뒤에 예약이 잡힘). 일계표
   불일치는 dev·test 달(2026-08~11)에만 있어 train recon_days 턴은 "불일치 없음" 달 — build에 EMPTY_OK로 빈 결과를 받는다
 
-  python -m evaluation.finetune.tools.skeletons [--n 200]   # data/skeletons.json(커밋 안 함) + 유형·버린 수
+- 도구별 균형(§5.1 규모): 기존 뼈대 뒤에 BALANCE_STAGE 난수로 균형 뼈대를 덧붙인다(balance) — 앞 n개는 그대로라
+  말투 캐시가 그대로 맞는다
+
+  python -m evaluation.finetune.tools.skeletons [--n 200] [--no-balance]
+      # data/skeletons.json(커밋 안 함) + 유형·도구별 뼈대 수(균형 전·후)·버린 수
 """
 
 import argparse
@@ -46,6 +50,24 @@ SIMILAR = 0.85
 # 빈 결과("불일치 없음")도 정답 — 불일치는 dev·test 달에만 있다
 EMPTY_OK = frozenset({"recon_days"})
 MAX_TRIES = 30  # 뼈대 자리 하나에 기준일·값을 바꿔 다시 뽑는 횟수
+BALANCE_STAGE = "tool_train_balance"  # 균형 뼈대 난수 단계 이름(기존 STAGE 뼈대는 그대로)
+DRAFT = "draft_appointment"  # 초안(D) 호출의 도구 이름
+# 균형(§5.1 규모): 도구마다 그 도구를 주인공으로 부르는 (유형, 갈래) — GENERATORS·LOOKUPS 그대로. done_tools는 턴
+# 끝이라 세지 않고, 초안은 기존 최대라 넣지 않는다
+BALANCE = {
+    "missed_patients": (("lookup", "missed"),),
+    "query_schedule": (("lookup", "schedule"),),
+    "query_charts": (("lookup", "claims_status"),),
+    "recon_days": (("lookup", "recon"),),
+    "claim_items": (("lookup", "claims"), ("reference", None)),
+    "prep_rows": (("lookup", "prep"), ("reference", None), ("refuse", "write")),
+    "query_claims": (("lookup", "claims_status"), ("reference", None)),
+    "ask_records": (("delegate", None),),
+    "find_calls": (("lookup", "calls"), ("lookup", "patient_calls"), ("reference", None)),
+    "unbooked_requests": (("booking", None), ("refuse", "closed"), ("reference", None)),
+    "free_slots": (("booking", None), ("refuse", "closed")),
+    "query_patient": (("lookup", "patient_calls"), ("reference", None), ("refuse", "write")),
+}
 OUT = Path(__file__).parent / "data" / "skeletons.json"
 
 WEEKDAYS = "월화수목금토일"
@@ -926,36 +948,99 @@ def skeletons(
     for type_, forced in _slots(n, rng):
         for _ in range(MAX_TRIES):
             cx = _Cx(conn, clinic, next(days), rng, taken, procs)
-            turns = GENERATORS[type_](cx, forced)
-            if not turns:
-                rejects["값 없음"] += 1
-                continue
-            if any(similar(t["user"], texts) for t, _m in turns):
-                rejects["dev·test 문장과 닮음"] += 1
-                continue
-            plan = S("train", type_, *(t for t, _m in turns))
-            try:
-                [built] = build(conn, cx.clinic, [plan], EMPTY_OK)
-            except ValueError as e:
-                rejects[f"정답 불성립: {str(e).split(':')[1].strip()[:30]}"] += 1
-                continue
-            if why := _isolation(built, taken):
-                rejects[why] += 1
-                continue
-            out.append(
-                {
-                    "id": f"tr-{len(out) + 1:03d}",
-                    "type": type_,
-                    "today": cx.iso(cx.today),
-                    "plan": plan,
-                    "seeds": [t["user"] for t, _m in turns],
-                    "must": [m for _t, m in turns],
-                    "tags": sorted(cx.tags),
-                }
-            )
-            break
+            if got := _attempt(conn, cx, type_, forced, taken, texts, rejects):
+                out.append({"id": f"tr-{len(out) + 1:03d}", **got})
+                break
         else:
             rejects[f"자리 못 채움({type_})"] += 1
+    return out
+
+
+def _attempt(conn, cx: _Cx, type_: str, forced, taken: dict, texts, rejects: Counter, tool=None):
+    """기준일 하나로 뼈대 하나(id 없음) — 값 없음·dev·test 문장과 닮음·정답 불성립·격리·(tool이 있으면) 그 도구를
+    부르지 않음이면 rejects에 세고 None"""
+    turns = GENERATORS[type_](cx, forced)
+    if not turns:
+        rejects["값 없음"] += 1
+        return None
+    if any(similar(t["user"], texts) for t, _m in turns):
+        rejects["dev·test 문장과 닮음"] += 1
+        return None
+    plan = S("train", type_, *(t for t, _m in turns))
+    if tool and tool not in plan_tools(plan):
+        rejects["주인공 도구 없음"] += 1
+        return None
+    try:
+        [built] = build(conn, cx.clinic, [plan], EMPTY_OK)
+    except ValueError as e:
+        rejects[f"정답 불성립: {str(e).split(':')[1].strip()[:30]}"] += 1
+        return None
+    if why := _isolation(built, taken):
+        rejects[why] += 1
+        return None
+    return {
+        "type": type_,
+        "today": cx.iso(cx.today),
+        "plan": plan,
+        "seeds": [t["user"] for t, _m in turns],
+        "must": [m for _t, m in turns],
+        "tags": sorted(cx.tags),
+    }
+
+
+# ── 도구별 균형 ─────────────────────────────────────────────
+
+
+def plan_tools(plan) -> set[str]:
+    """뼈대가 정답으로 부르는 도구 이름 — 초안(D)은 draft_appointment"""
+    return {c.get("tool", DRAFT) for t in plan[2:] for c in t["calls"]}
+
+
+def tool_counts(sks: list[dict]) -> Counter:
+    """도구마다 그 도구를 정답으로 부르는 서로 다른 뼈대 수"""
+    return Counter(t for s in sks for t in plan_tools(s["plan"]))
+
+
+def balance(
+    conn,
+    clinic: Clinic,
+    base: list[dict],
+    *,
+    seed: int,
+    taken: dict | None = None,
+    texts: list[str] | None = None,
+    rejects: Counter | None = None,
+    shortfall: dict | None = None,
+) -> list[dict]:
+    """base(skeletons()) 뒤에 덧붙일 균형 뼈대 — 튜닝 설계 §5.1 규모. 목표 = base에서 가장 많은 도구의 뼈대 수.
+    목표에 못 미친 도구 중 가장 적은 것(같으면 이름순)을 주인공으로 BALANCE의 (유형, 갈래) 하나를 골라 그 도구를
+    부르는 뼈대를 뽑는다 — 기준일·검사는 skeletons()와 같고 난수는 BALANCE_STAGE로 따로(base는 그대로). 데이터가 적은
+    도구는 같은 환자·문장이 다른 기준일로 되풀이될 수 있다. 자리 하나를 MAX_TRIES 안에 못 채운 도구는 그만 뽑고
+    shortfall에 실제 수를 남긴다. id는 base 뒤 tr-NNN으로 잇는다"""
+    rng = random.Random(f"{seed}:{BALANCE_STAGE}")
+    taken = taken if taken is not None else taken_keys()
+    texts = texts if texts is not None else dev_test_texts()
+    rejects = rejects if rejects is not None else Counter()
+    counts = tool_counts(base)
+    target = max(counts.values(), default=0)
+    pool = base_dates(conn, clinic, taken["day"] | taken["month"], 10**6, rng)
+    if not pool:
+        return []
+    days, procs, out, stuck = itertools.cycle(pool), _procs(conn), [], set()
+    while low := [t for t in sorted(BALANCE) if counts[t] < target and t not in stuck]:
+        tool = min(low, key=lambda t: counts[t])
+        for _ in range(MAX_TRIES):
+            type_, forced = rng.choice(BALANCE[tool])
+            cx = _Cx(conn, clinic, next(days), rng, taken, procs)
+            if got := _attempt(conn, cx, type_, forced, taken, texts, rejects, tool):
+                out.append({"id": f"tr-{len(base) + len(out) + 1:03d}", **got})
+                counts.update(plan_tools(got["plan"]))
+                break
+        else:
+            stuck.add(tool)
+            rejects[f"균형 자리 못 채움({tool})"] += 1
+    if shortfall is not None:
+        shortfall.update({t: counts[t] for t in sorted(stuck)})
     return out
 
 
@@ -988,13 +1073,17 @@ def _seed() -> int:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--n", type=int, default=200)
+    p.add_argument("--no-balance", action="store_true", help="균형 뼈대를 덧붙이지 않는다")
     args = p.parse_args(argv)
     paths = output_paths()
     conn = gold_conn(paths["source"], paths["app"])
-    rejects, errors = Counter(), []
+    rejects, errors, short = Counter(), [], {}
     try:
         clinic = load_clinic()
         sks = skeletons(conn, clinic, n=args.n, seed=_seed(), rejects=rejects)
+        before = tool_counts(sks)
+        if not args.no_balance:
+            sks += balance(conn, clinic, sks, seed=_seed(), rejects=rejects, shortfall=short)
         built = {s["id"]: s for s in build_skeletons(conn, clinic, sks, errors)}
     finally:
         conn.close()
@@ -1012,6 +1101,11 @@ def main(argv=None) -> int:
         "기준일:",
         len({s["today"] for s in rows}),
     )
+    after = tool_counts(rows)
+    print(f"도구별 뼈대 수(균형 전 {args.n}개 → 후, 목표 {max(before.values(), default=0)}):")
+    print("  ", {t: f"{before[t]}→{after[t]}" for t, _k in after.most_common()})
+    if short:
+        print("목표에 못 닿은 도구(실제 수):", short)
     print(f"뽑다 버린 수 {sum(rejects.values())}:", dict(rejects.most_common()))
     print(f"정답 계산에서 버린 수 {len(errors)}", errors[:5])
     return 0
