@@ -818,6 +818,8 @@ def test_review_lookalikes_pass(command, monkeypatch):
         "make improve TASK=classify ITEM=has_todo",
         "uv run python -m evaluation.improve run --task classify --item has_todo",
         "uv run python -m evaluation.improve hard-check --a v2 --b v2-imp1",
+        "uv run --env-file .env python -m evaluation.finetune.tools.phrasing fill-api",
+        "uv run python -m evaluation.finetune.tools.stage_eval --alias chat --yes-paid",
         "uv run python backend/prep.py run",
         "python3 evaluation/prompt_gate.py --a v2 --b v3 --item purpose",
         "./backend/report.py",
@@ -837,6 +839,8 @@ def test_review_more_asks(command):
         "uv run python -m evaluation.claim_qa score --split dev",
         "uv run python -m evaluation.gold_audit audit",
         "uv run python -m evaluation.recon score --split dev",
+        "uv run python -m evaluation.finetune.tools.phrasing export",
+        "uv run python -m evaluation.finetune.tools.stage_eval --alias qwen-tools",
     ],
 )
 def test_review_free_evaluation_do_not_ask(command):
@@ -1082,7 +1086,7 @@ def test_ask_prompt_cuts_long_part():
 
 
 def test_every_paid_module_has_label():
-    assert set(guard.MODULE_LABELS) == set(guard.PAID_MODULES)
+    assert set(guard.MODULE_LABELS) == set(guard.PAID_MODULES) | set(guard.PAID_FLAG_MODULES)
 
 
 def test_ask_prompt_unparsable():

@@ -17,7 +17,8 @@ PreToolUse
   명령 출력으로 먹이는 SQL. -readonly·mode=ro는 통과. make data 같은 정식 명령은 통과
 - Bash 확인 창: 과금·되돌리기 어려운 명령은 사용자 승인 — main으로(HEAD·@는 현재 브랜치)·강제·--mirror·--all push
   (feat 브랜치 push와 PR 만들기는 그냥), PR 머지, CLAUDE.md "(과금)" 명령(make 대상·backend·evaluation 일괄 모듈과 그
-  스크립트 경로, 무료 모드 PLAN=·--plan·--stats·--help·-h는 제외 — 모듈 인자에서만), 모든 --split test 평가, 저장소 안 지우기(보호 경로 밖·worktree
+  스크립트 경로, 무료 모드 PLAN=·--plan·--stats·--help·-h는 제외 — 모듈 인자에서만. 기본이 무료인 stage_eval은
+  --yes-paid가 있을 때만), 모든 --split test 평가, 저장소 안 지우기(보호 경로 밖·worktree
   폴더 자체·필터로 거르는 find), xargs rm, git branch -D·stash drop·clear. 명령을 해석하지 못했는데 위험 단어가 있거나,
   검사 중 예외가 나거나, 훅 입력을 읽지 못하면 확인 창(Bash가 조용히 통과하지 않게)
 - Read·Grep 막기: .env(비밀) — Grep은 glob 인자도 본다. 값이 대화에 남지 않게
@@ -486,7 +487,10 @@ PAID_MODULES = {
     "evaluation.claim_check": {"sample", "run"}, "evaluation.claim_appeal": {"run"},
     "evaluation.input_trust": {"run"}, "evaluation.langgraph_recon": {"run"},
     "evaluation.improve": {"run", "hard-check"}, "evaluation.assistant": {"run"},
+    "evaluation.finetune.tools.phrasing": {"fill-api"},
 }  # fmt: skip
+# 기본은 무료(로컬)이고 플래그가 있을 때만 과금하는 모듈 — 모듈 → 과금 플래그
+PAID_FLAG_MODULES = {"evaluation.finetune.tools.stage_eval": "--yes-paid"}
 FREE_FLAGS = {"--plan", "--stats", "--help", "-h"}
 # 확인 창에 모듈 이름 대신 보일 말
 MODULE_LABELS = {
@@ -502,6 +506,8 @@ MODULE_LABELS = {
     "evaluation.claim_check": "청구 점검 평가", "evaluation.claim_appeal": "재심 사유서 초안 평가",
     "evaluation.input_trust": "입력 신뢰 경계 평가", "evaluation.langgraph_recon": "랭그래프 비교 실행",
     "evaluation.improve": "자동 개선(개선 에이전트·관문)", "evaluation.assistant": "AI 비서 시나리오 평가",
+    "evaluation.finetune.tools.phrasing": "툴콜링 학습 말투 생성",
+    "evaluation.finetune.tools.stage_eval": "툴콜링 도구 단계 채점(과금 별칭)",
 }  # fmt: skip
 PROMPT_PART_MAX = 80  # 확인 창의 "걸린 부분" 글자 수
 PAID_THEN = "LLM 호출 비용이 나간다"
@@ -906,9 +912,14 @@ def _ask_more(tokens: list[str], sub, cwd: Path) -> tuple[str, str, str] | None:
             free = " — 건수만 보려면 PLAN=1" if paid[0] == "nightly" else ""
             return ("과금", f"make {paid[0]}", PAID_THEN + free)
     module, args = _module(tokens)
-    if module in PAID_MODULES and not FREE_FLAGS & set(_module_args(args)):
-        subs = PAID_MODULES[module]
-        if subs is None or subs & set(args):
+    margs = _module_args(args)
+    if not FREE_FLAGS & set(margs):
+        subs = PAID_MODULES.get(module, set())
+        if (
+            subs is None
+            or subs & set(args)
+            or (module in PAID_FLAG_MODULES and PAID_FLAG_MODULES[module] in margs)
+        ):
             return (
                 "과금",
                 f"{MODULE_LABELS[module]}({module})",
