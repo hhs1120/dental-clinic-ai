@@ -100,9 +100,8 @@ def stage_scenario(
             conn = scenario_db(Path(tmp), app_db, source_db)
             try:
                 cid = _seed(conn, sc, a_row, k)
-                t0 = (
-                    time.monotonic()
-                )  # DB 만들기·앞 턴 넣기는 빼고 도구 단계만(A latency_ms와 같은 범위)
+                # DB 만들기·앞 턴 넣기는 빼고 도구 단계만(A latency_ms와 같은 범위)
+                t0 = time.monotonic()
                 try:
                     got = _stage_turn(conn, gw, alias, clinic, cid, gold_turn["user"])
                 except Exception as e:

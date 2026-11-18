@@ -66,9 +66,8 @@ LLM_DIR = Path(__file__).parent / "llm"
 VARIANTS = 4  # 뼈대 하나에 바꿔 쓰는 말투 수(§5.1 3~5)
 MIN_VARIANTS = 2  # 통과 변형이 이보다 적으면 작업 실패
 MAX_CARDS = 5  # 턴마다 답에 넣을 카드(결과에 나온 환자) 수
-CHUNK_SIZE = (
-    10  # 보조 에이전트 하나가 맡는 작업 수 — 작업 하나가 변형 VARIANTS개 × 턴이라 생성기보다 작게
-)
+# 보조 에이전트 하나가 맡는 작업 수 — 작업 하나가 변형 VARIANTS개 × 턴이라 생성기보다 작게
+CHUNK_SIZE = 10
 TYPE_NOTES = {  # 유형 설명(입력) — dev PLAN 유형(generator.verify ASSISTANT_TYPE_COUNTS)
     "booking": "예약 흐름 — 미예약·통화·환자를 조회한 뒤 한 환자의 예약 초안을 잡는다",
     "lookup": "조회 — 일정·통화·청구·준비표·미내원·일계표 같은 기록을 묻는다",

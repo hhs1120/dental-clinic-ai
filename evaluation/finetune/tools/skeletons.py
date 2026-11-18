@@ -37,27 +37,20 @@ from shared.clinic import Clinic, load_clinic
 
 STAGE = "tool_train"  # 난수 단계 이름
 TYPES = tuple(ASSISTANT_TYPE_COUNTS)
-BASE_MARGIN_DAYS = (
-    90  # 데이터 시작 뒤 이만큼은 기준일로 쓰지 않는다 — 리콜·청구·통화 이력이 쌓이게
-)
+# 데이터 시작 뒤 이만큼은 기준일로 쓰지 않는다 — 리콜·청구·통화 이력이 쌓이게
+BASE_MARGIN_DAYS = 90
 MIN_RARE = 5
 RARE = ("closed_day", "write_refuse", "pinned_day", "status_filter", "ref", "recover")
-SIMILAR = (
-    0.85  # 씨앗 문장과 dev·test 문장의 SequenceMatcher 비율이 이 이상이면 버린다(평가 문장 누수)
-)
-EMPTY_OK = frozenset(
-    {"recon_days"}
-)  # 빈 결과("불일치 없음")도 정답 — 불일치는 dev·test 달에만 있다
+# 씨앗 문장과 dev·test 문장의 SequenceMatcher 비율이 이 이상이면 버린다(평가 문장 누수)
+SIMILAR = 0.85
+# 빈 결과("불일치 없음")도 정답 — 불일치는 dev·test 달에만 있다
+EMPTY_OK = frozenset({"recon_days"})
 MAX_TRIES = 30  # 뼈대 자리 하나에 기준일·값을 바꿔 다시 뽑는 횟수
 OUT = Path(__file__).parent / "data" / "skeletons.json"
 
 WEEKDAYS = "월화수목금토일"
-ALT = (
-    "이번주",
-    "다음주",
-    "지난 주",
-    "지지난 주",
-)  # 허용 표현의 붙여 쓴·띄어 쓴 짝 — 씨앗 문장에는 안 쓴다
+# 허용 표현의 붙여 쓴·띄어 쓴 짝 — 씨앗 문장에는 안 쓴다
+ALT = ("이번주", "다음주", "지난 주", "지지난 주")
 ORDINAL = {1: "첫 번째", 2: "두 번째", 3: "세 번째"}
 ORDINAL_WORDS = {  # ref 턴 must["ordinal"] — 앞 목록 n번째를 가리키는 허용 표현
     1: ["첫 번째", "첫번째", "1번째", "맨 위", "맨위", "제일 위", "맨 앞", "첫 줄"],
