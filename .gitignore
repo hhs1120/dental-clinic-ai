@@ -41,3 +41,7 @@ evaluation/finetune/qwen/data/
 evaluation/finetune/qwen/adapters/
 # 툴콜링 튜닝 — train 뼈대·학습 예(재생성 가능)
 evaluation/finetune/tools/data/
+# 툴콜링 말투 LLM 작업 — 작업·결과·호출 기록은 일회용, 캐시(llm/cache.jsonl)는 커밋
+evaluation/finetune/tools/llm/jobs/
+evaluation/finetune/tools/llm/results/
+evaluation/finetune/tools/llm/calls.jsonl
