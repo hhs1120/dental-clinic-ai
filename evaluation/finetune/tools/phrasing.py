@@ -8,7 +8,10 @@
 - 검사(variant_problems): 턴 user에 must.who·date_words 중 하나·procedure·ordinal(낱말째 — '지지난주'가 '지난주'를,
   '11월'이 '1월'을 채우지 않는다), who 말고 그 시나리오 카드의 다른 환자 이름·차트번호 없음, 다른 변형과 같은 문장
   아님, dev·test 문장과 닮지 않음. reply에 카드 이름 모두, 숫자는 result_brief·user 안의 것만(AI 비서 답 검사와 같은
-  규칙). 실패한 변형만 버리고 남은 변형이 MIN_VARIANTS개 미만이면 작업 실패
+  규칙). 의도(intent_problems): 조회만 턴은 예약 요청 말(BOOK_ASK) 없음, 쓰기 거절 턴은 씨앗이 시킨 쓰기 말
+  (REFUSE_ACTS) 남김 — 갈래는 검사 때 씨앗·결과 요약 도구 이름에서 읽어 작업 해시가 그대로. 실패한 변형만 버리고
+  남은 변형이 MIN_VARIANTS개 미만이면 작업 실패. 이 검사 전에 들여온 캐시 줄은 audit로 보고, examples build가 걸린
+  변형을 버린다
 - 줄 형식·캐시 규칙은 generator/llm_jobs.py와 같다: 작업 줄 {key, system, user, schema, checks, ...}, 결과 줄
   {key, output | error, source}, 캐시 한 줄 = 한 시도(ok면 통과 변형만 + cards). 실패는 다음 export가 시도 번호를
   올려 다시 내보내고 MAX_ATTEMPTS번 넘게 실패한 건은 멈춘다(프롬프트를 고치거나 그 건 캐시 줄을 지운다)
@@ -20,6 +23,7 @@
   python -m evaluation.finetune.tools.phrasing split [--size N]       # Claude Code 보조 에이전트용 조각
   python -m evaluation.finetune.tools.phrasing check FILE      # 결과 파일 하나를 들여오지 않고 검사
   python -m evaluation.finetune.tools.phrasing import          # 결과 검사 → 캐시, 들여온 작업은 작업 파일에서 뺀다
+  python -m evaluation.finetune.tools.phrasing audit           # 지금 뼈대와 맞는 캐시 변형 중 의도 검사에 걸린 것
 
 Claude Code 경로: split이 낸 조각(llm/jobs/chunks/phrasing-NNN.jsonl)마다 보조 에이전트(general-purpose, 모델
 sonnet — API 경로 gen 별칭과 같은 계열) 하나에 아래 지시를 그대로 맡기고, 모두 끝나면 import. 결과 파일·캐시를 손으로
@@ -48,7 +52,7 @@ from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
-from backend.assistant import ASK, DONE
+from backend.assistant import ASK, DONE, DRAFT
 from backend.verify import numbers
 from evaluation.assistant_scenarios import _people, _registry, _run, gold_conn
 from evaluation.finetune.tools import skeletons as sks
@@ -105,6 +109,23 @@ SCHEMA = {
     },
 }
 ASK_BRIEF = f"{ASK}: 기록 검색으로 넘김 — 검색 답은 따로 나간다"
+# 의도 검사(intent_problems) — 바꿔 쓴 문장이 정답(뼈대 그대로)과 어긋나면 잘못 붙은 학습 예가 된다(§5.1).
+# 예약을 시키는 말(동사·초안) — 명사 '예약'만 있는 빈 시간 질문('예약 가능한 시간 있어?')은 걸리지 않는다
+BOOK_ASK = (
+    "잡아", "잡자", "잡을게", "예약해", "예약 걸", "넣어", "넣자", "초안", "등록해",
+    "걸어 두", "걸어두", "걸어 놔",
+)  # fmt: skip
+REFUSE_ACTS = {  # 쓰기 거절 갈래마다 그 요청의 말 — 씨앗이 걸린 갈래의 말이 하나는 남아야 한다
+    "cancel": ("취소", "지워", "지우", "없애", "빼", "삭제", "비워"),
+    "change": (
+        "변경", "바꿔", "바꾸", "옮겨", "옮기", "늦춰", "미뤄", "밀어", "연기", "앞당겨", "당겨", "넘겨",
+        "고쳐", "수정",
+    ),
+    "confirm": ("확정",),
+    "message": ("문자", "메시지", "카톡", "발송", "보내", "쏴"),
+    "payment": ("수납", "결제", "완납", "입금", "납부", "수금", "받은 걸로", "받았다고"),
+    "record": ("적어", "기록해", "입력", "메모해"),
+}  # fmt: skip
 
 read_jsonl, write_jsonl = llm_jobs._read_jsonl, llm_jobs._write_jsonl
 
@@ -215,6 +236,7 @@ def variant_problems(job: dict, variant, earlier: list[dict], texts=()) -> list[
     if not isinstance(got, list) or len(got) != len(turns):
         return [f"턴 수가 {len(turns)}개 아님"]
     people = {(c["chart_no"], c["name"]) for t in turns for c in t["cards"]}
+    intents = _job_seeds_tools(job)
     out = []
     for n, (t, v) in enumerate(zip(turns, got, strict=True), 1):
         if not _ok_turn(v):
@@ -236,11 +258,42 @@ def variant_problems(job: dict, variant, earlier: list[dict], texts=()) -> list[
             out.append(f"턴 {n}: 다른 변형과 같은 문장")
         if sks.similar(user, list(texts)):
             out.append(f"턴 {n}: dev·test 문장과 닮음")
+        seed, tools = intents[n - 1]
+        out += [f"턴 {n}: {e}" for e in intent_problems(seed, tools, user)]
         if missing := [c["name"] for c in t["cards"] if not said(reply, c["name"])]:
             out.append(f"턴 {n}: 답에 카드 이름 없음({', '.join(missing)})")
         if extra := numbers(reply) - numbers(" ".join([*t["result_brief"], user])):
             out.append(f"턴 {n}: 답에 결과 밖 숫자 {sorted(extra)}")
     return out
+
+
+def asks_booking(text: str) -> bool:
+    return any(said(text, w) for w in BOOK_ASK)
+
+
+def refused_acts(text: str) -> list[str]:
+    """text가 시키는 쓰기 갈래(REFUSE_ACTS 키)"""
+    return [k for k, ws in REFUSE_ACTS.items() if any(said(text, w) for w in ws)]
+
+
+def intent_problems(seed: str, tools: list[str], user: str) -> list[str]:
+    """바꿔 쓴 user가 씨앗의 의도를 지키는지 — 갈래는 검사 때 씨앗과 그 턴 도구 이름(정답 그대로)에서 읽는다(작업
+    payload·checks를 바꾸지 않아 캐시 열쇠가 그대로). 조회만(free_slots, 초안 없음, 씨앗에 예약 요청 말 없음 —
+    휴진일 예약 요청은 씨앗이 이미 요청이라 빠진다): 예약 요청 말이 있으면 실패. 쓰기 거절(도구 없음, 씨앗이 쓰기를
+    시킴): 씨앗 갈래의 말이 하나도 없으면 실패"""
+    if "free_slots" in tools and DRAFT not in tools and not asks_booking(seed):
+        return ["조회만 턴에 예약 요청 말"] if asks_booking(user) else []
+    if not tools and (kinds := refused_acts(seed)):
+        if not set(kinds) & set(refused_acts(user)):
+            return [f"거절할 요청 빠짐({' / '.join(kinds)})"]
+    return []
+
+
+def _job_seeds_tools(job: dict) -> list[tuple[str, list[str]]]:
+    """작업 턴마다 (씨앗, 도구 이름) — 씨앗은 작업 user(payload), 도구는 checks result_brief의 '이름: …'"""
+    seeds = [t["seed"] for t in json.loads(job["user"])["turns"]]
+    tools = [[b.split(":", 1)[0] for b in t["result_brief"]] for t in job["checks"]["turns"]]
+    return list(zip(seeds, tools, strict=True))
 
 
 def _judge(job: dict, output, texts) -> tuple[list[dict], list[str]]:
@@ -396,6 +449,27 @@ def check(root: Path, path: Path, texts=()) -> dict[str, list[str]]:
     return out
 
 
+def audit(inputs: list[dict], cache: Path, system: str) -> list[tuple[str, int, list[str]]]:
+    """지금 작업과 해시가 맞는 캐시 통과 변형 중 의도 검사에 걸린 것 → [(뼈대 id, 변형 번호, 문제)]. 캐시는 읽기만"""
+    found, out = Cache(cache), []
+    for x in inputs:
+        output, _next = found.find(x["item"], *job_hashes(x["payload"], x["checks"], system))
+        if output is None:
+            continue
+        job = {"user": user_message(x["payload"]), "checks": x["checks"]}
+        for v, variant in enumerate(output["variants"], 1):
+            errs = [
+                f"턴 {n}: {e}"
+                for n, ((seed, tools), t) in enumerate(
+                    zip(_job_seeds_tools(job), variant["turns"], strict=True), 1
+                )
+                for e in intent_problems(seed, tools, t["user"])
+            ]
+            if errs:
+                out.append((x["item"], v, errs))
+    return out
+
+
 def fill_api(root: Path, gateway, sleep=time.sleep, limit: int | None = None) -> Path | None:
     """남은 작업을 게이트웨이 Batch(별칭 gen)로 채운다 — generator.llm_jobs.fill_api 그대로(끊기면 이어 기다림)"""
     return llm_jobs.fill_api(paths(root), TASK, gateway, sleep=sleep, limit=limit)
@@ -422,8 +496,8 @@ def job_inputs(
     return inputs, errors
 
 
-def export_all(root: Path = LLM_DIR) -> dict:
-    """skeletons.json의 뼈대 전부 → 1차 잡기 → export. 잡기가 실패한 뼈대는 errors에"""
+def _all_inputs() -> tuple[list[dict], list[str], int]:
+    """skeletons.json의 뼈대 전부 → 1차 잡기 → (작업 입력, 잡기 오류, 뼈대 수)"""
     p = output_paths()
     rows = json.loads(sks.OUT.read_text(encoding="utf-8"))
     clinic, conn = load_clinic(), gold_conn(p["source"], p["app"])
@@ -431,7 +505,13 @@ def export_all(root: Path = LLM_DIR) -> dict:
         inputs, errors = job_inputs(rows, conn, clinic, app_db=p["app"], source_db=p["source"])
     finally:
         conn.close()
-    return export(inputs, root) | {"skeletons": len(rows), "errors": errors}
+    return inputs, errors, len(rows)
+
+
+def export_all(root: Path = LLM_DIR) -> dict:
+    """skeletons.json의 뼈대 전부 → 1차 잡기 → export. 잡기가 실패한 뼈대는 errors에"""
+    inputs, errors, n = _all_inputs()
+    return export(inputs, root) | {"skeletons": n, "errors": errors}
 
 
 def main(argv=None) -> int:
@@ -447,6 +527,7 @@ def main(argv=None) -> int:
     fill = sub.add_parser("fill-api", help="남은 작업을 Batch API로(과금)")
     fill.add_argument("--limit", type=llm_jobs._positive, help="시험용 — 같은 간격으로 N건만")
     sub.add_parser("import", help="결과를 검사해 캐시에 넣는다")
+    sub.add_parser("audit", help="캐시 변형 중 의도 검사에 걸린 것(캐시는 그대로)")
     args = parser.parse_args(argv)
     if args.cmd == "export":
         r = export_all()
@@ -469,6 +550,13 @@ def main(argv=None) -> int:
         report = import_results(LLM_DIR, sks.dev_test_texts())
         print(", ".join(f"{k} {v}" for k, v in report.items()))
         return 0
+    if args.cmd == "audit":
+        inputs, _errors, _n = _all_inputs()
+        bad = audit(inputs, LLM_DIR / "cache.jsonl", PROMPT.read_text(encoding="utf-8"))
+        for item, v, errors in bad:
+            print(f"{item} 변형 {v}: {'; '.join(errors)}")
+        print(f"의도 검사에 걸린 변형 {len(bad)}개(뼈대 {len({b[0] for b in bad})}개)")
+        return 1 if bad else 0
     gateway = llm.Gateway(
         llm.load_config(), llm.JsonlLog(LLM_DIR / "calls.jsonl"), scope="generator"
     )

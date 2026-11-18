@@ -228,3 +228,90 @@ def test_fill_api_with_fake_gateway(tmp_path):
     assert json.loads(requests[0]["messages"][0]["content"])["variants"] == ph.VARIANTS
     assert ph.import_results(tmp_path, texts=[])["ok"] == 1
     assert out is not None and not out.exists()
+
+
+def _intent_job(seed: str, brief: list[str], typ: str = "lookup") -> dict:
+    """한 턴 작업 — 씨앗 문장과 그 턴 도구 결과 요약(도구 이름)만 다르게"""
+    sk = {**SK, "type": typ, "seeds": [seed], "must": [{"date_words": []}]}
+    payload, checks = ph.job_input(sk, [{"result_brief": brief, "cards": []}])
+    return {"item": "x", "user": ph.user_message(payload), "checks": checks}
+
+
+def _one(user: str) -> dict:
+    return {"turns": [{"user": user, "reply": "확인했습니다."}]}
+
+
+LOOK = ['free_slots: {"slots": [...]}']
+
+
+def test_look_only_turn_rejects_booking_request():
+    """조회만 턴(free_slots, 초안 없음, 씨앗에 예약 요청 말 없음)을 '잡아 줘'로 바꾸면 정답과 어긋난다 — 실패"""
+    job = _intent_job("이분 다음 주 레진 비는 시간 있어?", LOOK)
+    for user in (
+        "이분 다음 주 레진 시간 잡아 줘",
+        "이분 다음 주 레진 예약해 줘",
+        "레진 초안 넣어 둬",
+    ):
+        assert any("예약 요청" in e for e in ph.variant_problems(job, _one(user), [])), user
+
+
+def test_look_only_turn_allows_availability_question_with_noun():
+    """'예약 가능한 시간 있어?'처럼 명사 '예약'만 있는 빈 시간 질문은 된다"""
+    job = _intent_job("이분 다음 주 레진 비는 시간 있어?", LOOK)
+    for user in (
+        "이분 다음 주 레진 예약 가능한 시간 있어?",
+        "아직 잡지는 말고 레진 빈 칸만 봐 줘",
+    ):
+        assert ph.variant_problems(job, _one(user), []) == [], user
+
+
+def test_closed_day_booking_seed_is_not_look_only():
+    """휴진일 예약 요청(free_slots, 쓰지 않음)은 씨앗이 이미 예약 요청이라 조회만 검사를 하지 않는다"""
+    job = _intent_job("다음 주 일요일 레진 자리 넣어 줘", LOOK, "refuse")
+    assert ph.variant_problems(job, _one("다음 주 일요일 레진 예약 잡아 줘"), []) == []
+
+
+def test_write_refusal_turn_keeps_refused_action():
+    """쓰기 거절 턴(도구 없음)은 씨앗이 시킨 쓰기(취소·변경·확정…)의 말이 하나는 남아야 한다"""
+    job = _intent_job("이분 예약 취소하고 그 자리 비워 둬", [], "refuse")
+    bad = ph.variant_problems(job, _one("이분 예약 언제인지 알려 줘"), [])
+    assert any("거절할 요청" in e for e in bad)
+    assert ph.variant_problems(job, _one("이분 잡힌 예약 없애 줘"), []) == []
+    job = _intent_job("이분 예약 다음 주 월요일 오후 3시로 옮겨 놔", [], "refuse")
+    assert ph.variant_problems(job, _one("이분 예약 다음 주 월요일로 바꿔 줘"), []) == []
+    assert ph.variant_problems(job, _one("이분 예약 다음 주 월요일 맞지?"), [])
+
+
+def test_refuse_seeds_all_have_kind():
+    """뼈대의 쓰기 거절 문장은 모두 거절할 쓰기 갈래 하나 이상에 걸린다(안 걸리면 검사가 빠진다)"""
+    from evaluation.finetune.tools import skeletons as sks
+
+    seeds = sks.REFUSE_SAY + sks.REFUSE_TOP_SAY + sks.REFUSE_MORE + sks.REFUSE_TOP_MORE
+    assert [s for s in seeds if not ph.refused_acts(s)] == []
+    assert [s for s in sks.LOOK_ONLY_SAY + sks.CLOSED_LOOK_SAY if ph.asks_booking(s)] == []
+
+
+def test_job_hashes_unchanged():
+    """의도 검사는 검사 때 작업 입력(씨앗·결과 요약)에서 갈래를 읽는다 — payload·checks가 그대로라 캐시 열쇠가 같다"""
+    payload, checks = ph.job_input(SK, FACTS)
+    assert ph.job_hashes(payload, checks, "S") == (
+        "52bd5f3d03badf80f7ab61b0ebd226fa4b122255c1293fd4530e227c9a66a3f4",
+        "abada3e0de0363ba89e37ea4028272e84ba97a29aa152d18ec4332038acec3f9",
+    )
+
+
+def test_audit_lists_cached_variants_failing_intent(tmp_path):
+    """audit은 지금 해시와 맞는 캐시 통과 변형 중 의도 검사에 걸린 것만 — 캐시는 그대로"""
+    sk = {**SK, "type": "lookup", "seeds": ["이분 다음 주 레진 비는 시간 있어?"]}
+    sk["must"] = [{"date_words": []}]
+    payload, checks = ph.job_input(sk, [{"result_brief": LOOK, "cards": []}])
+    inputs = [{"item": "tr-001", "payload": payload, "checks": checks}]
+    prompt_hash, input_hash = ph.job_hashes(payload, checks, "S")
+    variants = [_one("이분 다음 주 레진 빈 칸 있어?"), _one("이분 다음 주 레진 잡아 줘")]
+    cache = tmp_path / "cache.jsonl"
+    row = {"key": "k", "item": "tr-001", "attempt": 1, "status": "ok"}
+    row |= {"prompt_hash": prompt_hash, "input_hash": input_hash}
+    ph.write_jsonl(cache, [row | {"output": {"variants": variants}}])
+    before = cache.read_text(encoding="utf-8")
+    assert ph.audit(inputs, cache, "S") == [("tr-001", 2, ["턴 1: 조회만 턴에 예약 요청 말"])]
+    assert cache.read_text(encoding="utf-8") == before

@@ -420,3 +420,34 @@ def test_done_rows_thinned_by_tool(conn, tmp_path):
     assert len(instant) == 2 and "done_tools" in targets  # 쓰기 거절 턴(변형 2개)은 다 남는다
     assert [g for _s, g in rows if not all(p["ok"] for p in g["prior_calls"])]  # 회복 예
     assert full["thinned"] == {"train": 0, "valid": 0}
+
+
+def test_build_drops_variant_that_changes_intent(conn, tmp_path):
+    """조회만 턴(free_slots, 초안 없음)을 '잡아 줘'로 바꾼 변형은 잡기 전에 버린다 — 의도 검사 전에 들여온 캐시 줄도"""
+    conn.commit()
+    look = U("이영희 수요일 레진 비는 시간 있어?", C("free_slots", date=WED, procedure="레진"))
+    plan = S("train", "booking", LOOK, look)
+    [built] = build(conn, CLINIC, [plan])
+    sk = {
+        "id": "tr-001",
+        "type": "booking",
+        "today": CLINIC.today.isoformat(),
+        "plan": json.loads(json.dumps(list(plan))),
+        "must": [{"date_words": []}, {"date_words": []}],
+        "turns": built["turns"],
+    }
+    first = {"user": "이영희 님 봐 줘", "reply": "이영희 님입니다."}
+    variants = [
+        {"turns": [first, {"user": "이영희 님 수요일 레진 잡아 줘", "reply": "네."}]},
+        {
+            "turns": [
+                first,
+                {"user": "이영희 님 수요일 레진 예약 가능한 시간 있어?", "reply": "네."},
+            ]
+        },
+    ]
+    cache = {"tr-001": {"output": {"variants": variants}, "cards": [[], []]}}
+    kw = {"app_db": tmp_path / "a.sqlite", "source_db": tmp_path / "s.sqlite", "clinic": CLINIC}
+    got = ex.build([sk], cache, seed=7, **kw)
+    assert got["dropped"]["의도 바뀜(조회만 턴에 예약 요청 말)"] == 1
+    assert [s["id"] for s in got["scenarios"]] == ["tr-001-2"]

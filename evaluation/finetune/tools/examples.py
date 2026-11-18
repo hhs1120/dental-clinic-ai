@@ -8,6 +8,8 @@
 - 회복 예(§5.2): 예약·빈 시간 호출이 있는 뼈대의 RECOVER_SHARE(뼈대 id로 정함)는 첫 그 호출 앞에 시술 이름만 틀린
   호출(WRONG_SUFFIX — 등록 이름 어디에도 들지 않는 말)을 넣는다. 틀린 호출 예(train False)는 SFT·GRPO 목표에서 빼고,
   다음 예의 prior_calls에 실패한 호출로 남는다
+- 의도 검사(phrasing.intent_problems — 조회만 턴의 예약 요청 말, 쓰기 거절 턴의 빠진 요청)에 걸린 변형은 잡기 전에
+  버리고 센다 — 그 검사 전에 들여온 캐시 줄도 잘못 붙은 정답이 학습 파일에 들어가지 않게
 - 대본의 학습 목표 호출이 실제 도구에서 실패한 변형(정답 계산과 도구가 어긋난 뼈대)도 버리고 센다
 - done_tools 줄이기(§5.2): 결과 뒤 끝(이번 턴 앞 호출이 모두 성공한 뒤의 done_tools) 줄은 train DONE_KEEP개만 남긴다
   — 앞 성공 호출 도구별로 고르게, valid는 같은 비율. 즉시 끝(앞 호출 없음)·회복 예(실패한 호출 뒤)·도구 호출 줄은 다
@@ -161,6 +163,15 @@ def build(
         for v, variant in enumerate(entry["output"]["variants"], 1):
             sid = f"{sk['id']}-{v}"
             users = [t["user"] for t in variant["turns"]]
+            if wrong := [
+                e
+                for t, u in zip(turns_of[sk["id"]], users, strict=True)
+                for e in phrasing.intent_problems(
+                    t["user"], [x["name"] for x in script_for(t) if x["name"] != DONE], u
+                )
+            ]:
+                out["dropped"][f"의도 바뀜({wrong[0]})"] += 1
+                continue
             scripts = [script_for(t, u) for t, u in zip(turns_of[sk["id"]], users, strict=True)]
             if sk["id"] in recover:
                 n, proc = next(
