@@ -133,3 +133,46 @@ def test_gold_conn_sees_only_copied_app_tables(conn, tmp_path):
         assert gold.execute("SELECT COUNT(*) FROM ax_settings").fetchone()[0] == 1
     finally:
         gold.close()
+
+
+def _t(**args):
+    return {"user": "", "gold": {"tools": [], "args": args, "end": None}}
+
+
+_TRAIN = {
+    "id": "tr-001-1",
+    "split": "train",
+    "today": "2025-06-03",
+    "turns": [_t(chart_no="C-00001", date="2025-06-05")],
+}
+
+
+def test_train_overlap_with_dev_is_reported():
+    dev = {"id": "as-001", "split": "dev", "turns": [_t(chart_no="C-00001", date="2026-12-04")]}
+    got = verify.split_overlap([dev, _TRAIN], pairs=(("train", "dev"), ("train", "test")))
+    assert got == [{"kind": "patient", "value": "C-00001", "ids": ["as-001", "tr-001-1"]}]
+
+
+def test_split_overlap_default_sees_only_dev_test():
+    dev = {"id": "as-001", "split": "dev", "turns": [_t(chart_no="C-00001")]}
+    dev2 = {"id": "as-002", "split": "dev", "turns": [_t(chart_no="C-00001")]}
+    assert verify.split_overlap([dev, dev2, _TRAIN]) == []
+    test = {"id": "as-029", "split": "test", "turns": [_t(chart_no="C-00001")]}
+    assert [o["ids"] for o in verify.split_overlap([dev, test, _TRAIN])] == [["as-001", "as-029"]]
+
+
+def test_train_check_without_file(tmp_path):
+    base = tmp_path / "assistant_scenarios.json"
+    base.write_text("[]", encoding="utf-8")
+    ctx = SimpleNamespace(assistant_scenarios=base)
+    assert verify.check_assistant_train_isolation(None, ctx) == []
+
+
+def test_train_check_reports_overlap_with_files(tmp_path):
+    dev = {"id": "as-001", "split": "dev", "turns": [_t(chart_no="C-00001")]}
+    base = tmp_path / "assistant_scenarios.json"
+    base.write_text(json.dumps([dev]), encoding="utf-8")
+    ctx = SimpleNamespace(assistant_scenarios=base)
+    (tmp_path / "assistant_train.json").write_text(json.dumps([_TRAIN]), encoding="utf-8")
+    got = verify.check_assistant_train_isolation(None, ctx)
+    assert [o["ids"] for o in got] == [["as-001", "tr-001-1"]]

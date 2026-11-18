@@ -27,6 +27,7 @@ from generator.verify.assistant_scenarios import (
     ASSISTANT_TYPE_COUNTS,
     check_assistant_scenarios,
     check_assistant_split_isolation,
+    check_assistant_train_isolation,
     split_overlap,
 )
 from generator.verify.calls import (
@@ -248,6 +249,7 @@ __all__ = [
     "ASSISTANT_TYPE_COUNTS",
     "check_assistant_scenarios",
     "check_assistant_split_isolation",
+    "check_assistant_train_isolation",
     "split_overlap",
     "ADJUST_REASONS",
     "APPOINTMENT_TRIGGERS",
@@ -595,6 +597,7 @@ REQUIRED = [
     check_qa_refusal,
     check_assistant_scenarios,
     check_assistant_split_isolation,
+    check_assistant_train_isolation,
 ]
 
 

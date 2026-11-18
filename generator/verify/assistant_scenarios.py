@@ -132,17 +132,20 @@ def scenario_keys(s: dict) -> dict[str, set[str]]:
     return out
 
 
-def split_overlap(scenarios: list[dict]) -> list[dict]:
-    """dev와 test가 함께 쓰는 환자·날짜·달 — {kind, value, ids}"""
+def split_overlap(
+    scenarios: list[dict], pairs: tuple[tuple[str, str], ...] = (("dev", "test"),)
+) -> list[dict]:
+    """pairs의 두 분할이 함께 쓰는 환자·날짜·달 — {kind, value, ids}"""
     seen = defaultdict(lambda: defaultdict(set))
     for s in scenarios:
         for kind, values in scenario_keys(s).items():
             for v in values:
                 seen[kind, v][s["split"]].add(s["id"])
     return [
-        {"kind": kind, "value": v, "ids": sorted(by["dev"] | by["test"])}
+        {"kind": kind, "value": v, "ids": sorted(by[x] | by[y])}
         for (kind, v), by in sorted(seen.items())
-        if by["dev"] and by["test"]
+        for x, y in pairs
+        if by[x] and by[y]
     ]
 
 
@@ -151,3 +154,17 @@ def check_assistant_split_isolation(conn, ctx):
     모델이 test 답을 미리 본다(AI 비서 설계 §7.1)"""
     scenarios = _load(ctx)
     return split_overlap(scenarios) if scenarios else []
+
+
+def check_assistant_train_isolation(conn, ctx):
+    """AI 비서 train 시나리오(ground_truth/assistant_train.json, 파인튜닝 재료)가 dev·test와 환자(chart_no)·
+    날짜(범위는 날마다)·달을 함께 쓰지 않음 — 겹치면 학습한 모델이 평가 답을 미리 본다(툴콜링 튜닝 설계 §3).
+    train 파일이 없으면 검사 없음"""
+    scenarios = _load(ctx)
+    train_path = ctx.assistant_scenarios.with_name("assistant_train.json") if scenarios else None
+    if train_path is None or not train_path.exists():
+        return []
+    train = [
+        s for s in json.loads(train_path.read_text(encoding="utf-8")) if s.get("split") == "train"
+    ]
+    return split_overlap(scenarios + train, pairs=(("train", "dev"), ("train", "test")))
