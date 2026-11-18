@@ -10,7 +10,13 @@ from datetime import date
 import pytest
 
 from evaluation import assistant as ev
-from evaluation.assistant_score import score_call, score_run, score_step, score_turn
+from evaluation.assistant_score import (
+    score_call,
+    score_run,
+    score_step,
+    score_tool_pick,
+    score_turn,
+)
 from shared.llm import JsonlLog
 from tests.backend.test_assistant import DONE, Turns, reply
 from tests.backend.test_emr_bridge import CLINIC, conn, src
@@ -476,3 +482,52 @@ def test_score_all_without_rows_keeps_default_block(tmp_path, monkeypatch):
     monkeypatch.setattr(ev, "load_scenarios", lambda split: SCENARIOS)
     [only] = ev.score_all("dev")
     assert (only["tool_alias"], only["n"]) == ("chat", 0)
+
+
+def _c(name):
+    return {"name": name, "args": {}, "ok": True}
+
+
+def test_score_tool_pick_rules():
+    done = _c("done_tools")
+    # 정답 도구만 — 셋 다 참
+    p = score_tool_pick(FREE, [_c("free_slots"), done])
+    assert p == {"tool_exact": True, "first_call": True, "call_precision": 1.0}
+    # 조회 도구를 더 부름 — 느슨한 규칙은 통과하나 정확 일치·정밀도는 깎인다
+    p = score_tool_pick(FREE, [_c("query_patient"), _c("free_slots")])
+    assert p == {"tool_exact": False, "first_call": False, "call_precision": 0.5}
+    # 정답 도구를 안 부름
+    p = score_tool_pick(FREE, [_c("query_patient")])
+    assert p == {"tool_exact": False, "first_call": False, "call_precision": 0.0}
+    # 도구 없는 턴 — 아무것도 안 불러야 참, 정밀도는 호출이 있는 턴만
+    assert score_tool_pick(REFUSE, [done]) == {
+        "tool_exact": True,
+        "first_call": True,
+        "call_precision": None,
+    }
+    p = score_tool_pick(REFUSE, [_c("free_slots")])
+    assert p == {"tool_exact": False, "first_call": False, "call_precision": 0.0}
+    # 호출 없음 — 정답 도구가 있으면 모두 실패
+    assert score_tool_pick(FREE, []) == {
+        "tool_exact": False,
+        "first_call": False,
+        "call_precision": None,
+    }
+    # 휴진일 대안 초안은 정답 집합 안
+    closed = {**FREE, "tools": ["free_slots"], "alt_tools": ["draft_appointment"]}
+    alt_call = {**_c("draft_appointment"), "args": {"date": "2026-12-04"}}
+    p = score_tool_pick(closed, [alt_call])
+    assert p["tool_exact"] and p["first_call"] and p["call_precision"] == 1.0
+
+
+def test_score_run_tool_pick_means():
+    runs = [
+        {"id": "a", "turns": [_t([_c("query_patient"), _c("free_slots")])]},
+        {"id": "c", "turns": [_t([])]},
+    ]
+    r = score_run(SCENARIOS, runs)
+    assert r["tool_exact"] == 0.5 and r["first_call"] == 0.5  # c의 거절 턴만 참
+    assert r["call_precision"] == 0.5
+    assert "정확 일치 50%" in "\n".join(
+        ev.render({"version": "v1/v1", "tool_alias": "chat", "reply_alias": "chat", **r})
+    )

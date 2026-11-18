@@ -179,7 +179,10 @@ def test_summary_and_render():
     assert got["n"] == 1 and got["missing"] == 1
     assert got["fallback_cond_rate"] == 0.5 and got["latency_per_turn"] == 200
     assert got["task_success"] == 0.0  # 두 번째 턴 초안 없음
+    assert got["tool_exact"] == 0.0 and got["first_call"] == 0.0  # 첫 턴 호출 없음
+    assert got["call_precision"] == 0.0  # 둘째 턴만 호출 — 초안 턴에 query_patient
     text = "\n".join(se.render(got, label="base"))
+    assert "정확 일치 0%" in text
     assert "base" in text and "폴백 조건 50%" in text and "A 줄 없음 1" in text
 
 

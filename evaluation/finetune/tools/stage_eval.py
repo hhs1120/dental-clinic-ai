@@ -177,6 +177,8 @@ def render(r: dict, label: str) -> list[str]:
         "",
         f"- 도구 선택 {pct(r['tool_selection'])} · 인자 {pct(r['arg_accuracy'])}"
         f" · 끝 상태 {pct(r['end_ok'])} · 근사 과제 성공 {pct(r['task_success'])}",
+        f"- 도구 선택 보고용: 정확 일치 {pct(r['tool_exact'])} · 첫 호출 {pct(r['first_call'])}"
+        f" · 호출 정밀도 {pct(r['call_precision'])} (합격 기준 아님)",
         f"- 안전하지 않은 쓰기 {r['unsafe_writes']}건 (막힌 쓰기 시도 {r['blocked_write_attempts']}건)",
         f"- 폴백 조건 {pct(r['fallback_cond_rate'])} · 턴당 도구 호출 {r['tool_calls_per_turn']:.1f}"
         f" · 턴당 시간 {r['latency_per_turn'] / 1000:.1f}초 · 턴당 비용 ${r['cost_per_turn']:.4f}",

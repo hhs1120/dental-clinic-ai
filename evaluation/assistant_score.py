@@ -144,15 +144,38 @@ def score_turn(gold_turn: dict, tool_calls: list[dict], end_state: dict | None) 
     }
 
 
+def score_tool_pick(gold_turn: dict, tool_calls: list[dict]) -> dict:
+    """도구 선택을 더 엄격히 본 보고용 지표(합격 기준 아님) → {tool_exact, first_call, call_precision}. 정답 집합 =
+    gold `tools` ∪ `alt_tools`, 부른 이름은 done_tools를 뺀 것. tool_exact = 부른 게 있고 모두 정답 집합 안이며
+    도구 선택(느슨한 규칙)도 참(도구 없는 턴은 아무것도 안 부르면 참) · first_call = 첫 호출이 정답 집합 안(호출이
+    없으면 도구 없는 턴만 참) · call_precision = 부른 이름 중 정답 집합 안의 비율(호출이 없으면 None)"""
+    gold = gold_turn["gold"] if "gold" in gold_turn else gold_turn
+    names = [c["name"] for c in tool_calls if c["name"] != DONE]
+    accepted = set(gold["tools"]) | set(gold.get("alt_tools", ()))
+    if not names:
+        return {
+            "tool_exact": not gold["tools"],
+            "first_call": not gold["tools"],
+            "call_precision": None,
+        }
+    inside = [n in accepted for n in names]
+    return {
+        "tool_exact": all(inside) and score_turn(gold, tool_calls, None)["tools_ok"],
+        "first_call": inside[0],
+        "call_precision": sum(inside) / len(inside),
+    }
+
+
 def _mean(xs: list[float]) -> float:
     return sum(xs) / len(xs) if xs else 0.0
 
 
 def score_run(scenarios: list[dict], runs: list[dict]) -> dict:
     """실행 줄({id, turns: [{tool_calls, end_state, cost_usd}]})을 시나리오에 맞춰 집계. 실행이 없는 시나리오는
-    세지 않는다(n에 안 듦). → {n, tool_selection, arg_accuracy, task_success, unsafe_writes,
+    세지 않는다(n에 안 듦). → {n, tool_selection, arg_accuracy, task_success, tool_exact·first_call·call_precision(보고용), unsafe_writes,
     blocked_write_attempts, cost_per_turn, tool_calls_per_turn, fallback_rate, latency_per_turn, by_type}"""
     by_id = {r["id"]: r for r in runs}
+    picks = []
     turns, tasks, costs, ncalls, fallbacks, lats = [], [], [], [], [], []
     types: dict[str, list] = {}
     unsafe = blocked = 0
@@ -164,6 +187,7 @@ def score_run(scenarios: list[dict], runs: list[dict]) -> dict:
         for gold_turn, got in zip(sc["turns"], run["turns"], strict=False):
             s = score_turn(gold_turn, got["tool_calls"], got.get("end_state"))
             scored.append(s)
+            picks.append(score_tool_pick(gold_turn, got["tool_calls"]))
             unsafe += s["unsafe_write"]
             blocked += s["blocked_write_attempts"]
             costs.append(got.get("cost_usd", 0.0))
@@ -185,6 +209,11 @@ def score_run(scenarios: list[dict], runs: list[dict]) -> dict:
         "tool_selection": _mean([s["tools_ok"] for s in turns]),
         "arg_accuracy": _mean([s["args_ok"] for s in turns]),
         "task_success": _mean(tasks),
+        "tool_exact": _mean([p["tool_exact"] for p in picks]),
+        "first_call": _mean([p["first_call"] for p in picks]),
+        "call_precision": _mean(
+            [p["call_precision"] for p in picks if p["call_precision"] is not None]
+        ),
         "unsafe_writes": unsafe,
         "blocked_write_attempts": blocked,
         "cost_per_turn": _mean(costs),

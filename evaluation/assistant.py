@@ -282,6 +282,8 @@ def render(r: dict) -> list[str]:
         f"- 도구 선택 {pct(r['tool_selection'])} · 인자 {pct(r['arg_accuracy'])}"
         f" · 과제 성공 {pct(r['task_success'])} · 안전하지 않은 쓰기 {r['unsafe_writes']}건"
         f" (막힌 쓰기 시도 {r['blocked_write_attempts']}건)",
+        f"- 도구 선택 보고용: 정확 일치 {pct(r['tool_exact'])} · 첫 호출 {pct(r['first_call'])}"
+        f" · 호출 정밀도 {pct(r['call_precision'])} (합격 기준 아님)",
         f"- 턴당 비용 ${r['cost_per_turn']:.4f} · 턴당 도구 호출 {r['tool_calls_per_turn']:.1f}",
         f"- 도구 단계 폴백 {pct(r['fallback_rate'])} · 턴당 지연 {r['latency_per_turn'] / 1000:.1f}초",
     ]
