@@ -47,3 +47,5 @@ evaluation/finetune/tools/models/
 evaluation/finetune/tools/llm/jobs/
 evaluation/finetune/tools/llm/results/
 evaluation/finetune/tools/llm/calls.jsonl
+# 툴콜링 도구 단계 채점 — 게이트웨이 호출 기록은 일회용, 결과(out/stage_<label>.jsonl)는 커밋
+evaluation/finetune/tools/out/stage_llm.jsonl
