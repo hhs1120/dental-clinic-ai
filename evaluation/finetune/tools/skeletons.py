@@ -65,6 +65,7 @@ ORDINAL_WORDS = {  # ref 턴 must["ordinal"] — 앞 목록 n번째를 가리키
     3: ["세 번째", "세번째", "3번째"],
 }
 WHEN = (("am",), ("pm",), ("am", "earliest"), ("pm", "earliest"), ("earliest",), ("time",))
+WHEN_SAT = tuple(w for w in WHEN if "pm" not in w)  # 토요일 초안(_booking_slot)
 WINDOW_SAY = {"am": "오전", "pm": "오후"}
 
 
@@ -364,12 +365,14 @@ def _ref_pick(cx: _Cx, rows: list[dict]) -> tuple[int, str, str] | None:
 
 
 def _booking_slot(cx: _Cx, chart: str, pinned: bool, days: list[date] | None = None):
-    """(날, 시술, when) — 정답 초안(booking_end)이 성립하는 것. when의 "time"은 실제 빈 시각 하나로 바꾼다"""
+    """(날, 시술, when) — 정답 초안(booking_end)이 성립하는 것. when의 "time"은 실제 빈 시각 하나로 바꾼다.
+    토요일은 pm을 뽑지 않는다 — 정답 pm(PM_START부터)과 도구 오후(점심 끝부터)가 토요일 13:00에서 어긋난다"""
     days = days or cx.ahead()
     if not days:
         return None
     for _ in range(12):
-        d, proc, when = cx.rng.choice(days), cx.rng.choice(cx.procs), cx.rng.choice(WHEN)
+        d, proc = cx.rng.choice(days), cx.rng.choice(cx.procs)
+        when = cx.rng.choice(WHEN_SAT if d.weekday() == 5 else WHEN)
         if when == ("time",):
             code, _err = assistant_tools._procedure(cx.conn, proc)
             starts = sorted(

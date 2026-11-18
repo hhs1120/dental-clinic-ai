@@ -11,6 +11,7 @@ import pytest
 from evaluation.assistant_scenarios import NO_WRITE, C, D, S, U, build
 from evaluation.assistant_score import REWARD_ARGS, REWARD_TOOL, score_step
 from evaluation.finetune.tools import examples as ex
+from evaluation.finetune.tools import phrasing as ph
 from generator.verify.assistant_scenarios import check_assistant_train_isolation
 from tests.backend.test_emr_bridge import CLINIC, WED, conn, src
 
@@ -246,3 +247,31 @@ def test_drops_variant_whose_gold_call_fails(conn, tmp_path):
     got = ex.build([sk], cache, seed=7, **kw)
     assert got["scenarios"] == [] and got["sft"] == {"train": [], "valid": []}
     assert list(got["dropped"]) == ["정답 호출 실패(draft_appointment)"]
+
+
+def test_current_entries_match_hashes_not_attempt(conn, tmp_path):
+    """옛 해시 줄이 시도 번호가 더 커도 지금 뼈대 작업의 해시와 맞는 줄만 쓴다 — 카드는 지금 작업의 것"""
+    conn.commit()
+    sk = _sks(conn)[1]  # 예약
+    kw = {"app_db": tmp_path / "a.sqlite", "source_db": tmp_path / "s.sqlite", "clinic": CLINIC}
+    [x], _ = ph.job_inputs([sk], conn, CLINIC, app_db=kw["app_db"], source_db=kw["source_db"])
+    prompt_hash, input_hash = ph.job_hashes(
+        x["payload"], x["checks"], ph.PROMPT.read_text("utf-8")
+    )
+
+    def line(attempt, input_hash, user):
+        out = {"variants": [{"turns": [{"user": user, "reply": "네."}] * 2}]}
+        return {"key": f"k{attempt}", "item": sk["id"], "attempt": attempt, "status": "ok"} | {
+            "prompt_hash": prompt_hash,
+            "input_hash": input_hash,
+            "output": out,
+            "cards": [[]],
+        }
+
+    cache = tmp_path / "cache.jsonl"
+    ph.write_jsonl(cache, [line(1, input_hash, "지금"), line(2, "old", "옛 뼈대")])
+    got = ex.current_entries([sk], cache, conn, **kw)
+    assert got[sk["id"]]["output"]["variants"][0]["turns"][0]["user"] == "지금"
+    assert got[sk["id"]]["cards"] == [t["cards"] for t in x["checks"]["turns"]]
+    ph.write_jsonl(cache, [line(2, "old", "옛 뼈대")])
+    assert ex.current_entries([sk], cache, conn, **kw) == {}

@@ -272,16 +272,20 @@ def passing(job: dict, output, texts=()) -> list[dict]:
 # ── 내보내기·들여오기·검사 ───────────────────────────────────
 
 
+def job_hashes(payload: dict, checks: dict, system: str) -> tuple[str, str]:
+    """(prompt_hash, input_hash) — 캐시 줄을 찾는 열쇠(export와 학습 예 만들기 examples.py가 같은 규칙)"""
+    return _hash(system), _hash([user_message(payload), checks])
+
+
 def export(inputs: list[dict], root: Path = LLM_DIR, system: str | None = None) -> dict:
     """[{item, payload, checks}] → 캐시에 통과한 출력이 없는 건을 jobs/phrasing.jsonl로(옛 파일은 덮어쓴다, 없으면
     지운다). {jobs, cached, exhausted(MAX_ATTEMPTS번 실패한 건)}"""
     system = system if system is not None else PROMPT.read_text(encoding="utf-8")
-    prompt_hash = _hash(system)
     cache = Cache(root / "cache.jsonl")
     jobs, cached, exhausted = [], 0, []
     for x in inputs:
         user = user_message(x["payload"])
-        input_hash = _hash([user, x["checks"]])
+        prompt_hash, input_hash = job_hashes(x["payload"], x["checks"], system)
         ok, attempt = cache.find(x["item"], prompt_hash, input_hash)
         if ok is not None:
             cached += 1
@@ -396,21 +400,29 @@ def fill_api(root: Path, gateway, sleep=time.sleep, limit: int | None = None) ->
 # ── CLI ─────────────────────────────────────────────────────
 
 
+def job_inputs(
+    rows: list[dict], conn, clinic, *, app_db: Path, source_db: Path
+) -> tuple[list[dict], list[str]]:
+    """뼈대마다 1차 잡기 → ([{item, payload, checks}], 잡기가 실패한 뼈대의 오류)"""
+    inputs, errors = [], []
+    for sk in rows:
+        try:
+            facts = turn_facts(sk, conn, clinic, app_db=app_db, source_db=source_db)
+        except RuntimeError as e:
+            errors.append(str(e))
+            continue
+        payload, checks = job_input(sk, facts)
+        inputs.append({"item": sk["id"], "payload": payload, "checks": checks})
+    return inputs, errors
+
+
 def export_all(root: Path = LLM_DIR) -> dict:
     """skeletons.json의 뼈대 전부 → 1차 잡기 → export. 잡기가 실패한 뼈대는 errors에"""
     p = output_paths()
     rows = json.loads(sks.OUT.read_text(encoding="utf-8"))
     clinic, conn = load_clinic(), gold_conn(p["source"], p["app"])
-    inputs, errors = [], []
     try:
-        for sk in rows:
-            try:
-                facts = turn_facts(sk, conn, clinic, app_db=p["app"], source_db=p["source"])
-            except RuntimeError as e:
-                errors.append(str(e))
-                continue
-            payload, checks = job_input(sk, facts)
-            inputs.append({"item": sk["id"], "payload": payload, "checks": checks})
+        inputs, errors = job_inputs(rows, conn, clinic, app_db=p["app"], source_db=p["source"])
     finally:
         conn.close()
     return export(inputs, root) | {"skeletons": len(rows), "errors": errors}

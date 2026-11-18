@@ -17,7 +17,9 @@
   gold}]} — gold는 뼈대 그대로, make verify가 dev·test와 격리를 본다(check_assistant_train_isolation)
 - data/tool_params.json: assistant_score.tool_params()를 목록으로(Colab이 바꿔 낀다, §6.2)
 
-  python -m evaluation.finetune.tools.examples build   # 말투 캐시가 비면 실패(phrasing export → 채우기 → import 먼저)
+- 말투는 지금 뼈대의 작업 해시(phrasing.job_hashes)와 맞는 캐시 줄만 쓴다 — 뼈대를 다시 뽑은 뒤의 옛 줄은 안 쓴다
+
+  python -m evaluation.finetune.tools.examples build   # 맞는 캐시 줄이 없으면 실패(phrasing export → 채우기 → import)
 """
 
 import argparse
@@ -29,10 +31,12 @@ from collections import Counter
 from pathlib import Path
 
 from backend.assistant import FAILED_TEXT
+from evaluation.assistant_scenarios import gold_conn
 from evaluation.assistant_score import tool_params
 from evaluation.finetune.tools import phrasing
 from evaluation.finetune.tools import skeletons as sks
 from evaluation.finetune.tools.capture import RECOVER_TOOLS, capture, script_for, with_recovery
+from generator.llm_jobs import Cache
 from generator.paths import output_paths
 from shared.clinic import Clinic, load_clinic
 from shared.qwen_tools import to_qwen
@@ -50,12 +54,27 @@ def tool_params_listing() -> dict[str, list[str]]:
     return {name: sorted(params) for name, params in sorted(tool_params().items())}
 
 
-def load_variants(cache: Path) -> dict[str, dict]:
-    """말투 캐시 → {뼈대 id: 통과한 마지막 시도 줄}"""
+def current_entries(
+    skeletons: list[dict], cache: Path, conn, clinic: Clinic, *, app_db: Path, source_db: Path
+) -> dict[str, dict]:
+    """뼈대마다 지금 작업(1차 잡기 → phrasing.job_input)의 해시와 맞는 통과 줄 → {뼈대 id: {output, cards}}.
+    캐시의 시도 번호는 (건, prompt_hash, input_hash)마다라 다시 뽑은 뼈대의 옛 줄을 고르지 않게 해시로만 찾는다.
+    cards는 지금 작업의 것(턴마다)"""
+    found = Cache(cache)
+    system = phrasing.PROMPT.read_text(encoding="utf-8")
+    inputs, _errors = phrasing.job_inputs(
+        skeletons, conn, clinic, app_db=app_db, source_db=source_db
+    )
     out = {}
-    for e in phrasing.read_jsonl(cache) if cache.exists() else []:
-        if e["status"] == "ok" and e["attempt"] >= out.get(e["item"], {}).get("attempt", 0):
-            out[e["item"]] = e
+    for x in inputs:
+        output, _next = found.find(
+            x["item"], *phrasing.job_hashes(x["payload"], x["checks"], system)
+        )
+        if output is not None:
+            out[x["item"]] = {
+                "output": output,
+                "cards": [t["cards"] for t in x["checks"]["turns"]],
+            }
     return out
 
 
@@ -66,22 +85,10 @@ def _pick(ids: list[str], share: float, stage: str, seed: int) -> set[str]:
     return set(rng.sample(sorted(ids), max(1, round(len(ids) * share))))
 
 
-def _stale(sk: dict, variant: dict) -> str | None:
-    """캐시 변형이 지금 뼈대와 안 맞음(뼈대를 다시 뽑은 뒤 남은 줄) — 정답이 문장과 어긋나지 않게 버린다"""
-    if len(variant["turns"]) != len(sk["must"]):
-        return "뼈대와 턴 수 다름"
-    for t, must in zip(variant["turns"], sk["must"], strict=True):
-        words = [must.get("who"), must.get("procedure")]
-        if any(w and not phrasing.said(t["user"], w) for w in words) or (
-            must["date_words"] and not any(phrasing.said(t["user"], w) for w in must["date_words"])
-        ):
-            return "뼈대 값 없는 문장(낡은 캐시)"
-    return None
-
-
 def _failed_gold_calls(scripts: list[list[dict]], turns: list[dict]) -> list[str]:
     """대본의 학습 목표 호출(train True) 중 실제 도구에서 실패한 것 — 정답 계산(booking_end)과 도구가 어긋난 뼈대
-    (예: 토요일 13:00 — 정답 pm은 PM_START부터, 도구 오후는 점심 끝부터). 그 뒤 목표가 정답과 맞지 않아 버린다"""
+    (예: 토요일 13:00 — 정답 pm은 PM_START부터, 도구 오후는 점심 끝부터, 뼈대가 이제 피한다). 그 뒤 목표가 정답과
+    맞지 않아 버린다"""
     return [
         s["name"]
         for script, t in zip(scripts, turns, strict=True)
@@ -117,7 +124,7 @@ def build(
     clinic: Clinic,
     seed: int,
 ) -> dict:
-    """뼈대 + 말투 캐시({뼈대 id: 캐시 줄}, load_variants) → {scenarios, sft: {train, valid}, grpo: {train, valid},
+    """뼈대 + 말투({뼈대 id: {output, cards}}, current_entries) → {scenarios, sft: {train, valid}, grpo: {train, valid},
     dropped: 이유별 버린 변형 수, recovered: 회복 예 변형 수, chars: 예마다 입력(메시지 + 도구 설명) 문자 수}"""
     turns_of = {sk["id"]: sk["plan"][2:] for sk in skeletons}
     can_recover = [
@@ -142,9 +149,6 @@ def build(
             continue
         side = "valid" if sk["id"] in valid else "train"
         for v, variant in enumerate(entry["output"]["variants"], 1):
-            if why := _stale(sk, variant):
-                out["dropped"][why] += 1
-                continue
             sid = f"{sk['id']}-{v}"
             users = [t["user"] for t in variant["turns"]]
             scripts = [script_for(t, u) for t, u in zip(turns_of[sk["id"]], users, strict=True)]
@@ -245,19 +249,20 @@ def main(argv=None) -> int:
         print(f"뼈대 파일 없음: {SKELETONS} — python -m evaluation.finetune.tools.skeletons 먼저")
         return 1
     skeletons = json.loads(SKELETONS.read_text(encoding="utf-8"))
-    cache = load_variants(CACHE)
-    if not cache:
+    if not CACHE.exists() or not any(e["status"] == "ok" for e in phrasing.read_jsonl(CACHE)):
         print(f"말투 캐시에 통과한 줄이 없음: {CACHE} — phrasing export → 채우기 → import 먼저")
         return 1
-    p = output_paths()
-    out = build(
-        skeletons,
-        cache,
-        app_db=p["app"],
-        source_db=p["source"],
-        clinic=load_clinic(),
-        seed=sks._seed(),
-    )
+    p, clinic = output_paths(), load_clinic()
+    kw = {"app_db": p["app"], "source_db": p["source"], "clinic": clinic}
+    conn = gold_conn(p["source"], p["app"])
+    try:
+        cache = current_entries(skeletons, CACHE, conn, **kw)
+    finally:
+        conn.close()
+    if not cache:
+        print("지금 뼈대와 맞는 말투 캐시 줄이 없음 — 뼈대를 다시 뽑았으면 phrasing export부터")
+        return 1
+    out = build(skeletons, cache, seed=sks._seed(), **kw)
     train_json = p["assistant_scenarios"].with_name("assistant_train.json")
     write(out, DATA, train_json)
     n = {k: {s: len(out[k][s]) for s in ("train", "valid")} for k in ("sft", "grpo")}

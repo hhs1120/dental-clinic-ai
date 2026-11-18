@@ -189,3 +189,25 @@ def test_recon_lookup_months(rich):
     assert sk._month_words(date(2026, 5, 1), today) == ["지난달", "지난 달", "5월"]
     for t, m in turns:
         assert any(w in t["user"] for w in m["date_words"])
+
+
+def test_saturday_draft_never_pm(rich):
+    """토요일 초안은 오후(pm) 시간대를 뽑지 않는다 — 정답 pm(PM_START부터)과 도구 오후(점심 끝부터)가 토요일
+    13:00에서 어긋난다. 오전·가장 이른·실제 빈 시각만"""
+    sat = date(2026, 6, 13)
+    assert sat.weekday() == 5 and day_off(rich, sat) is None
+    whens = Counter()
+    for seed in range(60):
+        cx = sk._Cx(
+            rich, CLINIC, date(2026, 6, 10), random.Random(seed), _taken(), sk._procs(rich)
+        )
+        got = sk._booking_slot(cx, "C-00004", False, [sat])
+        if got:
+            whens[got[2]] += 1
+    assert whens and not [w for w in whens if "pm" in w]
+    built = sk.skeletons(rich, CLINIC, n=40, seed=3)
+    for s in built:
+        for t in s["plan"][2:]:
+            for c in t["calls"]:
+                if "draft" in c and date.fromisoformat(c["draft"]["date"]).weekday() == 5:
+                    assert "pm" not in c["when"], s["id"]
