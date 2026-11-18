@@ -1,6 +1,6 @@
 """AI 비서 시나리오 채점 함수 (AI 비서 설계 §7·§7.1) — 정답(ground_truth/assistant_scenarios.json)의 턴 gold
-= {tools, args, end}와 실행 기록을 맞춘다. 실행은 evaluation/assistant.py. 다음 묶음의 보상 함수가 `score_call`을 그대로
-쓴다(도구 호출 한 번 단위).
+= {tools, args, end}와 실행 기록을 맞춘다. 실행은 evaluation/assistant.py. 툴콜링 튜닝 보상 `score_step`이 턴 안
+위치를 더해 `score_call`(도구 호출 한 번 단위)을 부른다.
 - 도구 선택: gold 도구 집합 ⊆ 부른 도구(조회 도구를 더 부르는 건 허용 — done_tools는 뺌). 휴진일 예약 턴은 대안
   `alt_tools`(휴진으로 실패하는 초안 시도)도 정답 — 그때 인자는 실패한 호출에서도 맞춘다
 - 인자: gold 인자의 키·값이 그 턴 호출 어딘가에 같게
