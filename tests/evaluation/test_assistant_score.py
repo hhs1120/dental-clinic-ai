@@ -196,6 +196,7 @@ def test_run_scenario_shares_one_log_across_scenarios(conn, tmp_path):
     # 시나리오마다 도구 단계 1회(done_tools) + 답 단계 1회
     assert [t["cost_usd"] for t in first["turns"] + second["turns"]] == [0.02, 0.02]
     assert first["turns"][0]["text"] == "안녕하세요" and first["turns"][0]["cards"] == []
+    assert first["turns"][0]["tool_fallback_reason"] is None  # A는 폴백 없음
     lines = (tmp_path / "llm.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 4
     day = date.fromisoformat(json.loads(lines[0])["at"][:10])
@@ -324,3 +325,115 @@ def test_fallback_rate_and_latency():
     runs = [{"id": f"s{i}", "turns": [t]} for i, t in enumerate([*turns, old])]
     r = score_run(scs, runs)
     assert r["fallback_rate"] == 0.25 and r["latency_per_turn"] == 2000
+
+
+# --- C 실행 전 로컬 모델 적재(튜닝 설계 §6.1) · A·C 나란히 채점(§7) ---
+
+LOCAL_CFG = {
+    "aliases": {"chat": ["claude-sonnet-5-5"], "tools_qwen": ["q"]},
+    "models": {"claude-sonnet-5-5": {}, "q": {"provider": "mlx", "base": "org/repo"}},
+}
+
+
+class _GatewayMade(Exception):
+    """적재를 지나 게이트웨이를 만들러 갔다는 표시"""
+
+
+def _no_gateway(split):
+    raise _GatewayMade
+
+
+def _keep_aliases(monkeypatch):
+    """main run이 바꾸는 backend.assistant 별칭을 테스트 뒤 되돌린다"""
+    monkeypatch.setattr(ev.assistant, "TOOL_ALIAS", ev.assistant.TOOL_ALIAS)
+    monkeypatch.setattr(ev.assistant, "REPLY_ALIAS", ev.assistant.REPLY_ALIAS)
+
+
+def test_run_stops_when_local_model_fails_to_load(monkeypatch, capsys):
+    """로컬 별칭 실행은 첫 시나리오 전에 모델을 적재 — 실패하면 모든 턴이 Sonnet 폴백으로 과금되지 않게 게이트웨이를
+    만들기 전에 0이 아닌 값으로 멈춘다"""
+    _keep_aliases(monkeypatch)
+    monkeypatch.setattr(ev, "load_config", lambda: LOCAL_CFG)
+
+    def boom(name, c):
+        raise ImportError("No module named 'mlx_lm'")
+
+    monkeypatch.setattr(ev.llm, "_local_model", boom)
+    monkeypatch.setattr(ev, "make_gateway", _no_gateway)
+    assert ev.main(["run", "--split", "dev", "--tool-alias", "tools_qwen"]) == 1
+    err = capsys.readouterr().err
+    assert "tools_qwen" in err and "--group finetune" in err
+
+
+def test_run_loads_local_model_before_gateway(monkeypatch):
+    _keep_aliases(monkeypatch)
+    monkeypatch.setattr(ev, "load_config", lambda: LOCAL_CFG)
+    seen = []
+    monkeypatch.setattr(ev.llm, "_local_model", lambda name, c: seen.append(name))
+    monkeypatch.setattr(ev, "make_gateway", _no_gateway)
+    with pytest.raises(_GatewayMade):
+        ev.main(["run", "--split", "dev", "--tool-alias", "tools_qwen"])
+    assert seen == ["q"]
+
+
+def test_run_sonnet_alias_loads_nothing(monkeypatch):
+    _keep_aliases(monkeypatch)
+    monkeypatch.setattr(ev, "load_config", lambda: LOCAL_CFG)
+
+    def never(name, c):
+        raise AssertionError("A는 로컬 모델을 올리지 않는다")
+
+    monkeypatch.setattr(ev.llm, "_local_model", never)
+    monkeypatch.setattr(ev, "make_gateway", _no_gateway)
+    with pytest.raises(_GatewayMade):
+        ev.main(["run", "--split", "dev", "--tool-alias", "chat"])
+
+
+def test_is_local_and_warm(monkeypatch):
+    """warm은 로컬(mlx) 모델만 적재 — 과금 별칭은 아무것도 안 함"""
+    assert ev.is_local(LOCAL_CFG, "tools_qwen") and not ev.is_local(LOCAL_CFG, "chat")
+    seen = []
+    monkeypatch.setattr(ev.llm, "_local_model", lambda name, c: seen.append((name, c["base"])))
+    ev.warm(LOCAL_CFG, "chat")
+    ev.warm(LOCAL_CFG, "tools_qwen")
+    assert seen == [("q", "org/repo")]
+
+
+def test_makefile_c_run_uses_finetune_group():
+    """C(TOOL_ALIAS=…) 실행은 mlx-lm이 있는 finetune 그룹으로 — A(별칭 없음)는 기본 그룹 그대로"""
+    text = (ev.ROOT / "Makefile").read_text(encoding="utf-8")
+    recipe = text.split("\nassistant-eval:\n", 1)[1].splitlines()[0]
+    assert "$(if $(TOOL_ALIAS),--group finetune)" in recipe
+
+
+def _row(id_, tool_alias, version=None):
+    return {
+        "id": id_,
+        "type": "lookup",
+        "version": version or ev.current_version(),
+        "tool_alias": tool_alias,
+        "reply_alias": "chat",
+        "turns": [_t([FREE_CALL])],
+    }
+
+
+def test_score_all_pairs_a_first(tmp_path, monkeypatch):
+    """지금 버전 실행 줄에 있는 (도구, 답) 별칭 쌍마다 채점 — 기본(A)이 먼저, 옛 버전 별칭은 빼고"""
+    out = tmp_path / "runs.jsonl"
+    rows = [_row("a", "tools_qwen"), _row("a", "chat"), _row("a", "zzz", version="old")]
+    out.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    monkeypatch.setitem(ev.RUNS, "dev", out)
+    monkeypatch.setattr(ev, "load_scenarios", lambda split: SCENARIOS)
+    got = ev.score_all("dev")
+    assert [(r["tool_alias"], r["reply_alias"]) for r in got] == [
+        ("chat", "chat"),
+        ("tools_qwen", "chat"),
+    ]
+    assert [r["n"] for r in got] == [1, 1]
+
+
+def test_score_all_without_rows_keeps_default_block(tmp_path, monkeypatch):
+    monkeypatch.setitem(ev.RUNS, "dev", tmp_path / "none.jsonl")
+    monkeypatch.setattr(ev, "load_scenarios", lambda split: SCENARIOS)
+    [only] = ev.score_all("dev")
+    assert (only["tool_alias"], only["n"]) == ("chat", 0)

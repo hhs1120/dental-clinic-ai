@@ -24,13 +24,14 @@ from evaluation.assistant import (
     RunLog,
     current_version,
     end_state,
+    is_local,
     load_runs,
     load_scenarios,
     scenario_db,
+    warm,
 )
 from evaluation.assistant import RUNS as A_RUNS
 from evaluation.assistant_score import score_run, score_turn
-from shared import llm
 from shared.llm import load_config
 
 OUT = Path(__file__).resolve().parent / "out"
@@ -187,19 +188,6 @@ def render(r: dict, label: str) -> list[str]:
             f" · 도구 선택 {pct(v['tool_selection'])}"
         )
     return [*out, ""]
-
-
-def is_local(cfg: dict, alias: str) -> bool:
-    """별칭의 모델이 모두 로컬(mlx)이면 참 — 과금 없음"""
-    return all(cfg["models"][m].get("provider") == "mlx" for m in cfg["aliases"][alias])
-
-
-def warm(cfg: dict, alias: str) -> None:
-    """로컬(mlx) 모델을 미리 적재 — 첫 턴 시간에 적재가 들지 않게. 로컬이 아닌 모델은 건너뛴다"""
-    for m in cfg["aliases"][alias]:
-        if cfg["models"][m].get("provider") == "mlx":
-            with llm._LOCAL_LOCK:
-                llm._local_model(m, cfg["models"][m])
 
 
 def make_gateway(cfg: dict, log_path: Path):

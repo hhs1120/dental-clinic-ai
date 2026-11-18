@@ -588,3 +588,18 @@ def test_render_hard_lines_by_type_and_half():
     text = "\n".join(ev._render_hard(h))
     assert "어려운 통화" in text and "고르게 나눈" in text
     assert "| 전체 | 2 |" in text and "| reversal | 2 |" in text and "| calm_urgent | 2 |" in text
+
+
+def test_dev_report_shows_assistant_a_and_c_side_by_side(conn, tmp_path, monkeypatch):
+    """AI 비서 실행 줄에 별칭 쌍이 둘이면 리포트에 절이 둘 — A(기본 별칭)가 먼저(튜닝 설계 §7)"""
+    from tests.evaluation.test_assistant_score import SCENARIOS, _row
+
+    runs = tmp_path / "assistant_runs.jsonl"
+    rows = [_row("a", "tools_qwen"), _row("a", "chat")]
+    runs.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    monkeypatch.setitem(ev.assistant.RUNS, "dev", runs)
+    monkeypatch.setattr(ev.assistant, "load_scenarios", lambda split: SCENARIOS)
+    out = ev.run(conn, reports_dir=tmp_path, app=FakeApp())
+    md = out["report_path"].read_text(encoding="utf-8")
+    assert md.count("## AI 비서 시나리오") == 2
+    assert md.index("도구 chat ·") < md.index("도구 tools_qwen ·")

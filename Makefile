@@ -203,9 +203,9 @@ recon:
 expense-ai:
 	uv run $(if $(wildcard .env),--env-file .env) python -m backend.expense_agent run $(foreach m,$(MONTHS),--month $(m)) $(if $(NO_BATCH),--no-batch)
 
-# AI 비서 시나리오 평가(evaluation/assistant.py, AI 비서 설계 §7.1) — dev 시나리오를 시나리오마다 새 앱 DB(evaluation/assistant_dbs/, 확인 뒤 지움)에서 돌려 evaluation/assistant_runs.jsonl에(과금, 이어 돎). TOOL_ALIAS=·REPLY_ALIAS=로 모델 별칭, BASELINE=1이면 lookup 첫 턴 ③ 기준선도. test는 python -m evaluation.assistant run --split test 뒤 score --split test(사람)
+# AI 비서 시나리오 평가(evaluation/assistant.py, AI 비서 설계 §7.1) — dev 시나리오를 시나리오마다 새 앱 DB(evaluation/assistant_dbs/, 확인 뒤 지움)에서 돌려 evaluation/assistant_runs.jsonl에(과금, 이어 돎). TOOL_ALIAS=·REPLY_ALIAS=로 모델 별칭(TOOL_ALIAS=면 finetune 그룹 — 로컬 모델을 먼저 적재하고 실패하면 멈춤, 튜닝 설계 §6.1), BASELINE=1이면 lookup 첫 턴 ③ 기준선도. test는 python -m evaluation.assistant run --split test 뒤 score --split test(사람)
 assistant-eval:
-	uv run $(if $(wildcard .env),--env-file .env) python -m evaluation.assistant run --split dev $(if $(TOOL_ALIAS),--tool-alias $(TOOL_ALIAS)) $(if $(REPLY_ALIAS),--reply-alias $(REPLY_ALIAS)) $(if $(BASELINE),--baseline)
+	uv run $(if $(TOOL_ALIAS),--group finetune) $(if $(wildcard .env),--env-file .env) python -m evaluation.assistant run --split dev $(if $(TOOL_ALIAS),--tool-alias $(TOOL_ALIAS)) $(if $(REPLY_ALIAS),--reply-alias $(REPLY_ALIAS)) $(if $(BASELINE),--baseline)
 
 # 샘플 종이 차트 PNG(demo/paper_charts/, 설치된 Chrome으로 찍는다) — 업스테이지 호출 없음
 paper-charts: frontend/node_modules

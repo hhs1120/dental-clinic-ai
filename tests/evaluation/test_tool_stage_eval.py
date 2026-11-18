@@ -11,6 +11,7 @@ import pytest
 
 from evaluation.finetune.tools import stage_eval as se
 from evaluation.finetune.tools.capture import ScriptedGateway
+from shared import llm
 from tests.backend.test_emr_bridge import CLINIC, WED, conn, src
 
 PATIENT = {"name": "query_patient", "args": {"chart_no": "C-00001"}, "train": True}
@@ -215,7 +216,7 @@ def test_warm_loads_local_models_once(monkeypatch):
         "models": {"claude-sonnet-5-5": {}, "q": {"provider": "mlx", "base": "org/repo"}},
     }
     seen = []
-    monkeypatch.setattr(se.llm, "_local_model", lambda name, c: seen.append((name, c["base"])))
+    monkeypatch.setattr(llm, "_local_model", lambda name, c: seen.append((name, c["base"])))
     se.warm(cfg, "chat")
     se.warm(cfg, "tools_base")
     assert seen == [("q", "org/repo")]

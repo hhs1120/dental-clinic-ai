@@ -7,6 +7,7 @@ LLM 호출 기록은 시나리오 DB가 아니라 실행 전체가 함께 쓰는
 새로 시작하지 않고, 턴 비용은 그 턴 동안 기록된 호출 비용 합(③ 위임 호출 포함)이다(RunLog).
 검색 색인은 시나리오 DB에 없어 ask_records는 "색인 없음"으로 답 단계에 넘어간다(도구 선택·인자만 채점한다).
 기준선: lookup 유형 첫 턴을 ③ chat.chat에 넣은 도구 선택(보고만).
+도구 별칭이 로컬(mlx)이면 첫 시나리오 전에 모델을 적재하고 실패하면 멈춘다(튜닝 설계 §6.1 — uv run --group finetune).
 
   python -m evaluation.assistant run --split dev [--tool-alias chat] [--reply-alias chat] [--baseline]  # 과금
   python -m evaluation.assistant score --split dev|test   # 저장된 줄로 채점(test는 사람, 평가 설계 §2.7)"""
@@ -15,6 +16,7 @@ import argparse
 import json
 import shutil
 import sqlite3
+import sys
 import tempfile
 import time
 from datetime import date
@@ -23,7 +25,9 @@ from pathlib import Path
 from backend import assistant, assistant_tools, chat, db
 from evaluation.assistant_score import score_run, score_turn
 from generator.paths import output_paths
+from shared import llm
 from shared.clinic import load_clinic
+from shared.llm import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = ROOT / "ground_truth" / "assistant_scenarios.json"
@@ -196,6 +200,7 @@ def run_scenario(
                         "cards": out["cards"],
                         "cost_usd": round(gw.log.total - before, 6),
                         "tool_fallback": out["tool_fallback"],
+                        "tool_fallback_reason": out["tool_fallback_reason"],
                         "latency_ms": round((time.monotonic() - t0) * 1000),
                     }
                 )
@@ -250,6 +255,19 @@ def score(split: str, tool_alias: str | None = None, reply_alias: str | None = N
     return meta | score_run(load_scenarios(split), rows)
 
 
+def score_all(split: str) -> list[dict]:
+    """지금 버전 실행 줄에 있는 (도구, 답) 별칭 쌍마다 score — 기본 쌍(A)이 먼저, 나머지는 이름 순(튜닝 설계 §7
+    "A·C를 나란히"). 줄이 없어도 기본 쌍 한 절은 낸다"""
+    version = current_version()
+    pairs = {
+        (r["tool_alias"], r["reply_alias"])
+        for r in load_runs(RUNS[split])
+        if r["version"] == version
+    }
+    default = (assistant.TOOL_ALIAS, assistant.REPLY_ALIAS)
+    return [score(split, t, r) for t, r in [default, *sorted(pairs - {default})]]
+
+
 def render(r: dict) -> list[str]:
     """평가 리포트 절 — 시나리오 채점(AI 비서 설계 §7.1)"""
 
@@ -275,6 +293,31 @@ def render(r: dict) -> list[str]:
     return [*out, ""]
 
 
+def is_local(cfg: dict, alias: str) -> bool:
+    """별칭의 모델이 모두 로컬(mlx)이면 참 — 과금 없음"""
+    return all(cfg["models"][m].get("provider") == "mlx" for m in cfg["aliases"][alias])
+
+
+def warm(cfg: dict, alias: str) -> None:
+    """로컬(mlx) 모델을 미리 적재 — 첫 턴 시간에 적재가 들지 않게. 로컬이 아닌 모델은 건너뛴다"""
+    for m in cfg["aliases"][alias]:
+        if cfg["models"][m].get("provider") == "mlx":
+            with llm._LOCAL_LOCK:
+                llm._local_model(m, cfg["models"][m])
+
+
+def preload(alias: str) -> str | None:
+    """도구 단계 별칭의 로컬 모델을 첫 시나리오 전에 적재 — 실패하면 이유 글(튜닝 설계 §6.1). 적재 실패를 그대로 두면
+    게이트웨이가 턴마다 실패로 돌려 모든 턴이 Sonnet 폴백(§6.3)으로 과금되고 C 줄로 쌓인다"""
+    try:
+        warm(load_config(), alias)
+    except ImportError:
+        return f"{alias}: mlx_lm 없음 — uv run --group finetune으로 실행(make assistant-eval은 TOOL_ALIAS=면 붙인다)"
+    except Exception as e:  # 모델 폴더 없음·메모리 부족 등
+        return f"{alias}: 로컬 모델 적재 실패 {type(e).__name__}: {e} — uv run --group finetune·모델 경로 확인"
+    return None
+
+
 def make_gateway(split: str):
     """앱 게이트웨이와 같은 시간 제한·재시도(backend/harness/llm.py), 기록만 LLM_LOG(RunLog)"""
     import anthropic
@@ -295,6 +338,9 @@ def main(argv=None) -> int:
     p.add_argument("--baseline", action="store_true", help="lookup 첫 턴 ③ 도구 선택도 보고")
     args = p.parse_args(argv)
     if args.command == "run":
+        if err := preload(args.tool_alias):
+            print(err, file=sys.stderr)
+            return 1
         assistant.TOOL_ALIAS, assistant.REPLY_ALIAS = args.tool_alias, args.reply_alias
         paths = output_paths()
         kw = {
