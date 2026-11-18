@@ -432,7 +432,7 @@ def test_train_json_passes_isolation(): ...  # check_assistant_train_isolation =
 ## 운영 단계(코드 작업 뒤, 사람 확인 지점마다 멈춤)
 
 1. 제로샷: `make tool-stage-eval ALIAS=tools_base LABEL=zero`(무료) — 표를 보여 준다
-2. 뼈대(기존 뒤에 도구별 균형 뼈대 덧붙임) → `phrasing export` → 작업 수를 보여 주고 채우기 경로를 묻는다(`fill-api` 과금 예상액 / Claude Code 보조 에이전트) → `import` → `examples build`
+2. 뼈대(기존 뒤에 도구별 균형 뼈대, 그 뒤에 쓰기 거절·조회만 짝 뼈대 덧붙임 — 앞 뼈대의 말투 캐시는 그대로) → `phrasing export` → 작업 수를 보여 주고 채우기 경로를 묻는다(`fill-api` 과금 예상액 / Claude Code 보조 에이전트) → `import` → `examples build`(결과 뒤 끝 `done_tools` 줄은 train `DONE_KEEP`개만 남는다)
 3. GPU 전 변환 시험 — 기본 2B를 bf16 HF 폴더로 저장해 `convert.py`로 MLX 변환하고, `make tool-stage-eval`로 mlx-community 기본(`tools_base`)과 같은 결과인지 본다
 4. Colab SFT 2B·4B(같은 학습 데이터, 사람이 노트북 실행 — 짧은 시험 실행(5~10 step)으로 NaN·메모리·step 시간을 먼저 본다) → `convert` → `make tool-stage-eval ALIAS=tools_qwen LABEL=sft-2b`·`sft-4b` 나란히
 5. GRPO는 SFT 결과를 보고 사람이 정한다(2B 무료 T4, 4B 유료 GPU) → `convert` → `LABEL=grpo-2b`
