@@ -1,6 +1,6 @@
 # 출력 경로는 generator/paths.py
 
-.PHONY: data verify test lint fmt eval index fixture llm-import llm-fill-api llm-prune dev classify judge disagreements blind-judge gold-arbitrate gold-audit hard-label hard-review autoclose auto-policy action-label action-audit followups followup-eval e2e prompt-gate gate prep claim-check claim-omission claim-evidence claim-appeal-dev claim-qa-draft claim-qa-review claim-omission-cases claim-omission-synth claim-check-sample claim-check-dev recon expense-ai report trust-eval improve assistant-eval paper-charts
+.PHONY: data verify test lint fmt eval index fixture llm-import llm-fill-api llm-prune dev classify judge disagreements blind-judge gold-arbitrate gold-audit hard-label hard-review autoclose auto-policy action-label action-audit followups followup-eval e2e prompt-gate gate prep claim-check claim-omission claim-evidence claim-appeal-dev claim-qa-draft claim-qa-review claim-omission-cases claim-omission-synth claim-check-sample claim-check-dev recon expense-ai report trust-eval improve assistant-eval paper-charts tool-stage-eval
 
 data:
 	PYTHONHASHSEED=0 uv run python -m generator $(if $(FAKE_LLM),--fake-llm)
@@ -210,3 +210,6 @@ assistant-eval:
 # 샘플 종이 차트 PNG(demo/paper_charts/, 설치된 Chrome으로 찍는다) — 업스테이지 호출 없음
 paper-charts: frontend/node_modules
 	uv run python demo/paper_charts/make.py
+# AI 비서 무료 도구 단계 채점(evaluation/finetune/tools/stage_eval.py, 튜닝 설계 §3·§7) — dev 턴마다 앞 턴은 A 답으로 넣고 도구 단계만 ALIAS=로 돌려 evaluation/finetune/tools/out/stage_<LABEL>.jsonl에(LABEL 없으면 별칭). 로컬(mlx) 별칭만 — 과금 별칭은 --yes-paid로 직접
+tool-stage-eval:
+	uv run --group finetune python -m evaluation.finetune.tools.stage_eval --alias $(ALIAS) $(if $(LABEL),--label $(LABEL))

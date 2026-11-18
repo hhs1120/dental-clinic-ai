@@ -17,6 +17,8 @@ aliases:
   action_label: [claude-opus-5-5]                  # 처리 정답 라벨(evaluation/call_actions.py) — 후속 에이전트(Sonnet)와 다른 모델, 폴백 없음
   improve: [claude-opus-5-5]                       # ② 개선 에이전트(evaluation/improve_agent.py) — 분류(Haiku)보다 상위, 폴백 없음(자동 개선 설계 §3)
   chart_ocr: [claude-sonnet-5-5]                   # 종이 차트 이관 정리(backend/chart_ocr.py) — OCR 글자·좌표 → 항목, 비교에서 정보 추출·Solar·Haiku보다 나음(AI 실험 기록 §40)
+  tools_base: [qwen3.5-2b-base-tools]               # AI 비서 도구 단계 제로샷 하한 — 로컬 Qwen(--group finetune), 폴백 없음(턴 폴백은 backend/assistant.py, 튜닝 설계 §3·§6.3)
+  tools_qwen: [qwen3.5-2b-tools]                    # AI 비서 도구 단계 학습 모델(C) — 로컬 Qwen, 폴백 없음(같은 이유)
 # 모델별 단가($/1M 토큰). cache_read가 없으면 input의 0.1배. server_fallback: 서버 측 거절 폴백(fallbacks: "default")
 models:
   claude-opus-5-5: { input: 4.00, output: 20.00, cache_read: 0.20 }  # 서버 측 폴백 안 씀 — evaluation/ 전용(골드 점검 중재·어려운 통화·처리 정답 라벨·개선 에이전트)
@@ -29,5 +31,7 @@ models:
   text-embedding-3-small: { input: 0.02, output: 0, provider: openai }   # 검색 임베딩 비교 조건 — platform.openai.com/docs/pricing
   solar-mini4: { input: 0.10, output: 0.40, provider: upstage }  # Upstage OpenAI 호환 API(Batch 없음) — 옛 판정기 v1·v2 기록의 단가
   qwen3.5-2b-judge: { provider: mlx, base: mlx-community/Qwen3.5-2B-bf16, adapter: evaluation/finetune/qwen/adapters/full, input: 0, output: 0 }  # 로컬 MLX(Batch 없음) — 어댑터는 커밋하지 않는다
+  qwen3.5-2b-base-tools: { provider: mlx, base: mlx-community/Qwen3.5-2B-bf16, input: 0, output: 0 }  # 도구 단계 제로샷(튜닝 설계 §3)
+  qwen3.5-2b-tools: { provider: mlx, base: evaluation/finetune/tools/models/2b-sft, input: 0, output: 0 }  # 도구 단계 학습 모델 — 학습 뒤 base를 GRPO 모델로 바꿔 간다(models/는 커밋 안 함)
 # 일일 비용 상한($) — 넘으면 즉시 호출을 하지 않는다(배치 제출은 상한 밖). 금액의 원본은 docs/치과 AX - 기능 정의.md §7 (tests/generator/test_doc_sync.py가 비교)
 daily_usd_limit: { generator: 40, runtime: 15 }

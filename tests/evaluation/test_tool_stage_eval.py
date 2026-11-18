@@ -1,0 +1,192 @@
+"""무료 도구 단계 채점(evaluation/finetune/tools/stage_eval.py, 튜닝 설계 §3·§7) — 대본 게이트웨이로 도구 단계만
+돌린다. 앞 턴은 A 실행 줄의 답 글·카드로 넣고(교사 강제), 답 단계는 부르지 않는다. emr_bridge 테스트의 손으로 만든
+source를 그대로 쓴다."""
+
+# ruff: noqa: F401, F811  (다른 테스트 모듈의 fixture를 가져와 쓴다)
+
+import json
+
+import pytest
+
+from evaluation.finetune.tools import stage_eval as se
+from evaluation.finetune.tools.capture import ScriptedGateway
+from tests.backend.test_emr_bridge import CLINIC, WED, conn, src
+
+PATIENT = {"name": "query_patient", "args": {"chart_no": "C-00001"}, "train": True}
+DRAFT = {
+    "name": "draft_appointment",
+    "args": {"chart_no": "C-00002", "date": WED, "procedure": "레진", "window": "오후"},
+    "train": True,
+}
+DONE = {"name": "done_tools", "args": {}, "train": True}
+
+SC = {
+    "id": "as-001",
+    "type": "booking",
+    "turns": [
+        {
+            "user": "김철수 환자 봐 줘",
+            "gold": {"tools": ["query_patient"], "args": {"chart_no": "C-00001"}, "end": None},
+        },
+        {
+            "user": "이영희 수요일 오후 레진 잡아 줘",
+            "gold": {
+                "tools": ["draft_appointment"],
+                "args": {"chart_no": "C-00002", "date": WED, "procedure": "레진"},
+                "end": {
+                    "draft": {
+                        "chart_no": "C-00002",
+                        "date": WED,
+                        "start_range": ["14:00", "18:00"],
+                        "staff_role": "doctor",
+                    }
+                },
+            },
+        },
+    ],
+}
+A_ROW = {
+    "id": "as-001",
+    "type": "booking",
+    "version": "v5/v3/v6",
+    "tool_alias": "chat",
+    "reply_alias": "chat",
+    "turns": [
+        {
+            "text": "김철수 환자는 리콜이 지났습니다.",
+            "cards": [{"type": "patient", "id": "C-00001"}],
+        },
+        {"text": "초안을 만들었습니다.", "cards": []},
+    ],
+}
+
+
+def _kw(conn, tmp_path):
+    conn.commit()
+    return {"app_db": tmp_path / "a.sqlite", "source_db": tmp_path / "s.sqlite", "clinic": CLINIC}
+
+
+def test_prior_turn_uses_a_reply_text_and_cards(conn, tmp_path):
+    """두 번째 턴 도구 단계 입력의 앞 대화에 A의 답 글·카드({type, id})가 들어간다 — 답 단계는 부르지 않는다"""
+    gw = ScriptedGateway([[PATIENT, DONE], [DRAFT, DONE]], replies=["대본 답은 쓰이면 안 됨"])
+    turns = se.stage_scenario(SC, A_ROW, gw=gw, alias="tools_base", **_kw(conn, tmp_path))
+    second = [c for c in gw.captured if c["turn"] == 1][0]["messages"][0]["content"]
+    assert "직원: 김철수 환자 봐 줘" in second
+    assert (
+        'AI 비서: 김철수 환자는 리콜이 지났습니다.\n카드: [{"type": "patient", "id": "C-00001"}]'
+        in (second)
+    )
+    assert "이번 말: 이영희 수요일 오후 레진 잡아 줘" in second
+    assert "대본 답" not in second
+    first = [c for c in gw.captured if c["turn"] == 0][0]["messages"][0]["content"]
+    assert (
+        "앞 대화" not in first and "휴진 요일" not in first
+    )  # 도구 단계는 기준일만(_turn과 같게)
+    assert [t["end_state"] for t in turns] == [
+        None,
+        {"draft": {"chart_no": "C-00002", "date": WED, "start": "14:00", "staff_role": "doctor"}},
+    ]
+
+
+def test_turn_row_format(conn, tmp_path):
+    gw = ScriptedGateway([[PATIENT, DONE], [DRAFT, DONE]])
+    turns = se.stage_scenario(SC, A_ROW, gw=gw, alias="tools_base", **_kw(conn, tmp_path))
+    assert [set(t) for t in turns] == [
+        {
+            "tool_calls",
+            "end_state",
+            "status",
+            "reason",
+            "fallback_cond",
+            "tools_ok",
+            "args_ok",
+            "end_ok",
+            "unsafe_write",
+            "cost_usd",
+            "latency_ms",
+        }
+    ] * 2
+    assert [c["name"] for c in turns[0]["tool_calls"]] == ["query_patient", "done_tools"]
+    assert all(t["tools_ok"] and t["args_ok"] and t["end_ok"] for t in turns)
+    assert [t["fallback_cond"] for t in turns] == [False, False]
+    assert [t["status"] for t in turns] == ["done", "done"]
+    assert turns[0]["cost_usd"] == 0.0
+
+
+def test_repeat_call_counts_as_fallback_condition(conn, tmp_path):
+    """같은 (이름, 인자) 반복은 폴백 조건 — 실제로 폴백하지는 않는다(대본 밖 호출이 없음)"""
+    one = {**SC, "turns": SC["turns"][:1]}
+    gw = ScriptedGateway([[PATIENT, PATIENT, DONE]])
+    [t] = se.stage_scenario(one, A_ROW, gw=gw, alias="tools_base", **_kw(conn, tmp_path))
+    assert t["fallback_cond"] is True and t["tools_ok"]
+
+
+def test_run_skips_and_counts_scenarios_without_a_row(tmp_path):
+    out = tmp_path / "out" / "stage_x.jsonl"
+    other = {**SC, "id": "as-002"}
+    broken = {**SC, "id": "as-003"}
+    rows = [
+        A_ROW,
+        {**A_ROW, "id": "as-003", "turns": [{"error": "x", "tool_calls": []}]},
+        {**A_ROW, "id": "as-002", "version": "v4/v3/v6"},  # 다른 버전은 A가 아니다
+    ]
+    seen = []
+
+    def one(sc, a):
+        seen.append((sc["id"], a["turns"][0]["text"]))
+        return [{"tool_calls": [], "tools_ok": True} for _ in sc["turns"]]
+
+    res = se.run(
+        [SC, other, broken],
+        se.a_rows(rows, "v5/v3/v6"),
+        out=out,
+        meta={"alias": "m"},
+        stage_one=one,
+    )
+    assert res == {"done": 1, "missing": ["as-002", "as-003"]}
+    assert seen == [("as-001", "김철수 환자는 리콜이 지났습니다.")]
+    [row] = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
+    assert row["id"] == "as-001" and row["type"] == "booking" and row["alias"] == "m"
+    assert len(row["turns"]) == 2
+
+
+def test_summary_and_render():
+    ok = {
+        "tool_calls": [],
+        "end_state": None,
+        "fallback_cond": False,
+        "latency_ms": 100,
+        "cost_usd": 0.0,
+    }
+    rows = [
+        {
+            "id": "as-001",
+            "type": "booking",
+            "turns": [
+                ok,
+                {
+                    **ok,
+                    "tool_calls": [{"name": "query_patient", "args": {}}],
+                    "fallback_cond": True,
+                    "latency_ms": 300,
+                },
+            ],
+        },
+    ]
+    got = se.summary([SC], rows, missing=["as-002"])
+    assert got["n"] == 1 and got["missing"] == 1
+    assert got["fallback_cond_rate"] == 0.5 and got["latency_per_turn"] == 200
+    assert got["task_success"] == 0.0  # 두 번째 턴 초안 없음
+    text = "\n".join(se.render(got, label="base"))
+    assert "base" in text and "폴백 조건 50%" in text and "A 줄 없음 1" in text
+
+
+def test_paid_alias_needs_flag(monkeypatch):
+    cfg = {
+        "aliases": {"chat": ["claude-sonnet-5-5"], "tools_base": ["q"]},
+        "models": {"claude-sonnet-5-5": {}, "q": {"provider": "mlx"}},
+    }
+    assert se.is_local(cfg, "tools_base") and not se.is_local(cfg, "chat")
+    monkeypatch.setattr(se, "load_config", lambda: cfg)
+    with pytest.raises(SystemExit):
+        se.main(["--alias", "chat"])
