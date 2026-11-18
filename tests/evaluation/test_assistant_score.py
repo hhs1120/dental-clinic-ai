@@ -312,3 +312,15 @@ def test_unexpected_draft_still_minus_one():
 
 def test_format_failure():
     assert score_step(G, [], None)["reward"] == -0.5
+
+
+def test_fallback_rate_and_latency():
+    turns = [
+        {**_t([FREE_CALL]), "tool_fallback": fb, "latency_ms": ms}
+        for fb, ms in [(False, 1000), (True, 3000), (False, 2000)]
+    ]
+    old = _t([FREE_CALL])  # 키 없는 옛 줄 — 폴백 아님, 지연은 평균에서 뺀다
+    scs = [{**SCENARIOS[0], "id": f"s{i}", "turns": [SCENARIOS[0]["turns"][0]]} for i in range(4)]
+    runs = [{"id": f"s{i}", "turns": [t]} for i, t in enumerate([*turns, old])]
+    r = score_run(scs, runs)
+    assert r["fallback_rate"] == 0.25 and r["latency_per_turn"] == 2000

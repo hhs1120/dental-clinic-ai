@@ -538,3 +538,75 @@ def test_closed_day_mixed_with_open_day_uses_reply(conn):
     gw = Turns(conn, [[CLOSED_FREE, open_day, DONE]], [reply("수요일은 빈 시간이 있습니다")])
     out = turn(conn, gw, "목요일이랑 수요일 빈 시간")
     assert out["text"] == "수요일은 빈 시간이 있습니다"
+
+
+# --- 도구 단계 폴백(로컬 별칭이 어긋나면 그 턴만 chat으로 다시, AI 비서 설계 §7.1) ---
+
+
+class Aliased(Turns):
+    """로컬 별칭의 도구 단계 호출을 실패시킬 수 있는 Turns"""
+
+    def __init__(self, conn, runs, replies, fail_local=False):
+        super().__init__(conn, runs, replies)
+        self.fail_local = fail_local
+
+    def complete(self, alias, **kw):
+        r = super().complete(alias, **kw)
+        if self.fail_local and alias == "local" and kw.get("ref"):
+            return replace(r, ok=False, error="형식 어긋남")
+        return r
+
+
+def _runs(conn):
+    return conn.execute("SELECT * FROM ax_agent_runs ORDER BY id").fetchall()
+
+
+def _aliases(gw):
+    return [a for a, kw in gw.calls if not kw.get("schema")]
+
+
+def test_no_fallback_for_sonnet(conn):
+    gw = Turns(conn, [[PATIENT, PATIENT, DONE]], [reply()])
+    out = turn(conn, gw, "김철수 환자")
+    assert out["tool_fallback"] is False and len(_runs(conn)) == 1
+    assert set(_aliases(gw)) == {assistant.TOOL_ALIAS}
+
+
+def test_fallback_on_local_format_failure(conn, monkeypatch):
+    monkeypatch.setattr(assistant, "TOOL_ALIAS", "local")
+    gw = Aliased(conn, [[PATIENT, DONE], [PATIENT, DONE]], [reply()], fail_local=True)
+    out = turn(conn, gw, "김철수 환자")
+    runs = _runs(conn)
+    assert out["tool_fallback"] is True and len(runs) == 2
+    assert runs[0]["status"] == "failed" and runs[1]["status"] == "done"
+    assert out["run_id"] == runs[1]["id"] and out["status"] == "ok"
+    assert _aliases(gw)[-1] == assistant.FALLBACK_ALIAS
+
+
+def test_fallback_on_repeat(conn, monkeypatch):
+    monkeypatch.setattr(assistant, "TOOL_ALIAS", "local")
+    gw = Turns(conn, [[PATIENT, PATIENT, DONE], [PATIENT, DONE]], [reply()])
+    out = turn(conn, gw, "김철수 환자")
+    assert out["tool_fallback"] is True and len(_runs(conn)) == 2
+    # 채점은 실제로 일어난 호출 전부 — 첫 실행 2번 + 폴백 1번
+    assert [c["name"] for c in out["tool_calls"] if c["name"] == "query_patient"] == [
+        "query_patient"
+    ] * 3
+
+
+def test_fallback_on_tool_error(conn, monkeypatch):
+    monkeypatch.setattr(assistant, "TOOL_ALIAS", "local")
+    bad = ("tool", "query_patient", {"nope": 1})
+    gw = Turns(conn, [[bad, DONE], [PATIENT, DONE]], [reply()])
+    out = turn(conn, gw, "김철수 환자")
+    assert out["tool_fallback"] is True and len(_runs(conn)) == 2
+
+
+def test_no_fallback_after_successful_draft(conn, monkeypatch):
+    monkeypatch.setattr(assistant, "TOOL_ALIAS", "local")
+    gw = Turns(
+        conn, [[DRAFT, PATIENT, PATIENT, DONE]], [reply("초안을 만들었습니다 승인해 주세요")]
+    )
+    out = turn(conn, gw, "이영희 수요일 레진")
+    assert out["tool_fallback"] is False and len(_runs(conn)) == 1
+    assert conn.execute("SELECT count(*) FROM ax_emr_writes").fetchone()[0] == 1

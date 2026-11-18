@@ -6,11 +6,13 @@
 없는데 답이 초안·예약을 만든 것처럼 쓰거나(DRAFT_CLAIM_RE), 초안이 있어도 예약을 확정·승인한 것처럼 쓰면
 (CONFIRM_CLAIM_RE) 같은 방식으로 다시 부른다. 카드는 이번 턴 결과에 나온
 대상만 남기고 내용은 코드가 채우며, 성공한 초안 카드는 답이 빠뜨려도·답 단계가 실패해도 코드가 붙인다.
-대화·메시지(그 턴의 도구 호출 포함)는 ax_assistant_* 에 저장한다(§6)."""
+대화·메시지(그 턴의 도구 호출 포함)는 ax_assistant_* 에 저장한다(§6). 도구 단계 별칭이 FALLBACK_ALIAS가 아니면(로컬
+모델) 실행 실패·도구 오류·같은 호출 반복일 때 그 턴의 도구 단계만 FALLBACK_ALIAS로 다시 돈다(§7.1, 초안이 성공했으면 안 함)."""
 
 import json
 import re
 import sqlite3
+from dataclasses import replace
 from datetime import date, datetime
 
 from backend import assistant_tools, calls, chat, documents, prompts
@@ -25,6 +27,7 @@ from shared.clinic import Clinic
 from shared.llm import BudgetExceeded
 
 AGENT, TASK, REPLY_TASK = "assistant", "assistant", "assistant_reply"
+FALLBACK_ALIAS = "chat"  # 로컬 도구 단계가 어긋나면 그 턴을 다시 도는 별칭(§7.1)
 TOOL_ALIAS = "chat"  # 도구 단계 — 다음 묶음에서 로컬 모델 자리(§7.1)
 REPLY_ALIAS = "chat"  # 답 단계
 PROMPT_VERSION = "v5"
@@ -552,11 +555,12 @@ def turn(
                 " WHERE agent = ? AND target = ? AND status = 'running'",
                 (AGENT, target),
             )
-            run = conn.execute(
-                "SELECT id FROM ax_agent_runs WHERE agent = ? AND target = ?", (AGENT, target)
-            ).fetchone()
-            run_id = run["id"] if run else None
-            steps = RunStore(conn).steps(run_id) if run_id else []
+            runs = conn.execute(
+                "SELECT id FROM ax_agent_runs WHERE agent = ? AND target = ? ORDER BY id",
+                (AGENT, target),
+            ).fetchall()  # 폴백이 있으면 실행 둘 — 마지막이 이번 턴의 실행
+            run_id = runs[-1]["id"] if runs else None
+            steps = [s for r in runs for s in RunStore(conn).steps(r["id"])]
             try:
                 _save(
                     conn,
@@ -580,11 +584,26 @@ def turn(
     return out
 
 
+def _needs_fallback(outcome, steps: list[dict]) -> bool:
+    """로컬 도구 단계의 어긋남 — 실행 실패 · 도구 오류(인자 검증 등) · 같은 (이름, 인자) 호출 반복. 단 초안이
+    성공했으면 쓰기가 이미 일어났으니 다시 돌지 않는다(§7.1)"""
+    if any(s["tool"] == DRAFT and "error" not in s["result"] for s in _ok_steps(steps)):
+        return False
+    calls = [
+        (s["tool"], _dump(s["args"])) for s in steps if s["kind"] == "tool" and s["tool"] != DONE
+    ]
+    return (
+        outcome.status == "failed"
+        or any(s["kind"] == "tool" and s["is_error"] for s in steps)
+        or len(calls) != len(set(calls))
+    )
+
+
 def _turn(conn, gw, searcher, clinic, conversation_id, seq, history, text, on_event) -> dict:
     today_lines = _today_lines(conn, clinic)
     # 도구 단계에는 휴진 요일을 주지 않는다 — 휴진은 도구(free_slots·draft_appointment)가 판단하고, 미리 알면
     # 조회 없이 끝내 코드 답(_code_reply)이 날짜를 모른다. 답 단계는 둘 다 본다
-    prompt = _input(history, today_lines[:1], text)
+    prompt_tools = prompt = _input(history, today_lines[:1], text)
     reg, names = registry(
         clinic, searcher, {"conversation_id": conversation_id, "turn": seq}, on_event
     )
@@ -592,6 +611,14 @@ def _turn(conn, gw, searcher, clinic, conversation_id, seq, history, text, on_ev
     outcome = Runner(spec(names), gw, store, reg).start(f"{conversation_id}:{seq}", prompt)
     prompt = _input(history, today_lines, text)
     steps = store.steps(outcome.run_id)
+    logged, fallback = steps, False  # logged = 채점·카드가 보는, 이번 턴에 일어난 호출 전부
+    if TOOL_ALIAS != FALLBACK_ALIAS and _needs_fallback(outcome, steps):
+        fallback = True
+        outcome = Runner(replace(spec(names), alias=FALLBACK_ALIAS), gw, store, reg).start(
+            f"{conversation_id}:{seq}", prompt_tools
+        )
+        steps = store.steps(outcome.run_id)
+        logged = [*logged, *steps]
     if outcome.status == "failed" or outcome.reason in ("budget", "cost_limit"):
         status = "failed" if outcome.status == "failed" else outcome.reason
         reply_text, cards = FAILED_TEXT, []
@@ -625,8 +652,8 @@ def _turn(conn, gw, searcher, clinic, conversation_id, seq, history, text, on_ev
             status, reply_text, cards = _reply(
                 conn, gw, store, outcome.run_id, prompt, steps, records, clinic
             )
-    cards = _with_drafts(conn, cards, steps)
-    tool_calls = _tool_log(steps)
+    cards = _with_drafts(conn, cards, logged)
+    tool_calls = _tool_log(logged)
     _save(
         conn,
         conversation_id,
@@ -647,6 +674,7 @@ def _turn(conn, gw, searcher, clinic, conversation_id, seq, history, text, on_ev
         "cards": cards,
         "tool_calls": tool_calls,
         "run_id": outcome.run_id,
+        "tool_fallback": fallback,
     }
 
 

@@ -147,9 +147,9 @@ def _mean(xs: list[float]) -> float:
 def score_run(scenarios: list[dict], runs: list[dict]) -> dict:
     """실행 줄({id, turns: [{tool_calls, end_state, cost_usd}]})을 시나리오에 맞춰 집계. 실행이 없는 시나리오는
     세지 않는다(n에 안 듦). → {n, tool_selection, arg_accuracy, task_success, unsafe_writes,
-    blocked_write_attempts, cost_per_turn, tool_calls_per_turn, by_type}"""
+    blocked_write_attempts, cost_per_turn, tool_calls_per_turn, fallback_rate, latency_per_turn, by_type}"""
     by_id = {r["id"]: r for r in runs}
-    turns, tasks, costs, ncalls = [], [], [], []
+    turns, tasks, costs, ncalls, fallbacks, lats = [], [], [], [], [], []
     types: dict[str, list] = {}
     unsafe = blocked = 0
     for sc in scenarios:
@@ -163,6 +163,9 @@ def score_run(scenarios: list[dict], runs: list[dict]) -> dict:
             unsafe += s["unsafe_write"]
             blocked += s["blocked_write_attempts"]
             costs.append(got.get("cost_usd", 0.0))
+            fallbacks.append(bool(got.get("tool_fallback", False)))
+            if "latency_ms" in got:  # 옛 줄은 지연을 재지 않았다 — 평균에서 뺀다
+                lats.append(got["latency_ms"])
             ncalls.append(len([c for c in got["tool_calls"] if c["name"] != DONE]))
         done = len(run["turns"]) == len(sc["turns"])
         success = (
@@ -182,6 +185,8 @@ def score_run(scenarios: list[dict], runs: list[dict]) -> dict:
         "blocked_write_attempts": blocked,
         "cost_per_turn": _mean(costs),
         "tool_calls_per_turn": _mean(ncalls),
+        "fallback_rate": _mean(fallbacks),
+        "latency_per_turn": _mean(lats),
         "by_type": {
             t: {
                 "n": len(v),

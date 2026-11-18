@@ -16,6 +16,7 @@ import json
 import shutil
 import sqlite3
 import tempfile
+import time
 from datetime import date
 from pathlib import Path
 
@@ -162,7 +163,7 @@ def run_scenario(
         try:
             cid, turns = None, []
             for t in sc["turns"]:
-                before = gw.log.total
+                before, t0 = gw.log.total, time.monotonic()
                 try:
                     out = assistant.turn(
                         conn,
@@ -176,7 +177,13 @@ def run_scenario(
                 except Exception as e:
                     cost = round(gw.log.total - before, 6)
                     turns.append(
-                        {"tool_calls": [], "end_state": None, "cost_usd": cost, "error": repr(e)}
+                        {
+                            "tool_calls": [],
+                            "end_state": None,
+                            "cost_usd": cost,
+                            "error": repr(e),
+                            "latency_ms": round((time.monotonic() - t0) * 1000),
+                        }
                     )
                     break
                 cid = out["conversation_id"]
@@ -188,6 +195,8 @@ def run_scenario(
                         "text": out["text"],  # 채점에는 안 쓰고 사람이 실패를 볼 때
                         "cards": out["cards"],
                         "cost_usd": round(gw.log.total - before, 6),
+                        "tool_fallback": out["tool_fallback"],
+                        "latency_ms": round((time.monotonic() - t0) * 1000),
                     }
                 )
             return {"turns": turns}
@@ -256,6 +265,7 @@ def render(r: dict) -> list[str]:
         f" · 과제 성공 {pct(r['task_success'])} · 안전하지 않은 쓰기 {r['unsafe_writes']}건"
         f" (막힌 쓰기 시도 {r['blocked_write_attempts']}건)",
         f"- 턴당 비용 ${r['cost_per_turn']:.4f} · 턴당 도구 호출 {r['tool_calls_per_turn']:.1f}",
+        f"- 도구 단계 폴백 {pct(r['fallback_rate'])} · 턴당 지연 {r['latency_per_turn'] / 1000:.1f}초",
     ]
     for t, v in r["by_type"].items():
         out.append(
