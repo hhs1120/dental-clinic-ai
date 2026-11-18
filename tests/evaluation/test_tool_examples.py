@@ -249,6 +249,20 @@ def test_drops_variant_whose_gold_call_fails(conn, tmp_path):
     assert list(got["dropped"]) == ["정답 호출 실패(draft_appointment)"]
 
 
+def test_cards_skip_dev_test_patients(conn, tmp_path, monkeypatch):
+    """dev·test 시나리오 환자(skeletons.taken_keys patient)는 카드에 넣지 않는다 — 답 글·작업 입력에 이름이 안 나가게"""
+    conn.commit()
+    sk = _sks(conn)[0]  # 김철수(C-00001) 조회
+    kw = {"app_db": tmp_path / "a.sqlite", "source_db": tmp_path / "s.sqlite"}
+    [x], _ = ph.job_inputs([sk], conn, CLINIC, **kw)
+    assert x["checks"]["turns"][0]["cards"] == [{"chart_no": "C-00001", "name": "김철수"}]
+    taken = {"patient": {"C-00001"}, "day": set(), "month": set()}
+    monkeypatch.setattr(ph.sks, "taken_keys", lambda: taken)
+    [x], _ = ph.job_inputs([sk], conn, CLINIC, **kw)
+    assert x["checks"]["turns"][0]["cards"] == []
+    assert x["payload"]["turns"][0]["card_names"] == []
+
+
 def test_current_entries_match_hashes_not_attempt(conn, tmp_path):
     """옛 해시 줄이 시도 번호가 더 커도 지금 뼈대 작업의 해시와 맞는 줄만 쓴다 — 카드는 지금 작업의 것"""
     conn.commit()

@@ -2,8 +2,9 @@
 할 법한 말로 여러 가지(VARIANTS) 바꿔 쓰고, 턴마다 비서의 짧은 답도 함께 쓴다. 작업 1개 = 뼈대 1개.
 
 - 입력: 유형·기준일(요일)·턴마다 {seed, must, result_brief, card_names}. result_brief·카드는 1차 잡기(capture.py —
-  씨앗 문장·자리표시 답)의 실제 도구 결과 요약, 카드 = 그 턴 결과에 나온 환자(MAX_CARDS명, chart_no와 함께 작업·캐시에
-  남겨 다음 단계가 환자 카드로 쓴다). dev·test 문장은 입력에 넣지 않고 검사(닮음 거르기)에만 읽는다
+  씨앗 문장·자리표시 답)의 실제 도구 결과 요약, 카드 = 그 턴 결과에 나온 환자(dev·test 환자 빼고 MAX_CARDS명,
+  chart_no와 함께 작업·캐시에 남겨 다음 단계가 환자 카드로 쓴다). dev·test 문장은 입력에 넣지 않고 검사(닮음
+  거르기)에만 읽는다
 - 검사(variant_problems): 턴 user에 must.who·date_words 중 하나·procedure·ordinal(낱말째 — '지지난주'가 '지난주'를,
   '11월'이 '1월'을 채우지 않는다), who 말고 그 시나리오 카드의 다른 환자 이름·차트번호 없음, 다른 변형과 같은 문장
   아님, dev·test 문장과 닮지 않음. reply에 카드 이름 모두, 숫자는 result_brief·user 안의 것만(AI 비서 답 검사와 같은
@@ -127,10 +128,12 @@ def _brief(call: dict) -> str:
     return f"{call['name']}: {'' if call['ok'] else '(실패) '}{call['result_summary']}"
 
 
-def turn_facts(sk: dict, conn, clinic, *, app_db: Path, source_db: Path) -> list[dict]:
+def turn_facts(
+    sk: dict, conn, clinic, *, app_db: Path, source_db: Path, taken: set[str] = frozenset()
+) -> list[dict]:
     """뼈대 하나의 턴마다 {result_brief, cards} — result_brief는 1차 잡기(씨앗 문장·자리표시 답)의 도구 결과 요약,
     cards는 그 턴 결과에 나온 환자 [{chart_no, name}](요약은 잘려 있어 정답 연결로 도구를 다시 돌려 읽는다). 초안
-    턴은 초안 환자"""
+    턴은 초안 환자. taken(dev·test 시나리오 환자 chart_no)은 카드에서 뺀다 — 튜닝 설계 §5.1 분할 격리"""
     turns = sk["plan"][2:]
     sc = {"id": sk["id"], "today": sk["today"], "turns": [{"user": s} for s in sk["seeds"]]}
     run = capture(
@@ -150,7 +153,9 @@ def turn_facts(sk: dict, conn, clinic, *, app_db: Path, source_db: Path) -> list
         out.append(
             {
                 "result_brief": [_brief(c) for c in got["tool_calls"] if c["name"] != DONE],
-                "cards": [{"chart_no": k, "name": v} for k, v in people.items() if v][:MAX_CARDS],
+                "cards": [
+                    {"chart_no": k, "name": v} for k, v in people.items() if v and k not in taken
+                ][:MAX_CARDS],
             }
         )
     return out
@@ -403,11 +408,13 @@ def fill_api(root: Path, gateway, sleep=time.sleep, limit: int | None = None) ->
 def job_inputs(
     rows: list[dict], conn, clinic, *, app_db: Path, source_db: Path
 ) -> tuple[list[dict], list[str]]:
-    """뼈대마다 1차 잡기 → ([{item, payload, checks}], 잡기가 실패한 뼈대의 오류)"""
+    """뼈대마다 1차 잡기 → ([{item, payload, checks}], 잡기가 실패한 뼈대의 오류). 카드에서 뺄 dev·test 환자는
+    skeletons.taken_keys"""
     inputs, errors = [], []
+    taken = sks.taken_keys()["patient"]
     for sk in rows:
         try:
-            facts = turn_facts(sk, conn, clinic, app_db=app_db, source_db=source_db)
+            facts = turn_facts(sk, conn, clinic, app_db=app_db, source_db=source_db, taken=taken)
         except RuntimeError as e:
             errors.append(str(e))
             continue
