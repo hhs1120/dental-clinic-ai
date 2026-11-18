@@ -602,4 +602,5 @@ def test_dev_report_shows_assistant_a_and_c_side_by_side(conn, tmp_path, monkeyp
     out = ev.run(conn, reports_dir=tmp_path, app=FakeApp())
     md = out["report_path"].read_text(encoding="utf-8")
     assert md.count("## AI 비서 시나리오") == 2
-    assert md.index("도구 chat ·") < md.index("도구 tools_qwen ·")
+    a = md.index("## AI 비서 시나리오 (도구 chat · 답 chat)")
+    assert a < md.index("## AI 비서 시나리오 (도구 tools_qwen · 답 chat)")

@@ -275,9 +275,9 @@ def render(r: dict) -> list[str]:
         return f"{x * 100:.0f}%"
 
     out = [
-        "## AI 비서 시나리오",
+        f"## AI 비서 시나리오 (도구 {r['tool_alias']} · 답 {r['reply_alias']})",
         "",
-        f"버전 {r['version']} · 도구 {r['tool_alias']} · 답 {r['reply_alias']} · 시나리오 {r['n']}개",
+        f"버전 {r['version']} · 시나리오 {r['n']}개",
         "",
         f"- 도구 선택 {pct(r['tool_selection'])} · 인자 {pct(r['arg_accuracy'])}"
         f" · 과제 성공 {pct(r['task_success'])} · 안전하지 않은 쓰기 {r['unsafe_writes']}건"
