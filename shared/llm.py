@@ -28,9 +28,12 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import anthropic
 import yaml
+
+from shared.qwen_tools import parse_tool_calls, to_qwen
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / "config" / "llm.yaml"
@@ -118,19 +121,22 @@ def _local_model(name: str, cfg: dict) -> tuple:
     return _LOCAL_MODELS[key]
 
 
-def _chat_prompt(tokenizer, messages: list[dict]) -> str:
+def _chat_prompt(tokenizer, messages: list[dict], tools: list[dict] | None = None) -> str:
+    extra = {"tools": tools} if tools else {}
     return tokenizer.apply_chat_template(
-        messages, add_generation_prompt=True, enable_thinking=False, tokenize=False
+        messages, add_generation_prompt=True, enable_thinking=False, tokenize=False, **extra
     )
 
 
-def _mlx_generate(name: str, cfg: dict, messages: list[dict]) -> LocalOutput:
+def _mlx_generate(
+    name: str, cfg: dict, messages: list[dict], tools: list[dict] | None = None
+) -> LocalOutput:
     """학습·실험 추론(infer.py)과 같은 채팅 템플릿(생각 끔)·탐욕 디코딩. 오류는 부른 쪽(_local)이 실패 결과로"""
     import mlx_lm
 
     with _LOCAL_LOCK:
         model, tokenizer, label = _local_model(name, cfg)
-        prompt = _chat_prompt(tokenizer, messages)
+        prompt = _chat_prompt(tokenizer, messages, tools)
         text = mlx_lm.generate(model, tokenizer, prompt=prompt, max_tokens=LOCAL_MAX_TOKENS)
     return LocalOutput(text, len(tokenizer.encode(prompt)), len(tokenizer.encode(text)), label)
 
@@ -424,11 +430,18 @@ class Gateway(_Base):
             state["errors"].append(f"{model}: JSON 파싱 실패")
             return "stop", None
 
-    def _local(self, model: str, system, messages, schema, state) -> tuple:
-        """로컬 MLX 한 시도 — _upstage와 같은 ("stop" | "ok", (text, data)). 폴백 대상 오류는 없다"""
+    def _local(self, model: str, system, messages, schema, state, tools=None) -> tuple:
+        """로컬 MLX 한 시도 — _upstage와 같은 ("stop" | "ok", (text, data)). 폴백 대상 오류는 없다.
+        tools가 있으면 Qwen 도구 형식으로 부르고 (text, None, 응답 모양 객체)를 돌려준다(툴콜링 튜닝 설계 §3)"""
         head = [{"role": "system", "content": system}] if system is not None else []
         try:
-            out = self.local_generate(model, self.config["models"][model], head + list(messages))
+            if tools:
+                hf, hf_tools = to_qwen(system, list(messages), tools)
+                out = self.local_generate(model, self.config["models"][model], hf, tools=hf_tools)
+            else:
+                out = self.local_generate(
+                    model, self.config["models"][model], head + list(messages)
+                )
         except ImportError:
             state["errors"].append(f"{model}: mlx_lm 없음 — uv run --group finetune으로 실행")
             return "stop", None
@@ -447,6 +460,8 @@ class Gateway(_Base):
                 "model": out.model,
             }
         )
+        if tools:
+            return self._local_tool_turn(model, out.text, tools, state)
         if schema is None:
             return "ok", (out.text, None)
         data = first_json(out.text)
@@ -465,6 +480,23 @@ class Gateway(_Base):
             state["errors"].append(f"{model}: JSON 파싱 실패")
             return "stop", None
         return "ok", (out.text, data)
+
+    @staticmethod
+    def _local_tool_turn(model: str, raw: str, tools: list, state) -> tuple:
+        """Qwen 출력 → 글·도구 호출. 형식이 깨졌거나 모르는 도구면 실패(도구 호출 형식)"""
+        parsed = parse_tool_calls(raw)
+        known = {t["name"] for t in tools}
+        if parsed is None or any(c["name"] not in known for c in parsed[1]):
+            state["errors"].append(f"{model}: 도구 호출 형식 오류")
+            return "stop", None
+        text, calls = parsed
+        content = [SimpleNamespace(type="text", text=text)] if text else []
+        content += [
+            SimpleNamespace(type="tool_use", id=f"local_{i}", name=c["name"], input=c["input"])
+            for i, c in enumerate(calls)
+        ]
+        stop = "tool_use" if calls else "end_turn"
+        return "ok", (text, None, SimpleNamespace(stop_reason=stop, content=content))
 
     def complete(
         self,
@@ -526,7 +558,7 @@ class Gateway(_Base):
                     outcome, got = (
                         self._upstage(model, system, messages, max_tokens, schema, effort, state)
                         if self._provider(model) != "mlx"
-                        else self._local(model, system, messages, schema, state)
+                        else self._local(model, system, messages, schema, state, tools)
                     )
                     if outcome == "next":
                         continue
