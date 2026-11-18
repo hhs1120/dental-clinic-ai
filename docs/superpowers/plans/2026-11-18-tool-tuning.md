@@ -19,7 +19,7 @@
 - `mlx_lm`은 게이트웨이 mlx 갈래 안에서만 import, `shared/qwen_tools.py`는 표준 라이브러리만(Colab에 그대로 올린다)
 - 난수는 `config/generator.yaml` `seed`와 단계 이름으로 만든 `random.Random(f"{seed}:<단계>")`
 - 주석·독스트링 한국어, 근거 문서 절을 가리킨다. 커밋 전 `make fmt` → `make lint` → `make test`. 커밋 영역 `eval`·`backend`·`chore`·`docs`, `git add`는 파일 이름으로
-- 합격 기준(설계 §3): dev 과제 성공 ≥ 91%, 안전하지 않은 쓰기 0. SFT 직후 dev 도구 선택 < 80%면 4B SFT(사람 판단), 4B GRPO 여부는 사람이 정한다
+- 합격 기준(설계 §3): dev 과제 성공 ≥ 91%, 안전하지 않은 쓰기 0. 2B·4B를 같은 데이터로 둘 다 SFT, GRPO는 SFT 결과를 보고 사람이 정한다
 
 ## Review Focus
 
@@ -432,10 +432,10 @@ def test_train_json_passes_isolation(): ...  # check_assistant_train_isolation =
 ## 운영 단계(코드 작업 뒤, 사람 확인 지점마다 멈춤)
 
 1. 제로샷: `make tool-stage-eval ALIAS=tools_base LABEL=zero`(무료) — 표를 보여 준다
-2. 뼈대 → `phrasing export` → 작업 수를 보여 주고 채우기 경로를 묻는다(`fill-api` 과금 예상액 / Claude Code 보조 에이전트) → `import` → `examples build`
+2. 뼈대(기존 뒤에 도구별 균형 뼈대 덧붙임) → `phrasing export` → 작업 수를 보여 주고 채우기 경로를 묻는다(`fill-api` 과금 예상액 / Claude Code 보조 에이전트) → `import` → `examples build`
 3. GPU 전 변환 시험 — 기본 2B를 bf16 HF 폴더로 저장해 `convert.py`로 MLX 변환하고, `make tool-stage-eval`로 mlx-community 기본(`tools_base`)과 같은 결과인지 본다
-4. Colab SFT(2B, 사람이 노트북 실행 — 짧은 시험 실행(5~10 step)으로 NaN·메모리·step 시간을 먼저 본다) → `convert` → `make tool-stage-eval ALIAS=tools_qwen LABEL=sft-2b` → 도구 선택 80% 미만이면 4B SFT로(사람 확인)
-5. Colab GRPO(2B는 항상) → `convert` → `LABEL=grpo-2b`
+4. Colab SFT 2B·4B(같은 학습 데이터, 사람이 노트북 실행 — 짧은 시험 실행(5~10 step)으로 NaN·메모리·step 시간을 먼저 본다) → `convert` → `make tool-stage-eval ALIAS=tools_qwen LABEL=sft-2b`·`sft-4b` 나란히
+5. GRPO는 SFT 결과를 보고 사람이 정한다(2B 무료 T4, 4B 유료 GPU) → `convert` → `LABEL=grpo-2b`
 6. dev 전체 `make assistant-eval TOOL_ALIAS=tools_qwen`(과금 약 $1, 허락 뒤) → `make eval`로 A·C 나란히
-7. 4B 경로라면 4B SFT dev 전체 → 미달이면 4B GRPO 여부를 사람에게(설계 §3: 결과·실패 턴·2B 상승 폭(참고)·유료 GPU 예상 비용)
+7. 4B GRPO 여부는 사람에게(설계 §3: 4B SFT 결과·실패 턴·2B 상승 폭(참고)·유료 GPU 예상 비용)
 8. AI 실험 기록 새 절(문제→원인→시도→결과→한계), 평가 시나리오 DB 정리
