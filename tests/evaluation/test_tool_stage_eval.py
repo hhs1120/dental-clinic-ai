@@ -5,6 +5,7 @@ source를 그대로 쓴다."""
 # ruff: noqa: F401, F811  (다른 테스트 모듈의 fixture를 가져와 쓴다)
 
 import json
+import time
 
 import pytest
 
@@ -190,3 +191,31 @@ def test_paid_alias_needs_flag(monkeypatch):
     monkeypatch.setattr(se, "load_config", lambda: cfg)
     with pytest.raises(SystemExit):
         se.main(["--alias", "chat"])
+
+
+def test_latency_excludes_db_setup(conn, tmp_path, monkeypatch):
+    """턴당 시간은 도구 단계만 — 시나리오 DB 만들기·앞 턴 넣기는 빼고 잰다(A의 latency_ms와 같은 범위)"""
+    real = se.scenario_db
+
+    def slow(*a, **kw):
+        time.sleep(0.3)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(se, "scenario_db", slow)
+    one = {**SC, "turns": SC["turns"][:1]}
+    gw = ScriptedGateway([[PATIENT, DONE]])
+    [t] = se.stage_scenario(one, A_ROW, gw=gw, alias="tools_base", **_kw(conn, tmp_path))
+    assert t["latency_ms"] < 300
+
+
+def test_warm_loads_local_models_once(monkeypatch):
+    """로컬 별칭이면 첫 턴 시간에 모델 적재가 들지 않게 미리 적재 — 과금 별칭은 아무것도 안 함"""
+    cfg = {
+        "aliases": {"chat": ["claude-sonnet-5-5"], "tools_base": ["q"]},
+        "models": {"claude-sonnet-5-5": {}, "q": {"provider": "mlx", "base": "org/repo"}},
+    }
+    seen = []
+    monkeypatch.setattr(se.llm, "_local_model", lambda name, c: seen.append((name, c["base"])))
+    se.warm(cfg, "chat")
+    se.warm(cfg, "tools_base")
+    assert seen == [("q", "org/repo")]

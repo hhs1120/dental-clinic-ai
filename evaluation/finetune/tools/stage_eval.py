@@ -30,6 +30,7 @@ from evaluation.assistant import (
 )
 from evaluation.assistant import RUNS as A_RUNS
 from evaluation.assistant_score import score_run, score_turn
+from shared import llm
 from shared.llm import load_config
 
 OUT = Path(__file__).resolve().parent / "out"
@@ -93,11 +94,14 @@ def stage_scenario(
     (앞 대화는 A 답이라 앞 턴 실패가 뒤 턴에 번지지 않는다)"""
     out = []
     for k, gold_turn in enumerate(sc["turns"]):
-        before, t0 = gw.log.total, time.monotonic()
+        before = gw.log.total
         with tempfile.TemporaryDirectory() as tmp:
             conn = scenario_db(Path(tmp), app_db, source_db)
             try:
                 cid = _seed(conn, sc, a_row, k)
+                t0 = (
+                    time.monotonic()
+                )  # DB 만들기·앞 턴 넣기는 빼고 도구 단계만(A latency_ms와 같은 범위)
                 try:
                     got = _stage_turn(conn, gw, alias, clinic, cid, gold_turn["user"])
                 except Exception as e:
@@ -109,6 +113,7 @@ def stage_scenario(
                         "reason": repr(e),
                         "fallback_cond": True,
                     }
+                latency = round((time.monotonic() - t0) * 1000)
             finally:
                 conn.close()
         s = score_turn(gold_turn, got["tool_calls"], got["end_state"])
@@ -117,7 +122,7 @@ def stage_scenario(
             | {k_: s[k_] for k_ in SCORE_KEYS}
             | {
                 "cost_usd": round(gw.log.total - before, 6),
-                "latency_ms": round((time.monotonic() - t0) * 1000),
+                "latency_ms": latency,
             }
         )
     return out
@@ -189,6 +194,14 @@ def is_local(cfg: dict, alias: str) -> bool:
     return all(cfg["models"][m].get("provider") == "mlx" for m in cfg["aliases"][alias])
 
 
+def warm(cfg: dict, alias: str) -> None:
+    """로컬(mlx) 모델을 미리 적재 — 첫 턴 시간에 적재가 들지 않게. 로컬이 아닌 모델은 건너뛴다"""
+    for m in cfg["aliases"][alias]:
+        if cfg["models"][m].get("provider") == "mlx":
+            with llm._LOCAL_LOCK:
+                llm._local_model(m, cfg["models"][m])
+
+
 def make_gateway(cfg: dict, log_path: Path):
     """로컬 판정기 실행과 같게 기본 클라이언트(키 없이 만들어지고, mlx 별칭이면 부르지 않는다), 기록은 RunLog"""
     from shared.llm import Gateway, JsonlLog
@@ -211,6 +224,7 @@ def main(argv=None) -> int:
     label = args.label or args.alias
     paths = output_paths()
     gw = make_gateway(cfg, OUT / "stage_llm.jsonl")
+    warm(cfg, args.alias)
     kw = {"app_db": paths["app"], "source_db": paths["source"], "clinic": load_clinic()}
     scenarios = load_scenarios("dev")
     out = OUT / f"stage_{label}.jsonl"

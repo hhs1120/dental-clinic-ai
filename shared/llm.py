@@ -115,7 +115,9 @@ def _local_model(name: str, cfg: dict) -> tuple:
     if key not in _LOCAL_MODELS:
         if adapter is not None and not (adapter / "adapters.safetensors").exists():
             raise FileNotFoundError(f"어댑터 없음 {adapter}")
-        model, tokenizer = mlx_lm.load(cfg["base"], adapter_path=str(adapter) if adapter else None)
+        # base는 저장소 루트 아래 경로면 루트 기준(변환한 모델), 아니면 HF 저장소 id 그대로
+        base = str(ROOT / cfg["base"]) if (ROOT / cfg["base"]).exists() else cfg["base"]
+        model, tokenizer = mlx_lm.load(base, adapter_path=str(adapter) if adapter else None)
         label = f"{name}@{adapter_fingerprint(adapter)}" if adapter else name
         _LOCAL_MODELS[key] = (model, tokenizer, label)
     return _LOCAL_MODELS[key]
