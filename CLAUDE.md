@@ -59,6 +59,7 @@
 - ⑧ `make recon [MONTHS="2026-08 2026-09"] [NO_BATCH=1]`(과금, 이어 돎, `backend/recon_agent.py` — 채점은 `make eval`, test는 test 달 `MONTHS=` 실행 뒤 `python -m evaluation.recon score --split test`(사람)) · `make expense-ai [MONTHS=] [NO_BATCH=1]`(과금, 이어 돎, `backend/expense_agent.py` — 채점은 `make eval`, test는 test 달 `MONTHS=` 실행 뒤 `python -m evaluation.expense score --split test`(사람))
 - 종이 차트 이관 `make paper-charts`(샘플 PNG, 과금 없음) — 읽기는 화면 `/chart-ocr`에서(과금 — 업스테이지 OCR `.env` `UPSTAGE_API_KEY` + 정리 `chart_ocr` 별칭, `backend/chart_ocr.py`)
 - AI 비서 `make assistant-eval`(과금, 이어 돎, dev 시나리오 `evaluation/assistant.py` — `TOOL_ALIAS=`·`REPLY_ALIAS=`·`BASELINE=1`, 채점은 `make eval`, test는 `python -m evaluation.assistant run --split test` 뒤 `score --split test`(사람)) · 정답 `python -m evaluation.assistant_scenarios build|check`
+- AI 비서 툴콜링 튜닝 `python -m evaluation.finetune.tools.{skeletons,phrasing,examples,stage_eval,convert}`(`phrasing export|split|check|fill-api|import` — `fill-api`만 과금, 이어 돎) · `make tool-stage-eval ALIAS=… [LABEL=…]`(로컬 무료, 도구 단계 채점 — 과금 별칭은 `--yes-paid`) · Colab SFT·GRPO는 사람이 `colab_sft.ipynb`·`colab_grpo.ipynb` 실행 뒤 `convert <merged_dir> <name>` (설계 `docs/superpowers/specs/2026-11-18-tool-tuning-design.md`)
 
 ## 코드 컨벤션
 - Python은 **PEP 8**을 ruff로 지킨다(설정 `pyproject.toml` `[tool.ruff]` — 코드 99자, 한국어 독스트링·주석은 줄 길이 검사 제외). 코드를 고치면 커밋 전 `make fmt` → `make lint` → `make test`. 동작 없는 일괄 정리 커밋은 `.git-blame-ignore-revs`에 넣는다(로컬은 `git config blame.ignoreRevsFile .git-blame-ignore-revs`)
