@@ -584,19 +584,25 @@ def turn(
     return out
 
 
-def _needs_fallback(outcome, steps: list[dict]) -> bool:
-    """로컬 도구 단계의 어긋남 — 실행 실패 · 도구 오류(인자 검증 등) · 같은 (이름, 인자) 호출 반복. 단 초안이
-    성공했으면 쓰기가 이미 일어났으니 다시 돌지 않는다(§7.1)"""
+def _fallback_reason(outcome, steps: list[dict]) -> str | None:
+    """로컬 도구 단계의 어긋남 이유 — "failed"(실행 실패) · "tool_error"(도구 오류, 인자 검증 등) · "repeat"(같은
+    (이름, 인자) 호출 반복), 어긋남이 없으면 None. 단 초안이 성공했으면 쓰기가 이미 일어났으니 다시 돌지 않는다(§7.1)"""
     if any(s["tool"] == DRAFT and "error" not in s["result"] for s in _ok_steps(steps)):
-        return False
+        return None
     calls = [
         (s["tool"], _dump(s["args"])) for s in steps if s["kind"] == "tool" and s["tool"] != DONE
     ]
-    return (
-        outcome.status == "failed"
-        or any(s["kind"] == "tool" and s["is_error"] for s in steps)
-        or len(calls) != len(set(calls))
-    )
+    if outcome.status == "failed":
+        return "failed"
+    if any(s["kind"] == "tool" and s["is_error"] for s in steps):
+        return "tool_error"
+    if len(calls) != len(set(calls)):
+        return "repeat"
+    return None
+
+
+def _needs_fallback(outcome, steps: list[dict]) -> bool:
+    return _fallback_reason(outcome, steps) is not None
 
 
 def _turn(conn, gw, searcher, clinic, conversation_id, seq, history, text, on_event) -> dict:
@@ -611,9 +617,8 @@ def _turn(conn, gw, searcher, clinic, conversation_id, seq, history, text, on_ev
     outcome = Runner(spec(names), gw, store, reg).start(f"{conversation_id}:{seq}", prompt)
     prompt = _input(history, today_lines, text)
     steps = store.steps(outcome.run_id)
-    logged, fallback = steps, False  # logged = 채점·카드가 보는, 이번 턴에 일어난 호출 전부
-    if TOOL_ALIAS != FALLBACK_ALIAS and _needs_fallback(outcome, steps):
-        fallback = True
+    logged, reason = steps, None  # logged = 채점·카드가 보는, 이번 턴에 일어난 호출 전부
+    if TOOL_ALIAS != FALLBACK_ALIAS and (reason := _fallback_reason(outcome, steps)):
         outcome = Runner(replace(spec(names), alias=FALLBACK_ALIAS), gw, store, reg).start(
             f"{conversation_id}:{seq}", prompt_tools
         )
@@ -674,7 +679,8 @@ def _turn(conn, gw, searcher, clinic, conversation_id, seq, history, text, on_ev
         "cards": cards,
         "tool_calls": tool_calls,
         "run_id": outcome.run_id,
-        "tool_fallback": fallback,
+        "tool_fallback": reason is not None,
+        "tool_fallback_reason": reason,
     }
 
 

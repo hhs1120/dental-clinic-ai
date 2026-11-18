@@ -569,6 +569,7 @@ def test_no_fallback_for_sonnet(conn):
     gw = Turns(conn, [[PATIENT, PATIENT, DONE]], [reply()])
     out = turn(conn, gw, "김철수 환자")
     assert out["tool_fallback"] is False and len(_runs(conn)) == 1
+    assert out["tool_fallback_reason"] is None
     assert set(_aliases(gw)) == {assistant.TOOL_ALIAS}
 
 
@@ -578,6 +579,7 @@ def test_fallback_on_local_format_failure(conn, monkeypatch):
     out = turn(conn, gw, "김철수 환자")
     runs = _runs(conn)
     assert out["tool_fallback"] is True and len(runs) == 2
+    assert out["tool_fallback_reason"] == "failed"
     assert runs[0]["status"] == "failed" and runs[1]["status"] == "done"
     assert out["run_id"] == runs[1]["id"] and out["status"] == "ok"
     assert _aliases(gw)[-1] == assistant.FALLBACK_ALIAS
@@ -588,6 +590,7 @@ def test_fallback_on_repeat(conn, monkeypatch):
     gw = Turns(conn, [[PATIENT, PATIENT, DONE], [PATIENT, DONE]], [reply()])
     out = turn(conn, gw, "김철수 환자")
     assert out["tool_fallback"] is True and len(_runs(conn)) == 2
+    assert out["tool_fallback_reason"] == "repeat"
     # 채점은 실제로 일어난 호출 전부 — 첫 실행 2번 + 폴백 1번
     assert [c["name"] for c in out["tool_calls"] if c["name"] == "query_patient"] == [
         "query_patient"
@@ -600,6 +603,7 @@ def test_fallback_on_tool_error(conn, monkeypatch):
     gw = Turns(conn, [[bad, DONE], [PATIENT, DONE]], [reply()])
     out = turn(conn, gw, "김철수 환자")
     assert out["tool_fallback"] is True and len(_runs(conn)) == 2
+    assert out["tool_fallback_reason"] == "tool_error"
 
 
 def test_no_fallback_after_successful_draft(conn, monkeypatch):
@@ -609,4 +613,5 @@ def test_no_fallback_after_successful_draft(conn, monkeypatch):
     )
     out = turn(conn, gw, "이영희 수요일 레진")
     assert out["tool_fallback"] is False and len(_runs(conn)) == 1
+    assert out["tool_fallback_reason"] is None
     assert conn.execute("SELECT count(*) FROM ax_emr_writes").fetchone()[0] == 1
