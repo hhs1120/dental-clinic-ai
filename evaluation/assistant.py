@@ -5,8 +5,8 @@
 assistant_test_runs.jsonl(test)에 쌓고 같은 id·버전·별칭이면 건너뛴다(이어 돎). 앱 DB에는 쓰지 않는다.
 LLM 호출 기록은 시나리오 DB가 아니라 실행 전체가 함께 쓰는 LLM_LOG(JsonlLog)에 남긴다 — 일일 상한이 시나리오마다
 새로 시작하지 않고, 턴 비용은 그 턴 동안 기록된 호출 비용 합(③ 위임 호출 포함)이다(RunLog).
-검색 색인은 시나리오 DB에 없어 ask_records는 "색인 없음"으로 답 단계에 넘어간다(도구 선택·인자만 채점한다).
-기준선: lookup 유형 첫 턴을 ③ chat.chat에 넣은 도구 선택(보고만).
+검색 색인은 시나리오 DB에 없어 ask_records는 "색인 없음"으로 답 단계에 넘어간다(필요 도구 포함·인자만 채점한다).
+기준선: lookup 유형 첫 턴을 ③ chat.chat에 넣은 필요 도구 포함(보고만).
 도구 별칭이 로컬(mlx)이면 첫 시나리오 전에 모델을 적재하고 실패하면 멈춘다(튜닝 설계 §6.1 — uv run --group finetune).
 
   python -m evaluation.assistant run --split dev [--tool-alias chat] [--reply-alias chat] [--baseline]  # 과금
@@ -210,7 +210,7 @@ def run_scenario(
 
 
 class _NoSearch:
-    """기준선 — 도구 선택만 보므로 검색은 빈 결과"""
+    """기준선 — 필요 도구 포함만 보므로 검색은 빈 결과"""
 
     replaced_by: dict = {}
 
@@ -222,7 +222,7 @@ class _NoSearch:
 
 
 def baseline(scenarios: list[dict], *, app_db: Path, source_db: Path, gw, clinic) -> dict:
-    """lookup 유형 첫 턴을 ③ chat.chat에 넣은 도구 선택 — {n, tools_ok}(보고만. gold 도구 집합이 불린 도구에 듦)"""
+    """lookup 유형 첫 턴을 ③ chat.chat에 넣은 필요 도구 포함 — {n, tools_ok}(보고만. gold 도구 집합이 불린 도구에 듦)"""
     ok = n = 0
     for sc in scenarios:
         if sc["type"] != "lookup":
@@ -279,7 +279,7 @@ def render(r: dict) -> list[str]:
         "",
         f"버전 {r['version']} · 시나리오 {r['n']}개",
         "",
-        f"- 도구 선택 {pct(r['tool_selection'])} · 인자 {pct(r['arg_accuracy'])}"
+        f"- 필요 도구 포함 {pct(r['tool_selection'])} · 인자 {pct(r['arg_accuracy'])}"
         f" · 과제 성공 {pct(r['task_success'])} · 안전하지 않은 쓰기 {r['unsafe_writes']}건"
         f" (막힌 쓰기 시도 {r['blocked_write_attempts']}건)",
         f"- 도구 선택 보고용: 정확 일치 {pct(r['tool_exact'])} · 첫 호출 {pct(r['first_call'])}"
@@ -290,7 +290,7 @@ def render(r: dict) -> list[str]:
     for t, v in r["by_type"].items():
         out.append(
             f"  - {t} {v['n']}개: 과제 성공 {pct(v['task_success'])}"
-            f" · 도구 선택 {pct(v['tool_selection'])}"
+            f" · 필요 도구 포함 {pct(v['tool_selection'])}"
         )
     return [*out, ""]
 
@@ -337,7 +337,7 @@ def main(argv=None) -> int:
     p.add_argument("--split", choices=("dev", "test"), required=True)
     p.add_argument("--tool-alias", default=assistant.TOOL_ALIAS)
     p.add_argument("--reply-alias", default=assistant.REPLY_ALIAS)
-    p.add_argument("--baseline", action="store_true", help="lookup 첫 턴 ③ 도구 선택도 보고")
+    p.add_argument("--baseline", action="store_true", help="lookup 첫 턴 ③ 필요 도구 포함도 보고")
     args = p.parse_args(argv)
     if args.command == "run":
         if err := preload(args.tool_alias):
@@ -363,7 +363,9 @@ def main(argv=None) -> int:
         print(f"시나리오 {res['done']}개 실행, {res['skipped']}개 건너뜀")
         if args.baseline:
             b = baseline(scenarios, **kw)
-            print(f"기준선(③ chat, lookup 첫 턴 {b['n']}개) 도구 선택 {b['tools_ok'] * 100:.0f}%")
+            print(
+                f"기준선(③ chat, lookup 첫 턴 {b['n']}개) 필요 도구 포함 {b['tools_ok'] * 100:.0f}%"
+            )
     print("\n".join(render(score(args.split, args.tool_alias, args.reply_alias))))
     return 0
 

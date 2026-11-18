@@ -175,7 +175,7 @@ def render(r: dict, label: str) -> list[str]:
         "",
         f"시나리오 {r['n']}개(A 줄 없음 {r['missing']}개) · 답 단계 없음, 앞 턴은 A 답",
         "",
-        f"- 도구 선택 {pct(r['tool_selection'])} · 인자 {pct(r['arg_accuracy'])}"
+        f"- 필요 도구 포함 {pct(r['tool_selection'])} · 인자 {pct(r['arg_accuracy'])}"
         f" · 끝 상태 {pct(r['end_ok'])} · 근사 과제 성공 {pct(r['task_success'])}",
         f"- 도구 선택 보고용: 정확 일치 {pct(r['tool_exact'])} · 첫 호출 {pct(r['first_call'])}"
         f" · 호출 정밀도 {pct(r['call_precision'])} (합격 기준 아님)",
@@ -186,7 +186,7 @@ def render(r: dict, label: str) -> list[str]:
     for t, v in r["by_type"].items():
         out.append(
             f"  - {t} {v['n']}개: 근사 과제 성공 {pct(v['task_success'])}"
-            f" · 도구 선택 {pct(v['tool_selection'])}"
+            f" · 필요 도구 포함 {pct(v['tool_selection'])}"
         )
     return [*out, ""]
 

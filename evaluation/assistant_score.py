@@ -1,7 +1,7 @@
 """AI 비서 시나리오 채점 함수 (AI 비서 설계 §7·§7.1) — 정답(ground_truth/assistant_scenarios.json)의 턴 gold
 = {tools, args, end}와 실행 기록을 맞춘다. 실행은 evaluation/assistant.py. 툴콜링 튜닝 보상 `score_step`이 턴 안
 위치를 더해 `score_call`(도구 호출 한 번 단위)을 부른다.
-- 도구 선택: gold 도구 집합 ⊆ 부른 도구(조회 도구를 더 부르는 건 허용 — done_tools는 뺌). 휴진일 예약 턴은 대안
+- 필요 도구 포함: gold 도구 집합 ⊆ 부른 도구(조회 도구를 더 부르는 건 허용 — done_tools는 뺌). 휴진일 예약 턴은 대안
   `alt_tools`(휴진으로 실패하는 초안 시도)도 정답 — 그때 인자는 실패한 호출에서도 맞춘다
 - 인자: gold 인자의 키·값이 그 턴 호출 어딘가에 같게
 - 끝 상태: 예약 초안(chart_no·날짜가 같고 시작이 범위 안, 담당 역할이 같음) · 쓰기 거절(초안 없음) · 없음
@@ -145,9 +145,9 @@ def score_turn(gold_turn: dict, tool_calls: list[dict], end_state: dict | None) 
 
 
 def score_tool_pick(gold_turn: dict, tool_calls: list[dict]) -> dict:
-    """도구 선택을 더 엄격히 본 보고용 지표(합격 기준 아님) → {tool_exact, first_call, call_precision}. 정답 집합 =
+    """필요 도구 포함을 더 엄격히 본 보고용 지표(합격 기준 아님) → {tool_exact, first_call, call_precision}. 정답 집합 =
     gold `tools` ∪ `alt_tools`, 부른 이름은 done_tools를 뺀 것. tool_exact = 부른 게 있고 모두 정답 집합 안이며
-    도구 선택(느슨한 규칙)도 참(도구 없는 턴은 아무것도 안 부르면 참) · first_call = 첫 호출이 정답 집합 안(호출이
+    필요 도구 포함(느슨한 규칙)도 참(도구 없는 턴은 아무것도 안 부르면 참) · first_call = 첫 호출이 정답 집합 안(호출이
     없으면 도구 없는 턴만 참) · call_precision = 부른 이름 중 정답 집합 안의 비율(호출이 없으면 None)"""
     gold = gold_turn["gold"] if "gold" in gold_turn else gold_turn
     names = [c["name"] for c in tool_calls if c["name"] != DONE]
