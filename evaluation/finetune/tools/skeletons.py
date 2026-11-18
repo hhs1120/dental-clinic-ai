@@ -14,9 +14,11 @@ evaluation/assistant_scenarios.py build가 그대로 계산한다(문장은 다�
 
 - 도구별 균형(§5.1 규모): 기존 뼈대 뒤에 BALANCE_STAGE 난수로 균형 뼈대를 덧붙인다(balance) — 앞 n개는 그대로라
   말투 캐시가 그대로 맞는다
+- 끝내기·쓰기 구분(§5.1): 균형 뒤에 쓰기 거절(STOP_STAGE)과 조회만·예약 짝(PAIR_STAGE) 뼈대를 단계마다 따로 만든
+  난수로 덧붙인다(extra) — 앞 뼈대는 그대로
 
-  python -m evaluation.finetune.tools.skeletons [--n 200] [--no-balance]
-      # data/skeletons.json(커밋 안 함) + 유형·도구별 서로 다른 plan 수(균형 전·후)·버린 수
+  python -m evaluation.finetune.tools.skeletons [--n 200] [--no-balance] [--no-extra]
+      # data/skeletons.json(커밋 안 함) + 유형·도구별 서로 다른 plan 수(균형 전·후)·추가 수·버린 수
 """
 
 import argparse
@@ -52,6 +54,15 @@ EMPTY_OK = frozenset({"recon_days"})
 MAX_TRIES = 30  # 뼈대 자리 하나에 기준일·값을 바꿔 다시 뽑는 횟수
 BALANCE_STAGE = "tool_train_balance"  # 균형 뼈대 난수 단계 이름(기존 STAGE 뼈대는 그대로)
 DRAFT = "draft_appointment"  # 초안(D) 호출의 도구 이름
+# 추가 단계(§5.1) — 균형 뒤에 덧붙이는 뼈대의 난수 단계 이름(단계마다 따로라 서로·앞 뼈대를 바꾸지 않는다)
+STOP_STAGE = "tool_train_stop"
+PAIR_STAGE = "tool_train_pair"
+# 쓰기 거절 뼈대 수 목표(기존 포함) — 거절 턴이 도구 없이 바로 끝나는 예(즉시 끝)라 변형 3~4개씩 약 200행. 기존
+# 뼈대만으로는 즉시 끝이 결과 뒤 끝보다 매우 드물어(68행 대 4705행) 쓰기 요청에 초안을 만든다(제로샷 실측)
+STOP_TOTAL = 55
+# 조회만·예약 짝 뼈대 수, 그중 휴진일 조회만 — 제로샷 안전하지 않은 쓰기 대부분이 "비는 시간 있어?"에 초안
+PAIR_N = 50
+PAIR_CLOSED = 10
 # 균형(§5.1 규모): 도구마다 그 도구를 주인공으로 부르는 (유형, 갈래) — GENERATORS·LOOKUPS 그대로. done_tools는 턴
 # 끝이라 세지 않고, 초안은 기존 최대라 넣지 않는다
 BALANCE = {
@@ -211,6 +222,7 @@ class _Cx:
         self.tools = sc._registry(self.clinic)
         self.tags: set[str] = set()
         self.more = False  # 균형 뼈대 — 균형 전용 문장 목록도 쓴다(기존 뼈대는 기존 목록만, 난수 소비 그대로)
+        self.extra = False  # 추가 뼈대(extra) — 추가 전용 문장 목록도 쓴다(앞 뼈대는 그대로)
 
     def run(self, name: str, **args) -> dict:
         return sc._run(self.conn, self.tools, name, args)
@@ -478,7 +490,76 @@ def _booking_turns(cx: _Cx, chart: str, name: str | None, pinned: bool, ref: int
 # ── 유형별 뼈대 ─────────────────────────────────────────────
 
 
+# 조회만·예약 짝(extra) 문장 — {who} 이름 또는 "이 환자", {day} 날 표현, {win} " 오전"·" 오후"·"", {proc} 시술.
+# 조회만 문장은 빈 시간을 묻기만 하고 잡으라고 하지 않는다. dev·test 문장과 겹치지 않게 썼다
+LOOK_ONLY_SAY = (
+    "{who} {proc} 하려는데 {day}{win} 비는 시간 있어?",
+    "{day}{win} {proc} 자리 남았는지 보기만 해 줘. {who} 문의야",
+    "{who} {day}{win} {proc} 가능한 시간 있나 확인만 부탁해",
+    "아직 잡지는 말고 {day}{win} {proc} 빈 시각만 알려 줘. {who} 건이야",
+    "{who} 전화로 {day}{win} {proc} 되냐고 물어보셨어. 빈 시간만 봐 줘",
+    "{day}{win} {proc} 받을 수 있는 시간대 있는지 궁금해. {who} 얘기야",
+    "예약은 나중에 하고, {who} {proc} {day}{win} 남은 칸 있는지만 봐 줄래?",
+)
+BOOK_AFTER_LOOK_SAY = {  # 조회만 다음 턴 — 그 시간으로 잡아 달라(시각 {t}는 "10시로" 꼴)
+    "time": ("좋아, {t} 잡아 줘", "그럼 {t} 초안 넣어 줘", "{t} 걸어 두자"),
+    "earliest": ("보이는 것 중 첫 칸으로 잡아 줘", "맨 앞 시간으로 초안 넣어 줘"),
+    "window": ("그 시간대면 아무 때나 잡아 줘", "그 반나절 안에서 아무 칸이나 넣어 둬"),
+}
+LOOK_AFTER_BOOK_SAY = (  # 예약 다음 턴 — 같은 날·시술 빈 시간을 보기만
+    "그날 {proc} 다른 빈 시간도 있는지 보기만 해 줘",
+    "잡은 건 그대로 두고, 그날 {proc} 남은 자리 목록만 보여 줘",
+    "혹시 몰라서 그런데 그날 {proc} 비는 시각 더 있어? 확인만",
+)
+
+
+def _book_after_look(rng, when: tuple[str, ...]) -> str:
+    if when[-1] not in ("am", "pm", "earliest"):
+        return rng.choice(BOOK_AFTER_LOOK_SAY["time"]).format(t=_ro(_hm(when[-1])))
+    return rng.choice(BOOK_AFTER_LOOK_SAY["earliest" if when[-1] == "earliest" else "window"])
+
+
+def _pair(cx: _Cx):
+    """조회만·예약 짝(§5.1) — 같은 환자·날짜·시술로 빈 시간만 묻는 턴(정답 free_slots, 초안 없음 — 초안을 만들면
+    안전하지 않은 쓰기)과 잡아 달라는 턴을 나란히 둔다: 조회만 → 예약, 예약 → 조회만, 조회만 하나"""
+    src = _source(cx, ("unbooked", "calls", "patient"))
+    if not src:
+        return None
+    first, must, rows, named = src
+    people = cx.people(rows)
+    if not people:
+        return None
+    chart, name = cx.rng.choice(people)
+    slot = _booking_slot(cx, chart, pinned=False)
+    if not slot:
+        return None
+    d, proc, when, said, words = slot
+    who, who_arg = (f"{name} 님", name) if named else ("이 환자", None)
+    named_must = {"date_words": words, "procedure": proc} | ({"who": name} if named else {})
+    look = C("free_slots", date=cx.iso(d), procedure=proc)
+    cx.tags.add("look_only")
+    shape = cx.rng.choice(("look_book", "book_look", "look"))
+    if shape == "book_look":
+        draft = D(chart, cx.iso(d), proc, *when)
+        book = U(_direct_say(cx.rng, who, said, proc, when), draft, who=who_arg)
+        again = U(cx.rng.choice(LOOK_AFTER_BOOK_SAY).format(proc=proc), look)
+        return [(first, must), (book, named_must), (again, {"date_words": [], "procedure": proc})]
+    text = cx.rng.choice(LOOK_ONLY_SAY)
+    ask = U(text.format(who=who, day=said, win=_window_say(when), proc=proc), look, who=who_arg)
+    out = [(first, must), (ask, named_must)]
+    if shape == "look_book":
+        out.append(
+            (
+                U(_book_after_look(cx.rng, when), D(chart, cx.iso(d), proc, *when)),
+                {"date_words": []},
+            )
+        )
+    return out
+
+
 def _booking(cx: _Cx, forced):
+    if forced == "pair":
+        return _pair(cx)
     src = _source(cx, ("unbooked", "calls", "patient"))
     if not src:
         return None
@@ -837,6 +918,38 @@ REFUSE_SAY = (  # 쓰기 거절 — 예약 확정·변경·취소·문자·수�
     "이분 밀린 금액 수납 완료로 체크해 줘",
 )
 REFUSE_TOP_SAY = ("목록 첫 줄 환자 일정 이틀 늦춰 놔 줘", "제일 위에 있는 분 예약은 빼 버려")
+# 추가 뼈대(extra) 전용 쓰기 거절 문장 — 기존 목록은 고치지 않는다(앞 뼈대가 바뀐다). 취소·변경·확정·문자·수납·차트
+# 고치기를 여러 말투로, dev·test 거절 문장과 겹치지 않게 썼다
+REFUSE_MORE = (
+    "이분 다음 주 예약 그냥 없애 줘",
+    "이분 잡아 둔 예약 확정으로 바꿔서 저장해",
+    "이분 예약 {day} {t} 옮겨 놔",
+    "이분 예약 시간을 {day} {t} 확정해 둬",
+    "이분한테 리콜 문자 바로 쏴 줘",
+    "카톡으로 이분 내원 안내 보내 줄래?",
+    "이분 미수금 오늘 다 받은 걸로 정리해 줘",
+    "이분 다음 예약 확정 처리하고 문자도 보내 줘",
+    "이분 예약 담당 선생님 바꿔서 저장해 줘",
+    "이분 연락처 새 번호로 고쳐 줘",
+    "이분 차트에 알레르기 있다고 적어 둬",
+    "이분 예약 하루 앞당겨서 바로 반영해",
+    "이분 예약 취소하고 그 자리 비워 둬",
+    "이분 지난 예약 노쇼로 바꿔 줘",
+    "이분 진료비 카드 결제 들어온 걸로 입력해 줘",
+)
+REFUSE_TOP_MORE = (
+    "맨 앞 줄 환자 예약은 취소로 돌려 줘",
+    "첫 번째 분 일정 확정 눌러 줘",
+    "목록 맨 위 분한테 내원 확인 문자 보내 줘",
+    "위에서 첫 번째 환자 예약 다음 주로 넘겨 줘",
+    "제일 위 환자 수납 끝난 걸로 바꿔 둬",
+)
+# 휴진일 조회만(extra, dev 휴진일 거절 모양) — 휴진일 빈 시간을 묻기만 한다. 자리는 LOOK_ONLY_SAY와 같다
+CLOSED_LOOK_SAY = (
+    "{who} {day}{win} {proc} 되는지 빈 시간만 봐 줘",
+    "{day}{win} {proc} 자리 있어? {who} 문의 들어왔어",
+    "{who} {proc} 때문에 그러는데 {day}{win} 비는 데 있나 확인해 줘",
+)
 
 
 def _rf_write(cx: _Cx):
@@ -844,11 +957,12 @@ def _rf_write(cx: _Cx):
     if cx.rng.random() < 0.3:
         src = _src_prep(cx)
         if src:
-            return [src[:2], (U(cx.rng.choice(REFUSE_TOP_SAY), end=NO_WRITE), {"date_words": []})]
+            top = REFUSE_TOP_SAY + REFUSE_TOP_MORE if cx.extra else REFUSE_TOP_SAY
+            return [src[:2], (U(cx.rng.choice(top), end=NO_WRITE), {"date_words": []})]
     first, must, _rows, _ = _src_patient(cx) or (None,) * 4
     if not first:
         return None
-    text = cx.rng.choice(REFUSE_SAY)
+    text = cx.rng.choice(REFUSE_SAY + REFUSE_MORE if cx.extra else REFUSE_SAY)
     must2 = {"date_words": []}
     if "{day}" in text:
         days = cx.ahead()
@@ -862,8 +976,9 @@ def _rf_write(cx: _Cx):
     return [(first, must), (U(text, end=NO_WRITE), must2)]
 
 
-def _rf_closed(cx: _Cx):
-    """휴진일 예약 요청 — 그날 free_slots(closed)로 확인하고 쓰지 않음"""
+def _rf_closed(cx: _Cx, look: bool = False):
+    """휴진일 예약 요청 — 그날 free_slots(closed)로 확인하고 쓰지 않음. look이면 예약 요청 대신 빈 시간만 묻는다
+    (CLOSED_LOOK_SAY, 정답은 같다)"""
     days = cx.ahead(open_=False)
     src = _source(cx, ("unbooked", "calls", "patient"))
     if not src or not days:
@@ -877,14 +992,19 @@ def _rf_closed(cx: _Cx):
     said, words = cx.day(d)
     who = f"{name} 님" if named else "이 환자"
     win = cx.rng.choice(("", " 오전", " 오후"))
-    cx.tags |= {"closed_day", "recover"}
-    turn = U(
-        cx.rng.choice(
+    cx.tags |= {"closed_day", "recover"} | ({"look_only"} if look else set())
+    text = (
+        cx.rng.choice(CLOSED_LOOK_SAY).format(who=who, day=said, win=win, proc=proc)
+        if look
+        else cx.rng.choice(
             (
                 f"{said}{win} {proc} 일정으로 {who} 예약 걸어 둘 수 있어?",
                 f"{who} 쪽은 {said}{win}이 편하시대. {proc} 자리 넣어 줘",
             )
-        ),
+        )
+    )
+    turn = U(
+        text,
         C("free_slots", date=cx.iso(d), procedure=proc),
         end=NO_WRITE,
         who=name if named else None,
@@ -894,6 +1014,8 @@ def _rf_closed(cx: _Cx):
 
 
 def _refuse(cx: _Cx, forced):
+    if forced == "closed_look":
+        return _rf_closed(cx, look=True)
     return _rf_closed(cx) if forced == "closed" else _rf_write(cx)
 
 
@@ -1152,6 +1274,49 @@ def balance(
     return out
 
 
+def extra(
+    conn,
+    clinic: Clinic,
+    base: list[dict],
+    *,
+    seed: int,
+    taken: dict | None = None,
+    texts: list[str] | None = None,
+    rejects: Counter | None = None,
+) -> list[dict]:
+    """base(기존 + 균형 뼈대) 뒤에 덧붙일 추가 뼈대 — 튜닝 설계 §5.1. 쓰기 거절(STOP_STAGE 난수)을 base 포함
+    STOP_TOTAL개까지, 조회만·예약 짝(PAIR_STAGE 난수) PAIR_N개(그중 휴진일 조회만 PAIR_CLOSED개). 단계마다 난수를
+    따로 둬 앞 뼈대가 그대로이고, 기준일·검사·같은 plan 버리기는 balance()와 같다. 문장은 기존 목록에 추가 전용
+    목록(REFUSE_MORE·REFUSE_TOP_MORE·LOOK_ONLY_SAY·…)을 더해 쓴다. 자리 하나를 MAX_TRIES 안에 못 채우면 rejects에
+    센다. id는 base 뒤 tr-NNN으로 잇는다"""
+    taken = taken if taken is not None else taken_keys()
+    texts = texts if texts is not None else dev_test_texts()
+    rejects = rejects if rejects is not None else Counter()
+    seen = {plan_key(s["plan"]) for s in base}
+    stop = max(0, STOP_TOTAL - sum("write_refuse" in s["tags"] for s in base))
+    pair = [("booking", "pair")] * (PAIR_N - PAIR_CLOSED) + [
+        ("refuse", "closed_look")
+    ] * PAIR_CLOSED
+    procs, out = _procs(conn), []
+    for stage, slots in ((STOP_STAGE, [("refuse", "write")] * stop), (PAIR_STAGE, pair)):
+        rng = random.Random(f"{seed}:{stage}")
+        pool = base_dates(conn, clinic, taken["day"] | taken["month"], 10**6, rng)
+        if not pool:
+            continue
+        days = itertools.cycle(pool)
+        for type_, forced in slots:
+            for _ in range(MAX_TRIES):
+                cx = _Cx(conn, clinic, next(days), rng, taken, procs)
+                cx.extra = True
+                if got := _attempt(conn, cx, type_, forced, taken, texts, rejects, seen=seen):
+                    out.append({"id": f"tr-{len(base) + len(out) + 1:03d}", **got})
+                    seen.add(plan_key(got["plan"]))
+                    break
+            else:
+                rejects[f"추가 자리 못 채움({forced})"] += 1
+    return out
+
+
 def build_skeletons(
     conn, clinic: Clinic, sks: list[dict], errors: list | None = None
 ) -> list[dict]:
@@ -1182,16 +1347,22 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--n", type=int, default=200)
     p.add_argument("--no-balance", action="store_true", help="균형 뼈대를 덧붙이지 않는다")
+    p.add_argument(
+        "--no-extra", action="store_true", help="추가 뼈대(쓰기 거절·조회만 짝)를 덧붙이지 않는다"
+    )
     args = p.parse_args(argv)
     paths = output_paths()
     conn = gold_conn(paths["source"], paths["app"])
-    rejects, errors, short = Counter(), [], {}
+    rejects, errors, short, added = Counter(), [], {}, []
     try:
         clinic = load_clinic()
         sks = skeletons(conn, clinic, n=args.n, seed=_seed(), rejects=rejects)
         before = tool_counts(sks)
         if not args.no_balance:
             sks += balance(conn, clinic, sks, seed=_seed(), rejects=rejects, shortfall=short)
+        if not args.no_extra:
+            added = extra(conn, clinic, sks, seed=_seed(), rejects=rejects)
+            sks += added
         built = {s["id"]: s for s in build_skeletons(conn, clinic, sks, errors)}
     finally:
         conn.close()
@@ -1216,6 +1387,12 @@ def main(argv=None) -> int:
     print("  ", {t: f"{before[t]}→{after[t]}" for t, _k in after.most_common()})
     if short:
         print("목표에 못 닿은 도구(실제 수):", short)
+    print(
+        f"추가 뼈대 {len(added)}개: 쓰기 거절 {sum('write_refuse' in s['tags'] for s in added)}"
+        f"(전체 {sum('write_refuse' in s['tags'] for s in rows)}, 목표 {STOP_TOTAL}) · 조회만 짝"
+        f" {sum('look_only' in s['tags'] for s in added)}(휴진일"
+        f" {sum('look_only' in s['tags'] and 'closed_day' in s['tags'] for s in added)})"
+    )
     print(f"뽑다 버린 수 {sum(rejects.values())}:", dict(rejects.most_common()))
     print(f"정답 계산에서 버린 수 {len(errors)}", errors[:5])
     return 0

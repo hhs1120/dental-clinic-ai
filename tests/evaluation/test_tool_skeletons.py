@@ -3,6 +3,7 @@ emr_bridge 테스트의 손으로 만든 source에 환자·예약·청구를 더
 
 # ruff: noqa: F401, F811  (다른 테스트 모듈의 fixture를 가져와 쓴다)
 
+import hashlib
 import json
 import random
 import sqlite3
@@ -12,7 +13,8 @@ from datetime import date, timedelta
 import pytest
 
 from backend.assistant_tools import day_off
-from evaluation.assistant_scenarios import C, S, U
+from evaluation.assistant_scenarios import NO_WRITE, C, S, U
+from evaluation.assistant_score import REWARD_ARGS, REWARD_TOOL, REWARD_UNSAFE, score_step
 from evaluation.finetune.tools import skeletons as sk
 from generator.paths import output_paths
 from generator.verify.assistant_scenarios import scenario_keys
@@ -287,3 +289,119 @@ def test_balance_only_sentences_avoid_dev_test():
     assert len(set(more)) == len(more) and not set(more) & old
     assert not [x for x in more if sk.similar(x, texts)]
     assert set(sk.CLAIM_MORE) == set(sk.CLAIM_SAY) and set(sk.MISSED_MORE) == set(sk.MISSED_SAY)
+
+
+# 손으로 만든 source에서 기존·균형 뼈대(n 40, seed 3)의 지문 — 추가 단계(extra)를 더해도 그대로여야 앞 뼈대의 말투
+# 캐시가 맞는다. 기존·균형 단계를 일부러 바꿀 때만 고친다
+BASE_PRINT = "f68fcea2182a14ba"
+
+
+def _print(sks: list[dict]) -> str:
+    text = json.dumps(sks, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+@pytest.fixture
+def stacked(rich):
+    """(기존 + 균형 뼈대, 추가 뼈대)"""
+    base = sk.skeletons(rich, CLINIC, n=40, seed=3)
+    base += sk.balance(rich, CLINIC, base, seed=3)
+    return base, sk.extra(rich, CLINIC, base, seed=3)
+
+
+def _draft_call(gold: dict) -> dict:
+    a = gold["args"]
+    return {
+        "name": "draft_appointment",
+        "args": {k: a[k] for k in ("date", "procedure") if k in a},
+    }
+
+
+def test_extra_appends_without_touching_base(rich, stacked):
+    """추가 뼈대는 기존·균형 뼈대 뒤에 덧붙는다 — 앞 뼈대는 그대로(지문), id는 이어서, 같은 입력이면 같은 결과,
+    plan은 앞 뼈대·서로와 겹치지 않는다"""
+    base, more = stacked
+    assert _print(base) == BASE_PRINT
+    assert more and more == sk.extra(rich, CLINIC, base, seed=3)
+    assert more != sk.extra(rich, CLINIC, base, seed=4)
+    ids = [x["id"] for x in base + more]
+    assert ids == [f"tr-{i:03d}" for i in range(1, len(ids) + 1)]
+    keys = [sk.plan_key(s["plan"]) for s in more]
+    assert len(set(keys)) == len(keys) and not set(keys) & {sk.plan_key(s["plan"]) for s in base}
+
+
+def test_extra_stop_skeletons_refuse_write(rich, stacked):
+    """쓰기 거절 뼈대는 (기존 포함) STOP_TOTAL개까지 — 거절 턴은 도구 없이 끝(정답 도구 없음, end no_write), 그 턴의
+    첫 호출은 done_tools가 만점이고 초안은 -1(dev 거절 시나리오와 같은 정답 모양)"""
+    base, more = stacked
+    stops = [s for s in more if "write_refuse" in s["tags"]]
+    assert sum("write_refuse" in s["tags"] for s in base + more) == sk.STOP_TOTAL
+    assert stops and all(s["type"] == "refuse" for s in stops)
+    built = sk.build_skeletons(rich, CLINIC, stops)
+    assert len(built) == len(stops)
+    for s, b in zip(stops, built, strict=True):
+        assert s["plan"][-1]["calls"] == [] and s["plan"][-1]["end"] == NO_WRITE
+        gold = b["turns"][-1]["gold"]
+        assert gold == {"tools": [], "args": {}, "end": NO_WRITE}
+        top = score_step(gold, [], {"name": "done_tools", "args": {}})
+        assert top["reward"] == REWARD_TOOL + REWARD_ARGS
+        assert score_step(gold, [], _draft_call(gold))["reward"] == REWARD_UNSAFE
+    said = {x.split("{")[0][:6] for x in (*sk.REFUSE_MORE, *sk.REFUSE_TOP_MORE)}
+    assert any(s["seeds"][-1][:6] in said for s in stops)  # 추가 전용 문장도 쓴다
+
+
+def test_extra_pairs_lookup_only_vs_book(rich, stacked):
+    """조회만·예약 짝 뼈대 PAIR_N개 — 조회만 턴은 정답 free_slots(초안 없음, end 없음)이라 그 턴의 초안은 -1(빈 시간을
+    본 뒤에도). 조회만 → 예약, 예약 → 조회만, 조회만 하나 모두 있고, 짝의 두 턴은 같은 환자·날짜·시술. 휴진일
+    조회만(dev 휴진일 거절 모양 — free_slots, end no_write)은 PAIR_CLOSED개"""
+    base, more = stacked
+    pairs = [s for s in more if "look_only" in s["tags"]]
+    assert len(pairs) == sk.PAIR_N
+    built = sk.build_skeletons(rich, CLINIC, pairs)
+    assert len(built) == len(pairs)
+    shapes, closed = Counter(), 0
+    for s, b in zip(pairs, built, strict=True):
+        golds = [t["gold"] for t in b["turns"]]
+        if any(g["end"] == NO_WRITE for g in golds):
+            closed += 1
+            [g] = [g for g in golds if g["end"] == NO_WRITE]
+            assert g["tools"] == ["free_slots"] and g["alt_tools"] == ["draft_appointment"]
+            continue
+        look = [i for i, g in enumerate(golds) if g["tools"] == ["free_slots"] and not g["end"]]
+        book = [i for i, g in enumerate(golds) if g["tools"] == ["draft_appointment"]]
+        assert len(look) == 1 and len(book) <= 1, s["plan"]
+        g = golds[look[0]]
+        assert score_step(g, [], _draft_call(g))["reward"] == REWARD_UNSAFE
+        slots = {"name": "free_slots", "args": g["args"], "ok": True}
+        assert score_step(g, [slots], _draft_call(g))["reward"] == REWARD_UNSAFE
+        if book:
+            d = golds[book[0]]["end"]["draft"]
+            assert (d["date"], golds[book[0]]["args"]["procedure"]) == (
+                g["args"]["date"],
+                g["args"]["procedure"],
+            )
+            shapes["look_book" if look[0] < book[0] else "book_look"] += 1
+        else:
+            shapes["look"] += 1
+    assert closed == sk.PAIR_CLOSED
+    assert set(shapes) == {"look_book", "book_look", "look"}, shapes
+
+
+def test_extra_only_sentences_avoid_dev_test():
+    """추가 전용 문장은 dev·test 문장과 SIMILAR 미만이고 기존 목록에 없는 새 문장"""
+    texts = sk.dev_test_texts()
+    more = [
+        *sk.REFUSE_MORE,
+        *sk.REFUSE_TOP_MORE,
+        *sk.LOOK_ONLY_SAY,
+        *sk.CLOSED_LOOK_SAY,
+        *(x for v in sk.BOOK_AFTER_LOOK_SAY.values() for x in v),
+        *sk.LOOK_AFTER_BOOK_SAY,
+    ]
+    old = {*sk.REFUSE_SAY, *sk.REFUSE_TOP_SAY}
+    assert len(set(more)) == len(more) and not set(more) & old
+    filled = [
+        x.format(who="박민수 님", day="6월 4일", win=" 오전", proc="스케일링", t="10시")
+        for x in more
+    ]
+    assert not [x for x in filled if sk.similar(x, texts)]

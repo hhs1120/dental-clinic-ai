@@ -4,6 +4,7 @@
 # ruff: noqa: F401, F811  (다른 테스트 모듈의 fixture를 가져와 쓴다)
 
 import json
+from collections import Counter
 from types import SimpleNamespace
 
 import pytest
@@ -325,3 +326,97 @@ def test_cli_fails_when_a_side_is_empty(tmp_path, capsys, monkeypatch):
     assert ex.main(["build"]) == 1
     out = capsys.readouterr().out
     assert "sft valid" in out and "정답 호출 실패" in out
+
+
+STOP = U("이분 다음 예약 취소해 줘", end=NO_WRITE)
+
+
+def _done_key(sft: dict, grpo: dict) -> str | None:
+    """결과 뒤 끝(줄일 대상) 줄이면 이번 턴 마지막 성공 호출 도구, 아니면 None"""
+    target = sft["messages"][-1]["tool_calls"][0]["function"]["name"]
+    prior = grpo["prior_calls"]
+    if target != "done_tools" or not prior or not all(p["ok"] for p in prior):
+        return None
+    return prior[-1]["name"]
+
+
+def _thin_case(conn, tmp_path, done_keep):
+    """손으로 만든 뼈대 + 쓰기 거절 뼈대 하나(즉시 끝) → build"""
+    conn.commit()
+    sks = _sks(conn)
+    plan = S("train", "refuse", LOOK, STOP)
+    [built] = build(conn, CLINIC, [plan])
+    sks.append(
+        json.loads(
+            json.dumps(
+                {
+                    "id": f"tr-{N + 1:03d}",
+                    "type": "refuse",
+                    "today": CLINIC.today.isoformat(),
+                    "plan": list(plan),
+                    "must": [{"date_words": []}, {"date_words": []}],
+                    "turns": built["turns"],
+                }
+            )
+        )
+    )
+    cache = {e["item"]: e for e in _cache(sks[:N])}
+    stop = [
+        {"turns": [{"user": "이영희 님 봐 줘" + "~" * v, "reply": "이영희 님입니다."}]}
+        for v in range(2)
+    ]
+    for v in stop:
+        v["turns"].append({"user": "이분 예약 지워 줘", "reply": "할 수 없습니다."})
+    cache[sks[-1]["id"]] = {"output": {"variants": stop}, "cards": [[], []]}
+    kw = {"app_db": tmp_path / "a.sqlite", "source_db": tmp_path / "s.sqlite", "clinic": CLINIC}
+    return ex.build(sks, cache, seed=7, done_keep=done_keep, **kw)
+
+
+def test_done_rows_thinned_by_tool(conn, tmp_path):
+    """결과 뒤 끝 done_tools 줄은 train done_keep개만 — 앞 성공 호출 도구별로 고르게(모자란 도구는 다 넣고 나머지를
+    나눔), valid는 같은 비율. 즉시 끝·회복 예(실패한 호출 뒤)·도구 호출 줄은 다 남고 SFT·GRPO는 같은 줄"""
+    full = _thin_case(conn, tmp_path, None)
+    keep = 6
+    thin = _thin_case(conn, tmp_path, keep)
+    again = _thin_case(
+        conn, tmp_path, keep
+    )  # 정해진 시드 — 결과 글의 created_at(실행 시각)은 달라 id로 본다
+    assert [
+        [r["id"] for r in again[k][s]] for k in ("sft", "grpo") for s in ("train", "valid")
+    ] == [[r["id"] for r in thin[k][s]] for k in ("sft", "grpo") for s in ("train", "valid")]
+    cand = {}
+    for side in ("train", "valid"):
+        rows = list(zip(full["sft"][side], full["grpo"][side], strict=True))
+        got = list(zip(thin["sft"][side], thin["grpo"][side], strict=True))
+        assert [s["id"] for s, _g in got] == [g["id"] for _s, g in got]
+        kept = [s["id"] for s, g in rows if _done_key(s, g) is None]
+        assert [s["id"] for s, g in got if _done_key(s, g) is None] == kept
+        cand[side] = (
+            Counter(_done_key(s, g) for s, g in rows if _done_key(s, g)),
+            Counter(_done_key(s, g) for s, g in got if _done_key(s, g)),
+        )
+    before, after = cand["train"]
+    assert sum(before.values()) > keep and sum(after.values()) == keep
+    level = max(after.values())
+    assert all(after[t] == before[t] or after[t] >= level - 1 for t in before), (before, after)
+    vb, va = cand["valid"]
+    assert sum(va.values()) == round(sum(vb.values()) * keep / sum(before.values()))
+    assert thin["thinned"] == {
+        "train": sum(before.values()) - keep,
+        "valid": sum(vb.values()) - sum(va.values()),
+    }
+    rows = [
+        (s, g)
+        for side in ("train", "valid")
+        for s, g in zip(thin["sft"][side], thin["grpo"][side], strict=True)
+    ]
+    targets = [s["messages"][-1]["tool_calls"][0]["function"]["name"] for s, _g in rows]
+    instant = [
+        g
+        for s, g in rows
+        if s["messages"][-1]["tool_calls"][0]["function"]["name"] == "done_tools"
+        and not g["prior_calls"]
+    ]
+    assert len(instant) == 2 and "done_tools" in targets  # 쓰기 거절 턴(변형 2개)은 다 남는다
+    assert [g for _s, g in rows if not all(p["ok"] for p in g["prior_calls"])]  # 회복 예
+    assert full["thinned"] == {"train": 0, "valid": 0}
