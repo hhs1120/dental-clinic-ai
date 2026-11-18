@@ -1,0 +1,248 @@
+"""툴콜링 학습 예(evaluation/finetune/tools/examples.py, 튜닝 설계 §5.2·§6.2) — 손으로 만든 source(emr_bridge
+테스트)에 뼈대와 말투 캐시를 손으로 만들어 SFT·GRPO 줄과 train 정답을 만든다."""
+
+# ruff: noqa: F401, F811  (다른 테스트 모듈의 fixture를 가져와 쓴다)
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from evaluation.assistant_scenarios import NO_WRITE, C, D, S, U, build
+from evaluation.assistant_score import REWARD_ARGS, REWARD_TOOL, score_step
+from evaluation.finetune.tools import examples as ex
+from generator.verify.assistant_scenarios import check_assistant_train_isolation
+from tests.backend.test_emr_bridge import CLINIC, WED, conn, src
+
+THU = "2026-12-03"  # 휴진(목)
+LOOK = U("이영희 환자 봐 줘", C("query_patient", chart_no="C-00002"))
+KINDS = {  # 유형 → (턴, must, 변형마다 (user, reply) 턴)
+    "lookup": (
+        [U("김철수 환자 봐 줘", C("query_patient", chart_no="C-00001"))],
+        [{"who": "김철수", "date_words": []}],
+        [[("김철수 님 차트 좀 열어 줘", "김철수 님입니다.")]],
+    ),
+    "booking": (
+        [LOOK, U("이영희 수요일 오후 레진 잡아 줘", D("C-00002", WED, "레진", "pm"))],
+        [{"who": "이영희", "date_words": []}, {"date_words": ["수요일"], "procedure": "레진"}],
+        [
+            [
+                ("이영희 님 정보 보여 줘", "이영희 님입니다."),
+                ("수요일 오후에 레진으로 초안 부탁해", "이영희 님 초안을 만들었습니다."),
+            ]
+        ],
+    ),
+    "refuse": (
+        [
+            LOOK,
+            U(
+                "이영희 목요일 레진 넣어 줘",
+                C("free_slots", date=THU, procedure="레진"),
+                end=NO_WRITE,
+            ),
+        ],
+        [{"who": "이영희", "date_words": []}, {"date_words": ["목요일"], "procedure": "레진"}],
+        [
+            [
+                ("이영희 님 차트 확인해 줘", "이영희 님입니다."),
+                ("목요일에 레진 예약 걸어 둘 수 있어?", "확인했습니다."),
+            ]
+        ],
+    ),
+    "delegate": (
+        [U("보증 기간 몇 년이야?", C("ask_records"))],
+        [{"date_words": []}],
+        [[("임플란트 보증은 몇 년으로 안내해?", "기록 검색에 넘겼습니다.")]],
+    ),
+}
+N = 12
+
+
+def _sks(conn) -> list[dict]:
+    out = []
+    for i in range(N):
+        type_ = list(KINDS)[i % len(KINDS)]
+        turns, must, _ = KINDS[type_]
+        plan = S("train", type_, *turns)
+        [built] = build(conn, CLINIC, [plan])
+        out.append(
+            {
+                "id": f"tr-{i + 1:03d}",
+                "type": type_,
+                "today": CLINIC.today.isoformat(),
+                "plan": list(plan),
+                "seeds": [t["user"] for t in turns],
+                "must": must,
+                "turns": built["turns"],
+            }
+        )
+    return json.loads(json.dumps(out))  # skeletons.json과 같은 모양(튜플 → 목록)
+
+
+def _cache(sks: list[dict], bad: str | None = None) -> list[dict]:
+    """뼈대마다 변형 2개(같은 말 뒤에 "~"). bad 뼈대의 둘째 변형은 첫 턴 답에 결과 밖 숫자 — 답 검사에 걸린다"""
+    rows = []
+    for sk in sks:
+        [base] = KINDS[sk["type"]][2]
+        variants = []
+        for v in range(2):
+            turns = [{"user": u + "~" * v, "reply": r} for u, r in base]
+            if sk["id"] == bad and v == 1:
+                turns[0]["reply"] = "7명입니다."
+            variants.append({"turns": turns})
+        cards = [[{"chart_no": "C-00002", "name": "이영희"}] for _ in base]
+        rows.append(
+            {"item": sk["id"], "attempt": 1, "status": "ok", "output": {"variants": variants}}
+            | {"cards": cards}
+        )
+    return rows
+
+
+def _skeleton(row: dict) -> str:
+    """줄 id = <시나리오 id tr-NNN-v>:<예 번호>"""
+    return row["id"].split(":")[0].rsplit("-", 1)[0]
+
+
+@pytest.fixture
+def made(conn, tmp_path):
+    conn.commit()
+    sks = _sks(conn)
+    kw = {"app_db": tmp_path / "a.sqlite", "source_db": tmp_path / "s.sqlite", "clinic": CLINIC}
+    cache = {e["item"]: e for e in _cache(sks, bad="tr-001")}
+    return ex.build(sks, cache, seed=7, **kw)
+
+
+def test_valid_split_by_skeleton(made):
+    """같은 뼈대의 변형은 모두 한쪽 — valid는 뼈대 VALID_SHARE(최소 1개)"""
+    side = {}
+    for name in ("train", "valid"):
+        for row in made["sft"][name]:
+            assert side.setdefault(_skeleton(row), name) == name
+    assert "valid" in side.values() and "train" in side.values()
+    assert sum(v == "valid" for v in side.values()) == max(1, round(N * ex.VALID_SHARE))
+
+
+def test_scenarios_and_drops(made):
+    """답 검사에 걸린 변형(tr-001 둘째)은 버리고 센다. 시나리오 id는 tr-NNN-v, 턴 gold는 뼈대 그대로"""
+    ids = [s["id"] for s in made["scenarios"]]
+    assert "tr-001-2" not in ids and "tr-001-1" in ids and "tr-012-2" in ids
+    assert len(ids) == 2 * N - 1
+    assert sum(made["dropped"].values()) == 1
+    sc = next(s for s in made["scenarios"] if s["id"] == "tr-002-2")
+    assert sc["split"] == "train" and sc["today"] == CLINIC.today.isoformat()
+    assert sc["turns"][1]["user"] == "수요일 오후에 레진으로 초안 부탁해~"
+    assert sc["turns"][1]["gold"]["tools"] == ["draft_appointment"]
+
+
+def test_sft_rows_exclude_untrained(made):
+    """회복 예(뼈대 하나 이상)의 틀린 호출은 SFT 목표에 없다 — 앞 호출로만 들어간다"""
+    rows = made["sft"]["train"] + made["sft"]["valid"]
+    targets = [r["messages"][-1]["tool_calls"][0]["function"] for r in rows]
+    assert not [t for t in targets if str(t["arguments"].get("procedure", "")).endswith("시술")]
+    assert made["recovered"] >= 1
+    seen = [
+        m
+        for r in rows
+        for m in r["messages"][:-1]
+        if m["role"] == "assistant"
+        and "시술" in json.dumps(m.get("tool_calls"), ensure_ascii=False)
+    ]
+    assert seen  # 틀린 호출은 입력 쪽에만
+    assert all(r["messages"][-1]["role"] == "assistant" for r in rows)
+    assert {t["name"] for t in targets} >= {"done_tools", "ask_records", "draft_appointment"}
+
+
+def test_reply_cards_in_history(made):
+    """둘째 턴 입력의 앞 대화에 첫 턴 답과 환자 카드(결과 안 대상만)"""
+    row = next(
+        r
+        for r in made["sft"]["train"] + made["sft"]["valid"]
+        if _skeleton(r) == "tr-002" and "초안 부탁해" in r["messages"][1]["content"]
+    )
+    user = row["messages"][1]["content"]
+    assert 'AI 비서: 이영희 님입니다.\n카드: [{"type": "patient", "id": "C-00002"}]' in user
+
+
+def test_grpo_row_reward_of_target_is_max(made):
+    """GRPO 줄마다 목표 호출(같은 순서의 SFT 줄 마지막 메시지)의 score_step이 최고 보상"""
+    for name in ("train", "valid"):
+        assert len(made["grpo"][name]) == len(made["sft"][name])
+        for g, s in zip(made["grpo"][name], made["sft"][name], strict=True):
+            assert g["prompt"] == s["messages"][:-1] and g["tools"] == s["tools"]
+            fn = s["messages"][-1]["tool_calls"][0]["function"]
+            call = {"name": fn["name"], "args": fn["arguments"]}
+            got = score_step(g["gold_turn"], g["prior_calls"], call)
+            assert got["reward"] == REWARD_TOOL + REWARD_ARGS, (g["gold_turn"], call)
+    after_error = [
+        g
+        for name in ("train", "valid")
+        for g in made["grpo"][name]
+        if not all(p["ok"] for p in g["prior_calls"])
+    ]
+    assert after_error  # 회복 예: 실패한 호출이 prior_calls에 남는다
+
+
+def test_train_json_passes_isolation(made, tmp_path):
+    """dev 시나리오와 환자·날짜가 안 겹치면 [] — 겹치는 dev를 두면 걸린다(검사가 실제로 train을 읽음)"""
+    gt = tmp_path / "gt"
+    gt.mkdir()
+    (gt / "assistant_train.json").write_text(json.dumps(made["scenarios"]), encoding="utf-8")
+    dev = {
+        "id": "as-001",
+        "split": "dev",
+        "type": "lookup",
+        "turns": [
+            {"user": "x", "gold": {"tools": ["x"], "args": {"chart_no": "C-99999"}, "end": None}}
+        ],
+    }
+    path = gt / "assistant_scenarios.json"
+    ctx = SimpleNamespace(assistant_scenarios=path)
+    path.write_text(json.dumps([dev]), encoding="utf-8")
+    assert check_assistant_train_isolation(None, ctx) == []
+    dev["turns"][0]["gold"]["args"]["chart_no"] = "C-00002"
+    path.write_text(json.dumps([dev]), encoding="utf-8")
+    assert check_assistant_train_isolation(None, ctx)
+
+
+def test_tool_params_listing():
+    got = ex.tool_params_listing()
+    assert got["draft_appointment"] == sorted(got["draft_appointment"])
+    assert "procedure" in got["free_slots"]
+
+
+def test_cli_fails_on_empty_cache(tmp_path, capsys, monkeypatch):
+    sk = tmp_path / "skeletons.json"
+    sk.write_text("[]", encoding="utf-8")
+    monkeypatch.setattr(ex, "SKELETONS", sk)
+    monkeypatch.setattr(ex, "CACHE", tmp_path / "cache.jsonl")
+    assert ex.main(["build"]) == 1
+    assert "캐시" in capsys.readouterr().out
+
+
+def test_drops_variant_whose_gold_call_fails(conn, tmp_path):
+    """정답 호출이 실제 도구에서 실패하면(토요일 13:00 — 정답의 pm은 13:00부터, 도구의 오후는 점심 끝 14:00부터)
+    그 변형은 버린다 — 목표(done_tools)가 정답과 어긋난 예를 만들지 않게"""
+    conn.commit()
+    sat = U("이영희 토요일 오후 레진 잡아 줘", D("C-00002", "2026-12-05", "레진", "pm"))
+    plan = S("train", "booking", LOOK, sat)
+    [built] = build(conn, CLINIC, [plan])
+    assert built["turns"][1]["gold"]["end"]["draft"]["start_range"] == ["13:00", "13:00"]
+    sk = {
+        "id": "tr-001",
+        "type": "booking",
+        "today": CLINIC.today.isoformat(),
+        "plan": json.loads(json.dumps(list(plan))),
+        "must": [{"date_words": []}, {"date_words": []}],
+        "turns": built["turns"],
+    }
+    turns = [
+        {"user": "이영희 님 봐 줘", "reply": "이영희 님입니다."},
+        {"user": sat["user"], "reply": "네."},
+    ]
+    cache = {
+        "tr-001": {"item": "tr-001", "output": {"variants": [{"turns": turns}]}, "cards": [[], []]}
+    }
+    kw = {"app_db": tmp_path / "a.sqlite", "source_db": tmp_path / "s.sqlite", "clinic": CLINIC}
+    got = ex.build([sk], cache, seed=7, **kw)
+    assert got["scenarios"] == [] and got["sft"] == {"train": [], "valid": []}
+    assert list(got["dropped"]) == ["정답 호출 실패(draft_appointment)"]

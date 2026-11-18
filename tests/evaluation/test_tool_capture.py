@@ -174,3 +174,22 @@ def test_scripted_gateway_rejects_other_tasks():
     assert gw.log.total == 0.0
     with pytest.raises(AssertionError):
         gw.complete("chat", task="chat", messages=[{"role": "user", "content": "x"}])
+
+
+def test_script_for_ask_records_question():
+    """ask_records는 question이 필수 — 그 턴 사용자 글(user를 주면 그 글, 2차 잡기의 바꿔 쓴 문장)"""
+    t = U("보증 기간 몇 년이야?", C("ask_records"))
+    assert script_for(t)[0]["args"] == {"question": "보증 기간 몇 년이야?"}
+    assert script_for(t, user="보증은 몇 년?")[0]["args"] == {"question": "보증은 몇 년?"}
+
+
+def test_reply_cards_reach_next_turn_history(conn, tmp_path):
+    """답에 환자 카드를 주면 실제 답처럼 이번 턴 결과 안의 대상만 남고(C-00002는 결과 밖이라 버림), 다음 턴 도구
+    단계 입력의 앞 대화에 카드 줄로 들어간다"""
+    sc = {"id": "t5", "type": "booking", "turns": [{"user": t["user"]} for t in TWO_TURNS]}
+    patient = [{"type": "patient", "id": c} for c in ("C-00001", "C-00002")]
+    replies = [{"text": "김철수 환자입니다.", "cards": patient}, "확인했습니다."]
+    got = capture(sc, [script_for(t) for t in TWO_TURNS], replies=replies, **_kw(conn, tmp_path))
+    assert [(c["type"], c["id"]) for c in got["turns"][0]["cards"]] == [("patient", "C-00001")]
+    second = got["examples"][2]["messages"][0]["content"]
+    assert 'AI 비서: 김철수 환자입니다.\n카드: [{"type": "patient", "id": "C-00001"}]' in second

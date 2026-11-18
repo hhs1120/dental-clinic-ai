@@ -38,14 +38,16 @@ def _draft_args(c: dict) -> dict:
     return args
 
 
-def script_for(turn: dict) -> list[dict]:
-    """뼈대 턴(U의 calls) → 대본 [{name, args, train}] — C는 정답 인자 + run, D는 draft_appointment. 끝에 done_tools"""
+def script_for(turn: dict, user: str | None = None) -> list[dict]:
+    """뼈대 턴(U의 calls) → 대본 [{name, args, train}] — C는 정답 인자 + run, D는 draft_appointment. 끝에 done_tools.
+    ask_records의 question(필수, 채점 밖)은 그 턴 사용자 글 — user를 주면 그 글(2차 잡기의 바꿔 쓴 문장)"""
     out = []
     for c in turn["calls"]:
         if "draft" in c:
             out.append({"name": assistant.DRAFT, "args": _draft_args(c), "train": True})
         else:
-            out.append({"name": c["tool"], "args": c["args"] | c["run"], "train": True})
+            ask = {"question": user or turn["user"]} if c["tool"] == assistant.ASK else {}
+            out.append({"name": c["tool"], "args": ask | c["args"] | c["run"], "train": True})
     return [*out, {"name": assistant.DONE, "args": {}, "train": True}]
 
 
@@ -66,10 +68,11 @@ class _Log:
 class ScriptedGateway:
     """대본 게이트웨이 — 도구 단계(task assistant)는 대본의 다음 호출을 돌려주고 받은 입력을 captured에 쌓는다. 새 턴은
     messages가 사용자 글 하나뿐인 호출로 안다(앞 턴 대본을 다 쓰지 않았으면 AssertionError). 답 단계는 replies[턴]
-    (없으면 DEFAULT_REPLY). 그 밖의 task는 AssertionError — 색인 없이 돌아 ③ 위임(chat.chat)은 부르지 않는다.
+    (없으면 DEFAULT_REPLY) — 글 하나 또는 {text, cards: [{type, id}]}(카드는 실제 답처럼 assistant._reply가 이번 턴
+    결과 안의 대상만 남긴다). 그 밖의 task는 AssertionError — 색인 없이 돌아 ③ 위임(chat.chat)은 부르지 않는다.
     captured의 prior_calls ok는 턴이 끝난 뒤 capture가 실제 도구 결과로 채운다(여기서는 None)"""
 
-    def __init__(self, scripts: list[list[dict]], replies: list[str] | None = None):
+    def __init__(self, scripts: list[list[dict]], replies: list[str | dict] | None = None):
         self.scripts, self.replies = scripts, replies or []
         self.turn, self.pos, self.captured, self.log = -1, 0, [], _Log()
 
@@ -77,8 +80,9 @@ class ScriptedGateway:
         if task == assistant.TASK:
             return self._tool(messages, system, tools)
         if task == assistant.REPLY_TASK:
-            text = self.replies[self.turn] if self.turn < len(self.replies) else DEFAULT_REPLY
-            data = {"text": text, "cards": [], "cited_ids": []}
+            r = self.replies[self.turn] if self.turn < len(self.replies) else DEFAULT_REPLY
+            r = {"text": r} if isinstance(r, str) else r
+            data = {"text": r["text"], "cards": r.get("cards", []), "cited_ids": []}
             return _result(json.dumps(data, ensure_ascii=False), data=data)
         raise AssertionError(f"대본 밖 task: {task}")
 
@@ -118,7 +122,7 @@ def capture(
     app_db: Path,
     source_db: Path,
     clinic: Clinic,
-    replies: list[str] | None = None,
+    replies: list[str | dict] | None = None,
 ) -> dict:
     """시나리오 하나를 대본으로 돌려 → {examples, turns: [{tool_calls, cards, status, text}]}. 시나리오에 today가
     있으면 그 날을 기준일로(§5.1). 턴이 예외로 끝나면 RuntimeError. 답 검사에 걸린 턴은 status로 보인다"""
