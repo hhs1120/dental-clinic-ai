@@ -160,3 +160,32 @@ def test_rare_cases_have_minimum(rich):
         for seed, must in zip(s["seeds"], s["must"], strict=True):
             assert must.get("who", "") in seed and must.get("procedure", "") in seed
             assert not must["date_words"] or any(w in seed for w in must["date_words"])
+            if s["plan"][2 + s["seeds"].index(seed)]["ref"]:  # 앞 턴 n번째는 서수 표현을 지킨다
+                assert must["ordinal"] and any(w in seed for w in must["ordinal"])
+
+
+def test_seeds_do_not_copy_dev_test_sentences(rich):
+    """씨앗 문장은 dev·test 문장과 SequenceMatcher SIMILAR 미만 — 실제 문장으로 확인하고, 막는 장치도 본다"""
+    texts = sk.dev_test_texts()
+    assert sk.similar("다음 주 금요일 준비표 보여 줘", texts)  # test 문장 그대로
+    assert not sk.similar("임플란트 보증 기간은 몇 년으로 안내해?", texts)
+    built = sk.skeletons(rich, CLINIC, n=30, seed=7)
+    assert not [x for s in built for x in s["seeds"] if sk.similar(x, texts)]
+    rejects = Counter()  # 막을 문장 목록이 방금 만든 씨앗이면 같은 뼈대는 모두 버려진다
+    again = sk.skeletons(
+        rich, CLINIC, n=30, seed=7, texts=[x for s in built for x in s["seeds"]], rejects=rejects
+    )
+    assert rejects["dev·test 문장과 닮음"] > 0
+    assert not {x for s in again for x in s["seeds"]} & {x for s in built for x in s["seeds"]}
+
+
+def test_recon_lookup_months(rich):
+    """일계표 조회는 기준일 앞 달 두 개, 지난달은 상대 표현도 허용"""
+    today = date(2026, 6, 3)
+    cx = sk._Cx(rich, CLINIC, today, random.Random(1), sk.taken_keys(), ["스케일링"])
+    turns = sk._lk_recon(cx, None)
+    months = [t["calls"][0]["args"]["month"] for t, _m in turns]
+    assert len(set(months)) == 2 and all("2026-03" <= m <= "2026-05" for m in months)
+    assert sk._month_words(date(2026, 5, 1), today) == ["지난달", "지난 달", "5월"]
+    for t, m in turns:
+        assert any(w in t["user"] for w in m["date_words"])

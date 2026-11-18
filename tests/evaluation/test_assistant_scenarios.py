@@ -100,6 +100,26 @@ def test_build_turn_gold(conn):
         sc.build(conn, CLINIC, unseen)
 
 
+def test_build_empty_ok_accepts_empty_result(conn):
+    """empty_ok 도구는 오류 없는 빈 결과도 정답(train 일계표 "불일치 없음"), 기본은 그대로 ValueError, 오류는 늘 실패"""
+    empty = [
+        sc.S(
+            "train",
+            "lookup",
+            sc.U(
+                "일정 봐 줘", sc.C("query_schedule", date_from="2026-12-09", date_to="2026-12-09")
+            ),
+        )
+    ]
+    with pytest.raises(ValueError):
+        sc.build(conn, CLINIC, empty)
+    [s] = sc.build(conn, CLINIC, empty, frozenset({"query_schedule"}))
+    assert s["turns"][0]["gold"]["tools"] == ["query_schedule"]
+    no_books = [sc.S("train", "lookup", sc.U("5월 일계표", sc.C("recon_days", month="2026-05")))]
+    with pytest.raises(ValueError):  # 장부 없는 달(error no_books)은 empty_ok여도 실패
+        sc.build(conn, CLINIC, no_books, frozenset({"recon_days"}))
+
+
 def test_type_counts():
     s = _scenarios()
     ctx = SimpleNamespace(assistant_scenarios=SCENARIOS)

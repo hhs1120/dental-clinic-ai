@@ -189,9 +189,9 @@ def _people(r) -> dict[str, str]:
     return out
 
 
-def _turn(conn, clinic, tools, t: dict, state: dict) -> dict:
+def _turn(conn, clinic, tools, t: dict, state: dict, empty_ok: frozenset = frozenset()) -> dict:
     """턴 하나의 gold. state = 시나리오 안에서 이어지는 {seen: 앞 턴까지 나온 환자,
-    prev: 바로 앞 턴 결과}"""
+    prev: 바로 앞 턴 결과}. empty_ok = 오류 없이 빈 결과여도 되는 도구 이름(dev·test는 없음)"""
     names, args, results, end, alt = set(), {}, [], t["end"], []
 
     def put(k, v):
@@ -205,7 +205,8 @@ def _turn(conn, clinic, tools, t: dict, state: dict) -> dict:
         ask = {"question": t["user"]} if c["tool"] == "ask_records" else {}  # 질문 글은 채점 밖
         r = _run(conn, tools, c["tool"], ask | c["args"] | c["run"])
         closed = end == NO_WRITE and c["tool"] == "free_slots"
-        if not (r.get("closed") is True if closed else _has_result(r)):
+        empty = c["tool"] in empty_ok and isinstance(r, dict) and not r.get("error")
+        if not (r.get("closed") is True if closed else _has_result(r) or empty):
             raise ValueError(f"{c['tool']} 결과 없음 {c['args']}: {str(r)[:200]}")
         names.add(c["tool"])
         if closed:  # 휴진일 예약 요청 — 바로 초안을 불러 closed_day로 실패해도 정답(평가 설계 §5)
@@ -237,8 +238,10 @@ def _turn(conn, clinic, tools, t: dict, state: dict) -> dict:
     return gold | {"alt_tools": alt} if alt else gold
 
 
-def build(conn, clinic: Clinic, plan=None) -> list[dict]:
-    """PLAN → 시나리오 목록(id는 PLAN 순서 as-001…). 정답이 데이터와 안 맞으면 ValueError(어느 시나리오·턴인지)"""
+def build(conn, clinic: Clinic, plan=None, empty_ok: frozenset = frozenset()) -> list[dict]:
+    """PLAN → 시나리오 목록(id는 PLAN 순서 as-001…). 정답이 데이터와 안 맞으면 ValueError(어느 시나리오·턴인지).
+    empty_ok = 빈 결과도 정답으로 받는 도구 — train 뼈대만 쓴다(일계표 불일치가 dev·test 달에만 있어 "불일치 없음"
+    달을 recon_days 턴으로, 툴콜링 튜닝 설계 §5.1)"""
     tools = _registry(clinic)
     out = []
     for i, (split, type_, *turns) in enumerate(PLAN if plan is None else plan, 1):
@@ -247,7 +250,9 @@ def build(conn, clinic: Clinic, plan=None) -> list[dict]:
         gold = []
         for n, t in enumerate(turns, 1):
             try:
-                gold.append({"user": t["user"], "gold": _turn(conn, clinic, tools, t, state)})
+                gold.append(
+                    {"user": t["user"], "gold": _turn(conn, clinic, tools, t, state, empty_ok)}
+                )
             except ValueError as e:
                 raise ValueError(f"{sid} 턴 {n}: {e}") from e
         out.append({"id": sid, "split": split, "type": type_, "turns": gold})

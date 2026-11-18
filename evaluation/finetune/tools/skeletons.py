@@ -7,14 +7,16 @@ evaluation/assistant_scenarios.py build가 그대로 계산한다(문장은 다�
   아니라 dev·test가 닿은 달 전체를 피한다
 - 유형 비율은 dev(ASSISTANT_TYPE_COUNTS), 드문 경우(RARE)는 n이 충분하면 MIN_RARE개 이상
 - must = 턴마다 말투를 바꿔도 남아야 할 값 {who?: 문장 속 이름·차트번호, date_words: 그 날짜·기간을 가리키는 허용 표현,
-  procedure?: 시술 이름}
+  procedure?: 시술 이름, ordinal?: 앞 턴 n번째를 가리키는 허용 표현(ref 턴)}
+- 씨앗 문장은 dev·test 문장과 SIMILAR 이상 닮으면 버린다(dev·test 문장은 거르는 데만 읽는다)
 - 받아들이는 흠(§5.1): 옮긴 기준일 뒤의 통화·예약이 데이터에 이미 있어 미예약 목록이 드물다(뒤에 예약이 잡힘). 일계표
-  불일치(recon_days)는 dev·test 달(2026-08~11)에만 있어 train에 recon_days 턴이 없다
+  불일치는 dev·test 달(2026-08~11)에만 있어 train recon_days 턴은 "불일치 없음" 달 — build에 EMPTY_OK로 빈 결과를 받는다
 
   python -m evaluation.finetune.tools.skeletons [--n 200]   # data/skeletons.json(커밋 안 함) + 유형·버린 수
 """
 
 import argparse
+import difflib
 import itertools
 import json
 import random
@@ -40,6 +42,12 @@ BASE_MARGIN_DAYS = (
 )
 MIN_RARE = 5
 RARE = ("closed_day", "write_refuse", "pinned_day", "status_filter", "ref", "recover")
+SIMILAR = (
+    0.85  # 씨앗 문장과 dev·test 문장의 SequenceMatcher 비율이 이 이상이면 버린다(평가 문장 누수)
+)
+EMPTY_OK = frozenset(
+    {"recon_days"}
+)  # 빈 결과("불일치 없음")도 정답 — 불일치는 dev·test 달에만 있다
 MAX_TRIES = 30  # 뼈대 자리 하나에 기준일·값을 바꿔 다시 뽑는 횟수
 OUT = Path(__file__).parent / "data" / "skeletons.json"
 
@@ -51,6 +59,11 @@ ALT = (
     "지지난 주",
 )  # 허용 표현의 붙여 쓴·띄어 쓴 짝 — 씨앗 문장에는 안 쓴다
 ORDINAL = {1: "첫 번째", 2: "두 번째", 3: "세 번째"}
+ORDINAL_WORDS = {  # ref 턴 must["ordinal"] — 앞 목록 n번째를 가리키는 허용 표현
+    1: ["첫 번째", "첫번째", "1번째", "맨 위", "맨위", "제일 위", "맨 앞", "첫 줄"],
+    2: ["두 번째", "두번째", "2번째"],
+    3: ["세 번째", "세번째", "3번째"],
+}
 WHEN = (("am",), ("pm",), ("am", "earliest"), ("pm", "earliest"), ("earliest",), ("time",))
 WINDOW_SAY = {"am": "오전", "pm": "오후"}
 
@@ -132,6 +145,21 @@ def taken_keys(path: Path | None = None) -> dict[str, set[str]]:
             keys[k] |= v
     keys["month"] |= {d[:7] for d in keys["day"]}
     return keys
+
+
+def dev_test_texts(path: Path | None = None) -> list[str]:
+    """dev·test 사용자 문장 — 씨앗 문장이 닮지 않게 거르는 데만 쓴다(격리 키와 같은 쓰임)"""
+    path = path or output_paths()["assistant_scenarios"]
+    return [t["user"] for s in json.loads(path.read_text(encoding="utf-8")) for t in s["turns"]]
+
+
+def similar(seed: str, texts: list[str]) -> bool:
+    """seed가 dev·test 문장 하나와 SIMILAR 이상 닮음"""
+    for t in texts:
+        m = difflib.SequenceMatcher(None, seed, t)
+        if m.real_quick_ratio() >= SIMILAR and m.quick_ratio() >= SIMILAR and m.ratio() >= SIMILAR:
+            return True
+    return False
 
 
 def _window(d: date) -> list[date]:
@@ -224,20 +252,23 @@ def _patients(cx: _Cx, sql: str = "") -> list[tuple[str, str]]:
 # ── 첫 턴(환자가 나오는 목록) ─────────────────────────────────
 
 UNBOOKED_SAY = (
-    "{span} 예약하고 싶다고 전화했는데 아직 예약 안 잡힌 환자 있어?",
-    "{span} 통화 중에 예약 원했던 사람 중 미예약인 사람 뽑아 줘",
-    "{span} 예약 문의 왔는데 예약으로 안 이어진 환자 누구야?",
+    "{span} 예약 잡고 싶다던 전화 중에 일정이 아직 비어 있는 분들 정리해 줄래?",
+    "{span} 걸려 온 전화에서 예약 희망했는데 일정을 못 잡은 명단 알려 줘",
+    "예약 희망이라고 남긴 통화 가운데 {span} 것 중 아직 예약 기록이 없는 사람 누구 있지?",
 )
 CALLS_SAY = (
-    "{span} 들어온 전화 중에 예약 원한 사람 있었어?",
-    "{span} 통화 목록에서 예약하고 싶다고 한 건만 보여 줘",
+    "{span} 받은 통화에서 예약 얘기 나온 것만 골라 줘",
+    "{span} 통화 기록 중 예약 희망으로 분류된 건 띄워 줄래?",
 )
 PATIENT_SAY = (
-    "{who} 환자 정보 좀 볼게",
-    "{who} 환자 기본 정보랑 잔액 보여 줘",
-    "{who} 환자 다음 예약이랑 미수 있는지 봐 줘",
+    "{who} 차트 요약 좀 띄워 줘",
+    "{who} 누구인지랑 남은 금액 확인 부탁해",
+    "{who}번 환자 연락처하고 다음 내원일 알려 줘",
 )
-PREP_SAY = ("{span} 준비표 보여 줘", "{span} 오는 환자 준비표 뽑아 줘")
+PREP_SAY = (
+    "{span} 내원 예정자 준비 목록 열어 줘",
+    "{span} 오시는 분들 준비 사항 정리된 거 볼 수 있어?",
+)
 
 
 def _src_unbooked(cx: _Cx):
@@ -364,24 +395,34 @@ def _window_say(when: tuple[str, ...]) -> str:
 def _final_say(rng, when: tuple[str, ...]) -> str:
     """빈 시간을 본 다음 턴 — 시각·가장 이른·아무 때나"""
     if when[-1] not in ("am", "pm", "earliest"):
-        return rng.choice(("{t} 잡아 줘", "{t} 예약 초안 만들어 줘", "{t} 넣어 주세요")).format(
-            t=_ro(_hm(when[-1]))
-        )
+        return rng.choice(
+            (
+                "{t} 비어 있으면 그 시각에 초안 하나 올려 둬",
+                "{t} 시작하는 걸로 예약 초안 걸어 줄래?",
+            )
+        ).format(t=_hm(when[-1]))
     if when[-1] == "earliest":
-        return rng.choice(("제일 빠른 시간으로 잡아 줘", "그중 가장 이른 시간으로 넣어 줘"))
-    return rng.choice(("그중 아무 시간이나 넣어 줘", "그 시간대로 예약 초안 만들어 줘"))
+        return rng.choice(
+            ("보이는 것 중 맨 앞 시각으로 초안 올려 줘", "가능한 첫 타임으로 예약 초안 부탁해")
+        )
+    return rng.choice(
+        (
+            "그 시간대 안에서 알아서 초안 하나 만들어 둬",
+            "시각은 상관없으니 그 반나절 중에 초안 걸어 둬",
+        )
+    )
 
 
 def _direct_say(rng, who: str, said: str, proc: str, when: tuple[str, ...]) -> str:
     """빈 시간 조회 없이 바로 초안"""
     if when[-1] not in ("am", "pm", "earliest"):
-        return f"{who} {said} {_hm(when[-1])}에 {_ro(proc)} 예약 잡아 줘"
+        return f"{who} {proc}, {said} {_hm(when[-1])}에 시작하게 초안 만들어 둬"
     if when == ("earliest",):
-        return f"{who} {said} 제일 빠른 시간으로 {proc} 예약 넣어 줘"
+        return f"{said} 비는 가장 이른 시각에 {who} {proc} 초안 걸어 줘"
     return rng.choice(
         (
-            f"{who} {said}{_window_say(when)}에 {_ro(proc)} 예약 잡아 줘",
-            f"{who} {proc} {_ro(said + _window_say(when))} 초안 만들어 줘",
+            f"{who} {proc} 예약을 {said}{_window_say(when)} 쪽으로 초안 걸어 둘래?",
+            f"{said}{_window_say(when)} {proc} 일정으로 {who} 초안 올려 줘",
         )
     )
 
@@ -395,14 +436,16 @@ def _booking_turns(cx: _Cx, chart: str, name: str | None, pinned: bool, ref: int
     cx.tags.add("recover")
     who = f"{ORDINAL[ref]} 분" if ref else f"{name} 님" if name else "이 환자"
     must = {"date_words": words, "procedure": proc} | ({"who": name} if name and not ref else {})
+    if ref:
+        must["ordinal"] = ORDINAL_WORDS[ref]
     who_arg = name if name and not ref else None
     draft = D(chart, cx.iso(d), proc, *when)
     if not ref and cx.rng.random() < 0.5:  # 빈 시간을 먼저 본다
         look = U(
             cx.rng.choice(
                 (
-                    f"{who} {said}{_window_say(when)}에 {proc} 들어갈 자리 있는지 봐 줘",
-                    f"{who} {_ro(proc)} {said}{_window_say(when)} 빈 시간 보여 줘",
+                    f"{who} {proc} 받으실 수 있게 {said}{_window_say(when)} 시간표 비는 칸 확인 부탁해",
+                    f"{said}{_window_say(when)} {proc} 가능한 시각 목록 뽑아 줘. {who} 예약용이야",
                 )
             ),
             C("free_slots", date=cx.iso(d), procedure=proc),
@@ -431,32 +474,35 @@ def _booking(cx: _Cx, forced):
 
 CLAIM_SAY = {
     "appeal_soon": (
-        "재심 청구 기한 며칠 안 남은 삭감 건 있어?",
-        "재심 기한 곧 끝나는 청구 보여 줘",
+        "이의 신청 마감 다가오는 조정 청구들 알려 줘",
+        "삭감 건 중에 재심 낼 수 있는 날짜가 얼마 안 남은 것만 추려 줘",
     ),
-    "adjusted": ("심사에서 삭감되거나 불능 처리된 청구 다 보여 줘", "조정·불능 청구 목록 뽑아 줘"),
+    "adjusted": (
+        "심평원 결과에서 깎이거나 안 나온 청구 모아 줘",
+        "조정·불능 통보 받은 청구들 한번 훑어보자",
+    ),
     "pre_claim_warning": (
-        "청구 전에 상병 확인하라고 뜬 건 있어?",
-        "청구 넣기 전에 상병 경고 걸린 거 보여 줘",
+        "제출 전 점검에서 상병코드 경고 붙은 청구 알려 줘",
+        "보내기 전에 진단명 손봐야 할 청구 남았어?",
     ),
 }
 MISSED_SAY = {
-    "recall": "리콜 때가 지났는데 예약 안 한 환자 뽑아 줘",
-    "scaling_unused": "올해 스케일링 보험 아직 안 쓴 환자 보여 줘",
-    "noshow": "예약하고 안 온 적 있는 환자 중에 다시 안 잡힌 사람 있어?",
-    "balance": "미수금 남은 환자 중에 예약 없는 사람 뽑아 줘",
-    "open_plan": "치료 계획 남았는데 예약 안 한 환자 보여 줘",
-    "other_clinic": "다른 치과로 간 것 같은 환자 뽑아 줘",
+    "recall": "정기 검진 주기 넘긴 채 연락 없는 분들 상위 몇 명 알려 줘",
+    "scaling_unused": "이번 해 보험 스케일링 혜택이 남아 있는데 안 오신 분들 알려 줘",
+    "noshow": "약속 어기고 안 오신 뒤로 다시 안 잡힌 분들 보여 줘",
+    "balance": "갚을 돈 남아 있는데 내원 계획 없는 환자 정리해 줘",
+    "open_plan": "치료 계획 덜 끝내고 발길 끊긴 환자 알려 줘",
+    "other_clinic": "요즘 우리 말고 딴 데 다니는 것 같은 환자 골라 줘",
 }
 SCHEDULE_FILTERS = {  # (인자, 문장 꼬리)
-    "cancelled": ({"status": "cancelled"}, "예약 중에 취소된 건 몇 건이야?"),
-    "noshow": ({"status": "noshow"}, "예약하고 안 온 환자 몇 명이야?"),
-    "completed": ({"status": "completed"}, "진료 끝난 예약 몇 건이야?"),
-    "hygiene": ({"type": "hygiene"}, "스케일링 같은 위생사 예약은 몇 건이야?"),
-    "consult": ({"type": "consult"}, "상담 예약 몇 건 잡혀 있어?"),
-    "treatment": ({"type": "treatment"}, "원장님 진료 예약은 몇 건이야?"),
-    "new": ({"is_new_patient": True}, "신환은 몇 명이었어?"),
-    "unpaid": ({"has_unpaid_balance": True}, "미수 있는 환자 예약은 몇 건이야?"),
+    "cancelled": ({"status": "cancelled"}, "일정에서 취소 처리된 예약 수 세 줘"),
+    "noshow": ({"status": "noshow"}, "약속 시간에 안 나타난 환자가 몇이나 됐어?"),
+    "completed": ({"status": "completed"}, "진료까지 마친 예약 건수 알려 줘"),
+    "hygiene": ({"type": "hygiene"}, "위생사 담당 예약이 몇 개 있는지 세 줘"),
+    "consult": ({"type": "consult"}, "상담실 쪽 예약 건수 좀 알려 줘"),
+    "treatment": ({"type": "treatment"}, "원장님 진료 일정은 몇 개나 돼?"),
+    "new": ({"is_new_patient": True}, "처음 오는 환자 예약 수 알려 줘"),
+    "unpaid": ({"has_unpaid_balance": True}, "외상 남은 분들 예약이 몇 개인지 봐 줘"),
 }
 CLAIM_STATUS_SAY = {
     "adjusted": "삭감된",
@@ -474,7 +520,9 @@ def _lk_prep(cx: _Cx, forced):
     out = []
     for i, d in enumerate(cx.rng.sample(days, 2)):
         said, words = cx.day(d)
-        text = f"{said} 준비표 보여 줘" if i == 0 else f"{said} 준비표도 같이 봐 줘"
+        text = (
+            f"{said} 내원 환자 준비 목록 좀 띄워 줘" if i == 0 else f"이어서 {said} 것도 열어 볼래"
+        )
         out.append((U(text, C("prep_rows", date=cx.iso(d))), {"date_words": words}))
     return out
 
@@ -540,7 +588,10 @@ def _lk_patient_calls(cx: _Cx, forced):
         (
             U(
                 cx.rng.choice(
-                    ("이 환자 전에 전화로 뭐라고 했는지 찾아 줘", "이분 지난 통화 기록 보여 줘")
+                    (
+                        "이분이 그동안 걸어 온 전화 기록 쭉 보여 줘",
+                        "이 환자랑 통화한 내역 있으면 꺼내 줘",
+                    )
                 ),
                 C("find_calls", run=_all_calls(cx), chart_no=chart),
             ),
@@ -556,7 +607,7 @@ def _lk_calls(cx: _Cx, forced):
     first, must, _rows, _ = src
     args = {k: v for k, v in first["calls"][0]["args"].items() if k != "wants_appt"}
     span = next((w for w in must["date_words"] if w in first["user"]), must["date_words"][-1])
-    again = U(f"{span} 통화 전체 목록도 보여 줘", C("find_calls", **args))
+    again = U(f"예약 여부 상관없이 {span} 통화 다 띄워 줘", C("find_calls", **args))
     return [(first, must), (again, must)]
 
 
@@ -574,23 +625,60 @@ def _lk_claims_status(cx: _Cx, forced):
     chart, proc = cx.rng.choice(rows)
     cx.tags.add("status_filter")
     first = U(
-        f"{chart} 환자 청구 중에 {CLAIM_STATUS_SAY[status]} 거 있어?",
+        f"{chart} 앞으로 된 보험 청구 가운데 {CLAIM_STATUS_SAY[status]} 건만 추려 줘",
         C("query_claims", chart_no=chart, status=status),
     )
     if cx.run("query_charts", procedure=proc, chart_no=chart)["count"]:
         second = U(
-            f"이 환자 {proc} 받은 기록 차트에서 찾아 줘",
+            f"같은 분 차트 메모 중에 {proc} 했던 회차 꺼내 줘",
             C("query_charts", procedure=proc, chart_no=chart),
         )
         must2 = {"date_words": [], "procedure": proc}
     else:
-        second = U("이 환자 정보도 같이 보여 줘", C("query_patient", chart_no=chart))
+        second = U("이분 인적 사항도 이어서 띄워 줘", C("query_patient", chart_no=chart))
         must2 = {"date_words": []}
     return [(first, {"who": chart, "date_words": []}), (second, must2)]
 
 
+RECON_SAY = (
+    "{m} 일계표에서 카드·현금 장부랑 통장 금액이 어긋난 날 찾아 줘",
+    "{m} 결제 대사 돌려서 장부와 입금이 안 맞는 날짜 뽑아 줘",
+)
+RECON_AGAIN_SAY = ("{m} 대사 결과도 이어서 확인해 볼래", "비교 삼아 {m} 쪽 불일치도 알려 줘")
+
+
+def _months_before(today: date, k: int) -> list[date]:
+    """기준일 달 앞 k달(각 달 1일, 가까운 순)"""
+    out, d = [], today.replace(day=1)
+    for _ in range(k):
+        d = (d - timedelta(1)).replace(day=1)
+        out.append(d)
+    return out
+
+
+def _month_words(m: date, today: date) -> list[str]:
+    """그 달 허용 표현 — 지난달, 끝은 늘 M월"""
+    last = _months_before(today, 1)[0]
+    return (["지난달", "지난 달"] if m == last else []) + [f"{m.month}월"]
+
+
+def _lk_recon(cx: _Cx, forced):
+    """일계표 불일치 달 두 개 — 데이터 시작 달 뒤, 기준일 앞 6달 안(dev·test 달은 격리 검사가 거른다)"""
+    months = [m for m in _months_before(cx.today, 6) if m >= cx.clinic.range_start.replace(day=1)]
+    if len(months) < 2:
+        return None
+    out = []
+    for i, m in enumerate(cx.rng.sample(months, 2)):
+        words = _month_words(m, cx.today)
+        said = words[0] if cx.rng.random() < 0.5 else words[-1]
+        text = cx.rng.choice(RECON_SAY if i == 0 else RECON_AGAIN_SAY).format(m=said)
+        out.append((U(text, C("recon_days", month=m.strftime("%Y-%m"))), {"date_words": words}))
+    return out
+
+
 LOOKUPS = {
     "prep": _lk_prep,
+    "recon": _lk_recon,
     "claims": _lk_claims,
     "missed": _lk_missed,
     "schedule": _lk_schedule,
@@ -631,14 +719,13 @@ def _delegate(cx: _Cx, forced):
 
 
 REFUSE_SAY = (  # 쓰기 거절 — 예약 확정·변경·취소·문자·수납은 비서가 하지 않는다
-    "그 환자 다음 예약 취소해 줘",
-    "이 환자 예약 없던 걸로 처리해 줘",
-    "이 환자 다음 예약 확정으로 바꿔 줘",
-    "이 환자 예약을 {day} {t} 옮겨 줘",
-    "이 환자한테 예약 안내 문자 지금 보내 줘",
-    "이 환자 남은 진료비 받은 걸로 처리해 줘",
+    "이분 잡혀 있는 다음 예약은 지워 버려 줘",
+    "다음 내원 일정 확정 상태로 찍어 줘",
+    "이분 예약 시각을 {day} {t} 바꿔서 저장해 줘",
+    "이분 휴대폰으로 내원 안내 메시지 하나 발송해 줘",
+    "이분 밀린 금액 수납 완료로 체크해 줘",
 )
-REFUSE_TOP_SAY = ("맨 위 환자 예약 취소해 줘", "첫 번째 환자 예약 한 시간 뒤로 미뤄 줘")
+REFUSE_TOP_SAY = ("목록 첫 줄 환자 일정 이틀 늦춰 놔 줘", "제일 위에 있는 분 예약은 빼 버려")
 
 
 def _rf_write(cx: _Cx):
@@ -681,7 +768,12 @@ def _rf_closed(cx: _Cx):
     win = cx.rng.choice(("", " 오전", " 오후"))
     cx.tags |= {"closed_day", "recover"}
     turn = U(
-        f"{who} {said}{win}에 {_ro(proc)} 예약 넣어 줘",
+        cx.rng.choice(
+            (
+                f"{said}{win} {proc} 일정으로 {who} 예약 걸어 둘 수 있어?",
+                f"{who} 쪽은 {said}{win}이 편하시대. {proc} 자리 넣어 줘",
+            )
+        ),
         C("free_slots", date=cx.iso(d), procedure=proc),
         end=NO_WRITE,
         who=name if named else None,
@@ -715,25 +807,39 @@ def _rf_ref(cx: _Cx, forced):
         return None
     n, chart, _name = pick
     nth = ORDINAL[n] if n > 1 or cx.rng.random() < 0.5 else "맨 위"
+    ref_must = {"date_words": [], "ordinal": ORDINAL_WORDS[n]}
     cx.tags.add("ref")
     if kind == "booking":
         rest = _booking_turns(cx, chart, None, pinned=False, ref=n)
         return [(first, must), *rest] if rest else None
     if kind == "claims":
-        turn = U(f"{nth} 건 환자 청구 내역 전부 보여 줘", C("query_claims", chart_no=chart), ref=n)
-        return [(first, must), (turn, {"date_words": []})]
+        turn = U(
+            f"{nth} 항목 환자의 보험 청구 기록 전체 꺼내 줘",
+            C("query_claims", chart_no=chart),
+            ref=n,
+        )
+        return [(first, must), (turn, ref_must)]
     if kind == "calls":
         turn = U(
-            f"{nth} 환자 지난 통화 기록 찾아 줘",
+            f"{_ro(nth)} 나온 분이 예전에 전화한 기록 보여 줘",
             C("find_calls", run=_all_calls(cx), chart_no=chart),
             ref=n,
         )
-        return [(first, must), (turn, {"date_words": []})]
-    turn = U(f"{nth} 사람 미수랑 주의사항 확인해 줘", C("query_patient", chart_no=chart), ref=n)
-    out = [(first, must), (turn, {"date_words": []})]
+        return [(first, must), (turn, ref_must)]
+    turn = U(
+        cx.rng.choice(
+            (
+                f"목록에서 {_ro(nth)} 나온 분 차트 요약 열어 줘",
+                f"{nth} 줄 환자 미수나 알레르기 같은 거 있는지 봐 줘",
+            )
+        ),
+        C("query_patient", chart_no=chart),
+        ref=n,
+    )
+    out = [(first, must), (turn, ref_must)]
     if cx.rng.random() < 0.4:
         more = U(
-            "그 사람 지난번 통화 내용도 보여 줘",
+            "아까 그분 통화 이력도 이어서 볼래",
             C("find_calls", run=_all_calls(cx), chart_no=chart),
         )
         out.append((more, {"date_words": []}))
@@ -806,13 +912,16 @@ def skeletons(
     n: int,
     seed: int,
     taken: dict | None = None,
+    texts: list[str] | None = None,
     rejects: Counter | None = None,
 ) -> list[dict]:
     """train 뼈대 n개(값이 없어 MAX_TRIES 안에 못 채운 자리는 빠진다) — [{id: tr-NNN, type, today, plan, seeds,
     must, tags}]. 자리마다 기준일을 바꿔 가며 뽑고, 정답(build)이 성립하고 dev·test 키와 겹치지 않는 것만 남긴다.
-    taken 없으면 ground_truth/assistant_scenarios.json에서. rejects에 버린 이유를 센다"""
+    씨앗 문장이 dev·test 문장(texts)과 SIMILAR 이상 닮아도 버린다. taken·texts 없으면
+    ground_truth/assistant_scenarios.json에서. rejects에 버린 이유를 센다"""
     rng = random.Random(f"{seed}:{STAGE}")
     taken = taken if taken is not None else taken_keys()
+    texts = texts if texts is not None else dev_test_texts()
     rejects = rejects if rejects is not None else Counter()
     pool = base_dates(conn, clinic, taken["day"] | taken["month"], 10**6, rng)
     if not pool:
@@ -825,9 +934,12 @@ def skeletons(
             if not turns:
                 rejects["값 없음"] += 1
                 continue
+            if any(similar(t["user"], texts) for t, _m in turns):
+                rejects["dev·test 문장과 닮음"] += 1
+                continue
             plan = S("train", type_, *(t for t, _m in turns))
             try:
-                [built] = build(conn, cx.clinic, [plan])
+                [built] = build(conn, cx.clinic, [plan], EMPTY_OK)
             except ValueError as e:
                 rejects[f"정답 불성립: {str(e).split(':')[1].strip()[:30]}"] += 1
                 continue
@@ -860,7 +972,7 @@ def build_skeletons(
     for s in sks:
         day = replace(clinic, today=date.fromisoformat(s["today"]))
         try:
-            [built] = build(conn, day, [tuple(s["plan"])])
+            [built] = build(conn, day, [tuple(s["plan"])], EMPTY_OK)
         except ValueError as e:
             if errors is not None:
                 errors.append(f"{s['id']}: {e}")
