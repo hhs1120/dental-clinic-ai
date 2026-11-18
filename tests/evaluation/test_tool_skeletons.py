@@ -235,11 +235,18 @@ def test_balance_lifts_every_tool_to_target(rich):
     assert min(before.values()) < target  # 균형 전에는 모자란 도구가 있다
     for tool in sk.BALANCE:
         assert after[tool] >= target or short.get(tool) == after[tool], (tool, after, short)
-    # 손으로 만든 source에 재료가 있는 도구는 닿고, 통화·청구 항목·일계표 재료가 없는 도구는 shortfall에 남는다
-    assert {"query_schedule", "ask_records", "query_claims", "prep_rows", "free_slots"} <= {
+    # 손으로 만든 source에 재료가 있는 도구는 닿고, 통화·청구 항목·일계표 재료가 없는 도구와 청구 몇 줄뿐인
+    # query_claims(서로 다른 plan이 모자람)는 shortfall에 남는다
+    assert {"query_schedule", "ask_records", "prep_rows", "free_slots"} <= {
         t for t in sk.BALANCE if after[t] >= target
     }
-    assert {"find_calls", "unbooked_requests", "missed_patients", "recon_days"} <= set(short)
+    assert {
+        "find_calls",
+        "unbooked_requests",
+        "missed_patients",
+        "recon_days",
+        "query_claims",
+    } <= set(short)
     built = sk.build_skeletons(rich, CLINIC, more)
     assert len(built) == len(more)
     taken = _taken()
@@ -252,3 +259,31 @@ def test_balance_lifts_every_tool_to_target(rich):
             for c in t["calls"]:
                 if "draft" in c and date.fromisoformat(c["draft"]["date"]).weekday() == 5:
                     assert "pm" not in c["when"], s["id"]
+
+
+def test_balance_plans_are_distinct(rich):
+    """균형 뼈대는 기존·서로와 plan이 같지 않다(날만 다른 것은 세지 않고 버린다), 수는 서로 다른 plan 수"""
+    base = sk.skeletons(rich, CLINIC, n=40, seed=3)
+    more = sk.balance(rich, CLINIC, base, seed=3)
+    keys = [sk.plan_key(s["plan"]) for s in more]
+    assert len(set(keys)) == len(keys)
+    assert not set(keys) & {sk.plan_key(s["plan"]) for s in base}
+    twice = base + [
+        base[0] | {"id": "tr-999", "today": "2026-04-01"}
+    ]  # 날만 다른 같은 plan은 하나로
+    assert sk.tool_counts(twice) == sk.tool_counts(base)
+
+
+def test_balance_only_sentences_avoid_dev_test():
+    """균형 전용 문장은 dev·test 문장과 SIMILAR 미만이고 기존 목록에 없는 새 문장"""
+    texts = sk.dev_test_texts()
+    more = [
+        *sk.DELEGATE_MORE,
+        *(x for v in sk.CLAIM_MORE.values() for x in v),
+        *(x for v in sk.MISSED_MORE.values() for x in v),
+    ]
+    old = {*(x for q in sk.DELEGATE for x in q), *sk.MISSED_SAY.values()}
+    old |= {x for v in sk.CLAIM_SAY.values() for x in v}
+    assert len(set(more)) == len(more) and not set(more) & old
+    assert not [x for x in more if sk.similar(x, texts)]
+    assert set(sk.CLAIM_MORE) == set(sk.CLAIM_SAY) and set(sk.MISSED_MORE) == set(sk.MISSED_SAY)

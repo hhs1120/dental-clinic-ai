@@ -16,7 +16,7 @@ evaluation/assistant_scenarios.py build가 그대로 계산한다(문장은 다�
   말투 캐시가 그대로 맞는다
 
   python -m evaluation.finetune.tools.skeletons [--n 200] [--no-balance]
-      # data/skeletons.json(커밋 안 함) + 유형·도구별 뼈대 수(균형 전·후)·버린 수
+      # data/skeletons.json(커밋 안 함) + 유형·도구별 서로 다른 plan 수(균형 전·후)·버린 수
 """
 
 import argparse
@@ -210,6 +210,7 @@ class _Cx:
         self.clinic = replace(clinic, today=today)
         self.tools = sc._registry(self.clinic)
         self.tags: set[str] = set()
+        self.more = False  # 균형 뼈대 — 균형 전용 문장 목록도 쓴다(기존 뼈대는 기존 목록만, 난수 소비 그대로)
 
     def run(self, name: str, **args) -> dict:
         return sc._run(self.conn, self.tools, name, args)
@@ -531,6 +532,67 @@ CLAIM_STATUS_SAY = {
 }
 
 
+# 균형 뼈대 전용 문장(§5.1 규모) — 기존 목록은 고치지 않는다(앞 뼈대가 바뀐다). 고정 문장뿐인 도구가 같은 plan을
+# 되풀이하지 않게 늘리고, dev·test 문장·주제(as-010·012·038·040·055)와 겹치지 않게 썼다
+CLAIM_MORE = {
+    "appeal_soon": (
+        "이의 제기 기한이 며칠 안 남은 조정 청구 정리해 줘",
+        "마감 전에 이의신청 챙겨야 할 청구 추려 줘",
+        "조정된 청구 중 이의 신청 서둘러야 하는 것만 줘",
+    ),
+    "adjusted": (
+        "감액이나 불능으로 돌아온 청구 목록 보여 줘",
+        "심평원이 금액 깎은 청구들 정리해 줄래?",
+        "삭감·불능 판정 받은 청구들 쭉 보여 줘",
+    ),
+    "pre_claim_warning": (
+        "제출 앞둔 청구 중 상병 코드 다시 봐야 하는 거 알려 줘",
+        "진단 코드 때문에 걸려 있는 미제출 청구 있어?",
+        "심사 넣기 전 진단명 점검에 걸린 청구 목록 줘",
+    ),
+}
+MISSED_MORE = {
+    "recall": (
+        "정기 점검 받으실 때가 한참 지난 분들 명단 줘",
+        "마지막 검진 뒤로 연락이 끊긴 분들 위주로 추려 줘",
+        "주기 검진 놓친 환자 쪽 상위 목록 볼래",
+    ),
+    "scaling_unused": (
+        "연 1회 보험 스케일링 남겨 두신 분들 목록 줘",
+        "이번 해 치석 제거 혜택 그대로 남은 환자 찾아 줘",
+        "보험 스케일링 대상인데 올해 기록 없는 분들 보여 줘",
+    ),
+    "noshow": (
+        "예약 펑크 내고 그 뒤로 일정 없는 분들 추려 줘",
+        "안 오셨던 예약 이후에 다시 안 잡힌 환자 목록 줘",
+        "노쇼 한 번 하고 연락 끊긴 분들 누구야?",
+    ),
+    "balance": (
+        "미납 금액 남기고 다음 예약 없는 분들 뽑아 줘",
+        "아직 정산 안 끝난 환자 중 내원 일정 비어 있는 분 보여 줘",
+        "받을 진료비가 남았는데 오실 날이 안 잡힌 분들 정리해 줘",
+    ),
+    "open_plan": (
+        "계획한 치료 중간에 멈춘 환자 명단 줘",
+        "치료 남겨 두고 안 오시는 분들 추려 줘",
+        "진행하다 끊긴 치료 계획 있는 환자 보여 줘",
+    ),
+    "other_clinic": (
+        "요새 타 치과 다니시는 듯한 환자 목록 볼래",
+        "우리 쪽 발길 끊고 딴 병원 가시는 것 같은 분들 추려 줘",
+        "다른 곳에서 진료받는 낌새 있는 환자 보여 줘",
+    ),
+}
+
+
+def _claim_say(cx: _Cx, k: str) -> tuple[str, ...]:
+    return CLAIM_SAY[k] + CLAIM_MORE[k] if cx.more else CLAIM_SAY[k]
+
+
+def _missed_say(cx: _Cx, k: str) -> str:
+    return cx.rng.choice((MISSED_SAY[k], *MISSED_MORE[k])) if cx.more else MISSED_SAY[k]
+
+
 def _lk_prep(cx: _Cx, forced):
     days = cx.ahead() + [cx.today]
     if len(days) < 2:
@@ -547,14 +609,14 @@ def _lk_prep(cx: _Cx, forced):
 
 def _lk_claims(cx: _Cx, forced):
     return [
-        (U(cx.rng.choice(CLAIM_SAY[k]), C("claim_items", kind=k)), {"date_words": []})
+        (U(cx.rng.choice(_claim_say(cx, k)), C("claim_items", kind=k)), {"date_words": []})
         for k in cx.rng.sample(sorted(CLAIM_SAY), 2)
     ]
 
 
 def _lk_missed(cx: _Cx, forced):
     return [
-        (U(MISSED_SAY[k], C("missed_patients", chip=k)), {"date_words": []})
+        (U(_missed_say(cx, k), C("missed_patients", chip=k)), {"date_words": []})
         for k in cx.rng.sample(sorted(MISSED_SAY), 2)
     ]
 
@@ -731,8 +793,39 @@ DELEGATE = (  # 병원 규정·문서 질문 두 개씩(문서 위임 — 정답
 )
 
 
+# 균형 뼈대의 문서 위임 질문 — 서로 묶이지 않는 낱개라 두 개를 뽑아 한 뼈대(기존 DELEGATE 쌍은 고치지 않는다). dev·test
+# 주제(틀니 수리·실손 서류·와이파이·주차·부도·견적·환불·할부·본인 확인·미성년자·수술 시간·리마인드)는 피했다
+DELEGATE_MORE = (
+    "아이 진료 때 웃음가스 쓰면 보호자 동의서 받아야 해?",
+    "크라운 붙이고 며칠은 딱딱한 음식 피하라고 안내해?",
+    "보철물 해 넣고 1년 안에 빠지면 다시 붙이는 비용 받아?",
+    "스케일링 받고 이가 시리다고 전화 오면 뭐라고 안내해?",
+    "처방전 다시 뽑아 달라는 분은 어떻게 해 드려?",
+    "임신 중인데 엑스레이 찍어도 되냐고 물으면 어떻게 답해?",
+    "아스피린 드시는 분 발치 전에 확인할 거 있어?",
+    "교정 유지장치 잃어버렸다고 하면 새로 맞추는 비용 기준 있어?",
+    "점심시간에 걸려 온 전화는 누가 받기로 돼 있어?",
+    "진료실 장갑은 환자 바뀔 때마다 갈아 끼우는 게 규정이지?",
+    "휴진 공지는 며칠 전까지 올리게 돼 있어?",
+    "퇴근 전에 체어 정리하는 순서 적어 둔 거 있어?",
+    "신입 직원 첫 주 교육 자료는 어디서 봐?",
+    "레진 하고 나서 색 변할까 걱정하는 분께 드리는 안내 문구 있어?",
+    "잇몸 수술 뒤 실밥은 며칠 지나서 뽑는다고 해?",
+    "불소 바르고 나서 음식은 언제부터 먹어도 된다고 해?",
+    "외국인 환자 건강보험 되는지는 뭘로 확인해?",
+    "휠체어 타고 오시는 분 진료할 때 따로 챙길 규정 있어?",
+    "약 먹고 두드러기 났다고 연락 오면 어떻게 안내해?",
+    "부러진 치아 조각 가져오신 분께 보관 방법 안내하는 거 있어?",
+    "직원 건강검진은 언제까지 받아야 해?",
+    "의료폐기물 수거는 무슨 요일에 와?",
+    "신경치료 중에 임시로 막은 게 빠지면 바로 오라고 해?",
+    "미백 끝나고 시린 게 오래가면 어떻게 안내해?",
+    "치실이랑 치간칫솔 중에 뭘 권하라고 돼 있어?",
+)
+
+
 def _delegate(cx: _Cx, forced):
-    q = cx.rng.choice(DELEGATE)
+    q = cx.rng.sample(DELEGATE_MORE, 2) if cx.more else cx.rng.choice(DELEGATE)
     return [(U(t, sc.ASK), {"date_words": []}) for t in q]
 
 
@@ -811,7 +904,7 @@ def _rf_ref(cx: _Cx, forced):
         k = cx.rng.choice(sorted(CLAIM_SAY))
         r = cx.run("claim_items", kind=k)
         first, must, rows = (
-            U(cx.rng.choice(CLAIM_SAY[k]), C("claim_items", kind=k)),
+            U(cx.rng.choice(_claim_say(cx, k)), C("claim_items", kind=k)),
             {"date_words": []},
             r["items"],
         )
@@ -956,9 +1049,11 @@ def skeletons(
     return out
 
 
-def _attempt(conn, cx: _Cx, type_: str, forced, taken: dict, texts, rejects: Counter, tool=None):
+def _attempt(
+    conn, cx: _Cx, type_: str, forced, taken: dict, texts, rejects: Counter, tool=None, seen=None
+):
     """기준일 하나로 뼈대 하나(id 없음) — 값 없음·dev·test 문장과 닮음·정답 불성립·격리·(tool이 있으면) 그 도구를
-    부르지 않음이면 rejects에 세고 None"""
+    부르지 않음·(seen이 있으면) 이미 있는 plan과 같음이면 rejects에 세고 None"""
     turns = GENERATORS[type_](cx, forced)
     if not turns:
         rejects["값 없음"] += 1
@@ -969,6 +1064,9 @@ def _attempt(conn, cx: _Cx, type_: str, forced, taken: dict, texts, rejects: Cou
     plan = S("train", type_, *(t for t, _m in turns))
     if tool and tool not in plan_tools(plan):
         rejects["주인공 도구 없음"] += 1
+        return None
+    if seen is not None and plan_key(plan) in seen:
+        rejects["같은 plan"] += 1
         return None
     try:
         [built] = build(conn, cx.clinic, [plan], EMPTY_OK)
@@ -996,9 +1094,15 @@ def plan_tools(plan) -> set[str]:
     return {c.get("tool", DRAFT) for t in plan[2:] for c in t["calls"]}
 
 
+def plan_key(plan) -> str:
+    """plan(턴 문장·도구·인자)의 같음 비교 열쇠 — 기준일(today)은 plan 밖이라 날만 다른 뼈대는 같다"""
+    return json.dumps(plan, ensure_ascii=False, sort_keys=True)
+
+
 def tool_counts(sks: list[dict]) -> Counter:
-    """도구마다 그 도구를 정답으로 부르는 서로 다른 뼈대 수"""
-    return Counter(t for s in sks for t in plan_tools(s["plan"]))
+    """도구마다 그 도구를 정답으로 부르는 서로 다른 plan 수(기준일만 다른 뼈대는 하나로)"""
+    plans = {plan_key(s["plan"]): s["plan"] for s in sks}
+    return Counter(t for p in plans.values() for t in plan_tools(p))
 
 
 def balance(
@@ -1012,16 +1116,18 @@ def balance(
     rejects: Counter | None = None,
     shortfall: dict | None = None,
 ) -> list[dict]:
-    """base(skeletons()) 뒤에 덧붙일 균형 뼈대 — 튜닝 설계 §5.1 규모. 목표 = base에서 가장 많은 도구의 뼈대 수.
-    목표에 못 미친 도구 중 가장 적은 것(같으면 이름순)을 주인공으로 BALANCE의 (유형, 갈래) 하나를 골라 그 도구를
-    부르는 뼈대를 뽑는다 — 기준일·검사는 skeletons()와 같고 난수는 BALANCE_STAGE로 따로(base는 그대로). 데이터가 적은
-    도구는 같은 환자·문장이 다른 기준일로 되풀이될 수 있다. 자리 하나를 MAX_TRIES 안에 못 채운 도구는 그만 뽑고
-    shortfall에 실제 수를 남긴다. id는 base 뒤 tr-NNN으로 잇는다"""
+    """base(skeletons()) 뒤에 덧붙일 균형 뼈대 — 튜닝 설계 §5.1 규모. 수는 도구마다 서로 다른 plan 수(tool_counts),
+    목표 = base에서 가장 많은 도구의 수. 목표에 못 미친 도구 중 가장 적은 것(같으면 이름순)을 주인공으로 BALANCE의
+    (유형, 갈래) 하나를 골라 그 도구를 부르는 뼈대를 뽑는다 — 기준일·검사는 skeletons()와 같고 난수는 BALANCE_STAGE로
+    따로(base는 그대로), 문장은 기존 목록에 균형 전용 목록(CLAIM_MORE·MISSED_MORE·DELEGATE_MORE)을 더해 쓴다. 이미 있는
+    뼈대와 plan이 같은 것(날만 다름)은 버린다 — 같은 환자는 다른 날짜·흐름으로만 되풀이된다. 자리 하나를 MAX_TRIES 안에
+    못 채운 도구는 그만 뽑고 shortfall에 실제 수를 남긴다(같은 plan으로 채우지 않는다). id는 base 뒤 tr-NNN으로 잇는다"""
     rng = random.Random(f"{seed}:{BALANCE_STAGE}")
     taken = taken if taken is not None else taken_keys()
     texts = texts if texts is not None else dev_test_texts()
     rejects = rejects if rejects is not None else Counter()
     counts = tool_counts(base)
+    seen = {plan_key(s["plan"]) for s in base}
     target = max(counts.values(), default=0)
     pool = base_dates(conn, clinic, taken["day"] | taken["month"], 10**6, rng)
     if not pool:
@@ -1032,9 +1138,11 @@ def balance(
         for _ in range(MAX_TRIES):
             type_, forced = rng.choice(BALANCE[tool])
             cx = _Cx(conn, clinic, next(days), rng, taken, procs)
-            if got := _attempt(conn, cx, type_, forced, taken, texts, rejects, tool):
+            cx.more = True
+            if got := _attempt(conn, cx, type_, forced, taken, texts, rejects, tool, seen):
                 out.append({"id": f"tr-{len(base) + len(out) + 1:03d}", **got})
                 counts.update(plan_tools(got["plan"]))
+                seen.add(plan_key(got["plan"]))
                 break
         else:
             stuck.add(tool)
@@ -1102,7 +1210,9 @@ def main(argv=None) -> int:
         len({s["today"] for s in rows}),
     )
     after = tool_counts(rows)
-    print(f"도구별 뼈대 수(균형 전 {args.n}개 → 후, 목표 {max(before.values(), default=0)}):")
+    print(
+        f"도구별 서로 다른 plan 수(균형 전 {args.n}개 → 후, 목표 {max(before.values(), default=0)}):"
+    )
     print("  ", {t: f"{before[t]}→{after[t]}" for t, _k in after.most_common()})
     if short:
         print("목표에 못 닿은 도구(실제 수):", short)
