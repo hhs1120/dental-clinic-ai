@@ -1,0 +1,162 @@
+"""툴콜링 train 뼈대(evaluation/finetune/tools/skeletons.py, 튜닝 설계 §5.1) — 옮긴 기준일, 분할 격리, 드문 경우 수.
+emr_bridge 테스트의 손으로 만든 source에 환자·예약·청구를 더해 쓴다. 격리 키는 커밋한 dev·test JSON에서."""
+
+# ruff: noqa: F401, F811  (다른 테스트 모듈의 fixture를 가져와 쓴다)
+
+import json
+import random
+import sqlite3
+from collections import Counter
+from datetime import date, timedelta
+
+import pytest
+
+from backend.assistant_tools import day_off
+from evaluation.assistant_scenarios import C, S, U
+from evaluation.finetune.tools import skeletons as sk
+from generator.paths import output_paths
+from generator.verify.assistant_scenarios import scenario_keys
+from shared.clinic import Clinic
+from tests.backend.test_emr_bridge import HYGIENIST, SCALING, TODAY, conn, src
+
+# 데이터 시작을 앞당겨 기준일 후보가 dev·test 달(2026-08~12) 밖에 남게 한다
+CLINIC = Clinic(TODAY, date(2026, 3, 1), 40)
+PATIENTS = [  # C-00008은 test 시나리오 환자 — 뼈대에 나오면 안 된다
+    (3, "C-00003", "박민수"),
+    (4, "C-00004", "최지은"),
+    (5, "C-00005", "정우진"),
+    (6, "C-00006", "한서연"),
+    (8, "C-00008", "장도윤"),
+]
+
+
+def _taken():
+    keys = {"patient": set(), "day": set(), "month": set()}
+    for s in json.loads(output_paths()["assistant_scenarios"].read_text(encoding="utf-8")):
+        for k, v in scenario_keys(s).items():
+            keys[k] |= v
+    return keys
+
+
+@pytest.fixture
+def rich(conn):
+    """환자 5명 더, C-00003·C-00006은 영업일마다 예약(준비표·예약 조회 재료), C-00004·C-00005는 청구(상태 거르기)"""
+    path = conn.execute("SELECT file FROM pragma_database_list WHERE name = 'source'").fetchone()[
+        0
+    ]
+    s = sqlite3.connect(path)
+    s.executemany(
+        "INSERT INTO emr_patients (id, chart_no, name, birth_date, sex, phone, registered_at,"
+        " recall_cycle_months) VALUES (?, ?, ?, '1985-03-03', 'M', '010-9', '2024-01-01', 6)",
+        PATIENTS,
+    )
+    d = date(2026, 4, 1)
+    while d <= date(2026, 12, 15):
+        if d.weekday() not in (3, 6):
+            for pid, hour in ((3, "09:30"), (6, "10:30")):
+                s.execute(
+                    "INSERT INTO emr_appointments (patient_id, staff_id, scheduled_at,"
+                    " duration_min, type, planned_procedure_code, status, booked_via, created_at,"
+                    " chair_no) VALUES (?, ?, ?, 30, 'hygiene', ?, ?, 'phone',"
+                    " '2026-01-01 09:00:00', 1)",
+                    (
+                        pid,
+                        HYGIENIST,
+                        f"{d} {hour}:00",
+                        SCALING,
+                        "completed" if d < TODAY else "scheduled",
+                    ),
+                )
+        d += timedelta(1)
+    s.executemany(
+        "INSERT INTO emr_claims (treatment_id, patient_id, chart_no, tooth_no, claim_month,"
+        " service_date, procedure_code, claim_amount, status) VALUES (1, ?, ?, ?, '2026-05',"
+        " '2026-05-11', ?, 30000, ?)",
+        [
+            (4, "C-00004", "11", SCALING, "adjusted"),
+            (4, "C-00004", "12", SCALING, "paid"),
+            (5, "C-00005", "11", SCALING, "denied"),
+            (8, "C-00008", "11", SCALING, "adjusted"),
+        ],
+    )
+    s.commit()
+    s.close()
+    return conn
+
+
+def test_base_dates_skip_closed_and_taken(rich):
+    taken = {"2026-06-17", "2026-05"}
+    got = sk.base_dates(rich, CLINIC, taken, 500, random.Random(1))
+    assert got and len(got) == len(set(got))
+    assert all(d.weekday() < 5 and day_off(rich, d) is None for d in got)  # 토·일·목·공휴일 아님
+    assert all(CLINIC.range_start < d < CLINIC.today for d in got)
+    assert all(d.isoformat() not in taken and d.strftime("%Y-%m") not in taken for d in got)
+    near = date(2026, 6, 17)  # 지지난주 월요일 ~ 다음 주 일요일이 taken 날에 닿지 않는다
+    for d in got:
+        mon = d - timedelta(d.weekday())
+        assert not mon - timedelta(14) <= near <= mon + timedelta(13), d
+
+
+def test_day_words_relative_to_today():
+    today = date(2026, 6, 3)  # 수
+    assert sk.day_words(date(2026, 6, 4), today) == [
+        "내일",
+        "이번 주 목요일",
+        "이번주 목요일",
+        "6월 4일",
+    ]
+    assert "다음 주 화요일" in sk.day_words(date(2026, 6, 9), today)
+    assert sk.range_words(date(2026, 5, 25), date(2026, 5, 31), today)[:2] == ["지난주", "지난 주"]
+
+
+def test_skeletons_are_deterministic(rich):
+    a = sk.skeletons(rich, CLINIC, n=20, seed=1)
+    assert a == sk.skeletons(rich, CLINIC, n=20, seed=1)
+    assert a != sk.skeletons(rich, CLINIC, n=20, seed=2)
+    assert all(len(x["seeds"]) == len(x["must"]) == len(x["plan"]) - 2 for x in a)
+    assert [x["id"] for x in a] == [f"tr-{i:03d}" for i in range(1, len(a) + 1)]
+
+
+def test_built_skeletons_never_touch_dev_test_keys(rich):
+    built = sk.build_skeletons(rich, CLINIC, sk.skeletons(rich, CLINIC, n=40, seed=3))
+    assert built
+    taken = _taken()
+    for s in built:
+        keys = scenario_keys(s)
+        assert not keys["patient"] & taken["patient"], s["id"]
+        assert not {d[:7] for d in keys["day"]} & ({d[:7] for d in taken["day"]} | taken["month"])
+        assert not keys["month"] & taken["month"]
+        assert s["split"] == "train" and s["id"].startswith("tr-") and s["today"]
+
+
+def test_build_skeletons_drops_invalid(rich):
+    """정답이 성립하지 않는 뼈대(결과 없음)는 버리고 errors에 남긴다, 남은 것은 tr- id·today·split train"""
+    good = {
+        "id": "tr-007",
+        "type": "lookup",
+        "today": "2026-06-03",
+        "plan": S(
+            "train", "lookup", U("C-00003 환자 봐 줘", C("query_patient", chart_no="C-00003"))
+        ),
+    }
+    bad = good | {
+        "id": "tr-008",
+        "plan": S("train", "lookup", U("C-09999 환자", C("query_patient", chart_no="C-09999"))),
+    }
+    errors = []
+    got = sk.build_skeletons(rich, CLINIC, [good, bad], errors=errors)
+    assert [s["id"] for s in got] == ["tr-007"]
+    assert got[0]["today"] == "2026-06-03" and got[0]["split"] == "train"
+    assert len(errors) == 1 and "tr-008" in errors[0]
+
+
+def test_rare_cases_have_minimum(rich):
+    built = sk.skeletons(rich, CLINIC, n=60, seed=5)
+    tags = Counter(t for s in built for t in s["tags"])
+    for rare in sk.RARE:
+        assert tags[rare] >= sk.MIN_RARE, (rare, tags)
+    assert {s["type"] for s in built} == set(sk.TYPES)
+    for s in built:  # 씨앗 문장에 지킬 값이 들어 있다
+        for seed, must in zip(s["seeds"], s["must"], strict=True):
+            assert must.get("who", "") in seed and must.get("procedure", "") in seed
+            assert not must["date_words"] or any(w in seed for w in must["date_words"])

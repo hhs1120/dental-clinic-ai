@@ -39,3 +39,5 @@ frontend/next-env.d.ts
 # Qwen 파인튜닝 — 학습 데이터(재생성 가능)·어댑터(가중치). 기본 모델은 HF 캐시(저장소 밖)
 evaluation/finetune/qwen/data/
 evaluation/finetune/qwen/adapters/
+# 툴콜링 튜닝 — train 뼈대·학습 예(재생성 가능)
+evaluation/finetune/tools/data/
