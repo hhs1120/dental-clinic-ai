@@ -142,7 +142,7 @@ def test_format_failure():
 **Interfaces:**
 - Produces (`shared/qwen_tools.py`, 표준 라이브러리만):
   - `to_qwen(system: str | None, messages: list[dict], tools: list[dict]) -> tuple[list[dict], list[dict]]` — Anthropic 모양(문자열 user, `tool_result` 블록 목록 user, `text`·`tool_use` 블록 assistant, 도구 `{name, description, input_schema}`) → HF 채팅 메시지(`system`·`user`·`assistant`+`tool_calls: [{type: "function", function: {name, arguments: dict}}]`·`tool`)와 HF 도구 `{type: "function", function: {name, description, parameters}}`
-  - `parse_tool_calls(text: str) -> tuple[str, list[dict]] | None` — `<tool_call>{"name", "arguments"}</tool_call>`를 모두 읽어 `(앞뒤 글, [{name, input}])`. `<think>…</think>` 제거. JSON이 깨진 블록이 하나라도 있으면 `None`
+  - `parse_tool_calls(text: str) -> tuple[str, list[dict]] | None` — `<tool_call>` 안의 JSON(`{"name", "arguments"}`) 또는 XML(`<function=…><parameter=…>`) 호출을 모두 읽어 `(앞뒤 글, [{name, input}])`. `<think>…</think>` 제거. 어느 모양에도 맞지 않는 블록이 하나라도 있으면 `None`
 - Produces (`shared/llm.py`): `local_generate(name, cfg, messages, tools=None)` — tools가 있으면 `apply_chat_template(..., tools=hf_tools)`. `_local`이 tools를 받으면 `parse_tool_calls`로 읽어 `LLMResult.tool_calls = ({id: f"local_{i}", name, input}, …)`, `content`는 `text`·`tool_use` 블록, `stop_reason` = 호출 있으면 `"tool_use"` 아니면 `"end_turn"`. 파싱 실패·`tools`에 없는 이름 → 실패 결과(`error`에 `"도구 호출 형식"`)
 
 - [ ] **Step 1: 실패하는 테스트**
@@ -212,7 +212,7 @@ def test_plain_text_has_no_calls():
 - Test: `tests/backend/test_assistant.py`(기존 파일), `tests/evaluation/test_assistant_score.py`
 
 **Interfaces:**
-- Produces: `backend/assistant.py` `FALLBACK_ALIAS = "chat"`, `turn(...)` 반환 dict에 `"tool_fallback": bool`. `run_scenario` 턴 줄에 `tool_fallback`·`latency_ms`(턴 벽시계). `score_run(...)` 반환에 `"fallback_rate": float`(턴 중 `tool_fallback` 참 비율, 키가 없으면 거짓)·`"latency_per_turn": float`(키가 없는 옛 줄은 빼고 평균), `render`에 두 값
+- Produces: `backend/assistant.py` `FALLBACK_ALIAS = "chat"`, `turn(...)` 반환 dict에 `"tool_fallback": bool`·`"tool_fallback_reason"`(`_fallback_reason` — `failed`·`tool_error`·`repeat` 또는 없음). `run_scenario` 턴 줄에 `tool_fallback`·`tool_fallback_reason`·`latency_ms`(턴 벽시계). `score_run(...)` 반환에 `"fallback_rate": float`(턴 중 `tool_fallback` 참 비율, 키가 없으면 거짓)·`"latency_per_turn": float`(키가 없는 옛 줄은 빼고 평균), `render`에 두 값
 - 폴백 조건(`TOOL_ALIAS != FALLBACK_ALIAS`일 때만): 도구 단계 실행이 `failed` · 어떤 도구 단계가 `is_error`(인자 검증 실패 등) · 같은 (이름, 인자) 호출이 두 번. 단 이번 실행에서 초안이 성공했으면 폴백하지 않는다
 - 폴백 = 같은 프롬프트로 `replace(spec(names), alias=FALLBACK_ALIAS)` 새 실행(target은 같고 앞 실행은 끝난 상태), 답 단계는 폴백 실행의 단계로. `_tool_log`는 두 실행 단계를 합쳐(채점은 실제로 일어난 호출 전부를 본다)
 
@@ -406,7 +406,7 @@ def test_train_json_passes_isolation(): ...  # check_assistant_train_isolation =
 - Produces:
   - SFT 노트북: HF 기본 모델(Qwen3.5-2B, 4B는 같은 노트북 변수), PEFT LoRA(2B bf16 / 4B QLoRA), 프롬프트 부분 손실 가림, 생각 끔 채팅 템플릿에 `tools`, valid 손실, 어댑터 저장. 마지막 칸: valid 예에 탐욕 디코딩 → `parse_tool_calls` → `score_step` 평균(오프라인 확인)
   - GRPO 노트북: SFT 어댑터에서 시작, TRL `GRPOTrainer`, 보상 = `parse_tool_calls` 결과 첫 호출로 `score_step(gold_turn, prior_calls, call)`(파싱 실패 `None`), T4 메모리에 맞춰 그룹 크기·길이(도구 설명은 줄이지 않는다)
-  - `python -m evaluation.finetune.tools.convert <peft_dir> <name>` → bf16 기본 모델에 합침 → `mlx_lm.convert` → `evaluation/finetune/tools/models/<name>/`(커밋 안 함, `.gitignore`), 끝에 valid 5건 로컬 예측이 노트북 예측과 같은지 출력
+  - 노트북 마지막 칸이 어댑터를 bf16 기본 모델에 합쳐 저장(Colab) → `python -m evaluation.finetune.tools.convert <merged_dir> <name> [--pred <jsonl>] [--n 5]` → `mlx_lm.convert` → `evaluation/finetune/tools/models/<name>/`(커밋 안 함, `.gitignore`), 끝에 valid 5건 로컬 예측이 노트북 예측과 같은지 출력
 - 하이퍼파라미터·라이브러리 버전은 구현자(노트북 첫 칸에 고정)
 
 - [ ] **Step 1: 실패하는 테스트** — `convert`가 만드는 명령·경로(가짜 실행기)
