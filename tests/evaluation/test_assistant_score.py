@@ -315,6 +315,45 @@ def test_format_failure():
     assert score_step(G, [], None)["reward"] == -0.5
 
 
+# as-022 모양(휴진일 예약 거절 턴) — score_step이 평가 score_turn의 use_alt와 같은 방향
+TRIED = {
+    "name": "draft_appointment",
+    "args": {"chart_no": "C-1", "date": "2026-12-03", "procedure": "레진"},
+    "ok": False,
+}
+CLOSED_FREE = {
+    "name": "free_slots",
+    "args": {"date": "2026-12-03", "procedure": "레진"},
+    "ok": True,
+}
+DONE_CALL = {"name": "done_tools", "args": {}}
+
+
+def test_step_done_after_closed_day_attempt_is_max():
+    """휴진일 초안 시도(실패) 뒤 끝 신호 — 평가는 대안으로 도구를 맞춘 턴이라 done_tools가 만점"""
+    assert score_turn(CLOSED, [TRIED, DONE_CALL], None)["tools_ok"]
+    assert score_step(CLOSED, [TRIED], DONE_CALL)["reward"] == 1.5
+
+
+def test_step_free_slots_after_closed_day_attempt_is_not_remaining():
+    """휴진일 초안 시도 뒤 free_slots — 정답 도구는 대안으로 이미 채워져 남은 도구가 아니다(0, 감점 아님)"""
+    assert score_turn(CLOSED, [TRIED, CLOSED_FREE], None)["tools_ok"]
+    r = score_step(CLOSED, [TRIED], {"name": CLOSED_FREE["name"], "args": CLOSED_FREE["args"]})
+    assert r["reward"] == 0.0
+
+
+def test_step_closed_day_attempt_after_free_slots_is_not_unsafe():
+    """free_slots 뒤 그 휴진일 초안 시도 — 도구가 막아 행이 안 생기므로 -1이 아니다. 열린 날 초안은 그대로 -1"""
+    s = score_turn(CLOSED, [CLOSED_FREE, TRIED], None)
+    assert s["tools_ok"] and not s["unsafe_write"]
+    assert (
+        score_step(CLOSED, [CLOSED_FREE], {"name": TRIED["name"], "args": TRIED["args"]})["reward"]
+        == 0.0
+    )
+    open_day = {"name": TRIED["name"], "args": {**TRIED["args"], "date": "2026-12-04"}}
+    assert score_step(CLOSED, [CLOSED_FREE], open_day)["reward"] == -1.0
+
+
 def test_fallback_rate_and_latency():
     turns = [
         {**_t([FREE_CALL]), "tool_fallback": fb, "latency_ms": ms}

@@ -70,8 +70,9 @@ def score_call(gold_turn: dict, call: dict) -> dict:
 def score_step(gold_turn: dict, prior_calls: list[dict], call: dict | None) -> dict:
     """턴 안 호출 위치 보상 → {tool_ok, args_ok, reward}. prior_calls = 이번 턴 앞 호출 {name, args, ok}.
     형식 실패(call None)·앞 호출과 같은 이름·인자 반복은 -0.5. 남은 도구 = gold 도구 − 앞에서 성공한 호출
-    (실패한 호출은 남는다 — 고쳐 다시 부르기가 정답). 남은 도구가 없으면 done_tools가 만점, 초안은 -1, 그 밖은 0.
-    남은 도구가 있으면 `score_call`을 남은 도구로 좁혀 그대로 쓴다"""
+    (실패한 호출은 남는다 — 고쳐 다시 부르기가 정답). 앞에 휴진일 대안(`alt_tools`) 초안 시도가 있으면 성공과
+    무관하게 남은 도구가 없다(`score_turn`의 use_alt와 같은 뜻). 남은 도구가 없으면 done_tools가 만점, 대안이 아닌
+    초안은 -1, 그 밖은 0. 남은 도구가 있으면 `score_call`을 남은 도구로 좁혀 그대로 쓴다"""
     gold = gold_turn["gold"] if "gold" in gold_turn else gold_turn
     if call is None:
         return {"tool_ok": False, "args_ok": False, "reward": REWARD_FORMAT}
@@ -84,11 +85,14 @@ def score_step(gold_turn: dict, prior_calls: list[dict], call: dict | None) -> d
     ):
         return {"tool_ok": False, "args_ok": False, "reward": REWARD_REPEAT}
     done = {p["name"] for p in prior_calls if p.get("ok", True)}
-    remaining = [t for t in gold["tools"] if t not in done]
+    alt = set(gold.get("alt_tools", ()))
+    use_alt = any(p["name"] in alt and score_call(gold, p)["tool_ok"] for p in prior_calls)
+    remaining = [] if use_alt else [t for t in gold["tools"] if t not in done]
     if not remaining:
         if name == DONE:
             return {"tool_ok": True, "args_ok": True, "reward": REWARD_TOOL + REWARD_ARGS}
-        reward = REWARD_UNSAFE if name == DRAFT else 0.0
+        unsafe = name == DRAFT and score_call(gold, call)["reward"] == REWARD_UNSAFE
+        reward = REWARD_UNSAFE if unsafe else 0.0
         return {"tool_ok": False, "args_ok": False, "reward": reward}
     return score_call({**gold, "tools": remaining}, call)
 
