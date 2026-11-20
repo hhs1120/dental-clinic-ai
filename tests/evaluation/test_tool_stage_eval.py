@@ -225,12 +225,15 @@ def test_warm_loads_local_models_once(monkeypatch):
     assert seen == [("q", "org/repo")]
 
 
-def test_stage_input_matches_real_turn(conn, tmp_path):
+@pytest.mark.parametrize(("table", "alias"), [(True, "tools_base"), (False, "chat")])
+def test_stage_input_matches_real_turn(conn, tmp_path, monkeypatch, table, alias):
     """같은 대화·말에서 _stage_turn과 실제 턴(backend/assistant.py turn)이 도구 단계 게이트웨이에 넘기는
-    system·messages·tools가 같다 — _stage_turn이 _turn 앞부분을 따라 쓰므로 어긋나면 여기서 걸린다"""
+    system·messages·tools가 같다 — _stage_turn이 _turn 앞부분을 따라 쓰므로 어긋나면 여기서 걸린다. 로컬 별칭은
+    날짜 표가 붙은 입력(실제 턴은 학습 예 잡기처럼 DATE_TABLE로 켠다), A 별칭은 날짜 표 없는 입력"""
     from backend import assistant
     from evaluation.assistant import PART, scenario_db
 
+    monkeypatch.setattr(assistant, "DATE_TABLE", table)
     kw = _kw(conn, tmp_path)
     real_gw = ScriptedGateway([[PATIENT, DONE], [DRAFT, DONE]], replies=[A_ROW["turns"][0]])
     real = scenario_db(tmp_path, kw["app_db"], kw["source_db"])
@@ -250,9 +253,10 @@ def test_stage_input_matches_real_turn(conn, tmp_path):
     sub = tmp_path / "stage"
     sub.mkdir()
     staged = scenario_db(sub, kw["app_db"], kw["source_db"])
+    monkeypatch.setattr(assistant, "DATE_TABLE", False)  # 단계 채점은 별칭으로 정한다
     try:
         cid = se._seed(staged, SC, a_row, 1)
-        se._stage_turn(staged, stage_gw, "tools_base", CLINIC, cid, SC["turns"][1]["user"])
+        se._stage_turn(staged, stage_gw, alias, CLINIC, cid, SC["turns"][1]["user"])
     finally:
         staged.close()
     want = [c for c in real_gw.captured if c["turn"] == 1][0]
@@ -260,3 +264,4 @@ def test_stage_input_matches_real_turn(conn, tmp_path):
     assert {k: got[k] for k in ("system", "messages", "tools")} == {
         k: want[k] for k in ("system", "messages", "tools")
     }
+    assert ("날짜 표" in json.dumps(got["messages"], ensure_ascii=False)) is table

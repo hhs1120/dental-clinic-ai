@@ -2,7 +2,8 @@
 시나리오 DB에서 대본 게이트웨이로 돌려, 도구 단계 호출마다 게이트웨이가 받은 system·messages·tools를 그대로 잡는다 —
 학습 입력이 실행 입력과 글자 하나까지 같다. 목표는 대본의 다음 호출 하나(턴 끝은 done_tools), 답 단계는 정해 둔 짧은 답
 (다음 턴의 앞 대화에 그대로 들어간다). 회복 예(§5.2)는 시술 이름만 틀린 호출을 앞에 넣어 실제 오류 결과를 받는다.
-TOOL_ALIAS 기본("chat")으로 돌아 폴백(AI 비서 설계 §7.1)이 끼지 않는다."""
+TOOL_ALIAS 기본("chat")으로 돌아 폴백(AI 비서 설계 §7.1)이 끼지 않고, 입력은 assistant.DATE_TABLE을 켜 로컬 도구 단계와
+같게(날짜 표, 튜닝 설계 §6.4) 잡는다."""
 
 import copy
 import json
@@ -129,7 +130,11 @@ def capture(
     if sc.get("today"):
         clinic = replace(clinic, today=date.fromisoformat(sc["today"]))
     gw = ScriptedGateway(scripts, replies)
-    turns = run_scenario(sc, app_db=app_db, source_db=source_db, gw=gw, clinic=clinic)["turns"]
+    table, assistant.DATE_TABLE = assistant.DATE_TABLE, True
+    try:
+        turns = run_scenario(sc, app_db=app_db, source_db=source_db, gw=gw, clinic=clinic)["turns"]
+    finally:
+        assistant.DATE_TABLE = table
     if errors := [t["error"] for t in turns if "error" in t]:
         raise RuntimeError(f"{sc.get('id')}: {errors[0]}")
     assert len(turns) == len(scripts) == gw.turn + 1 and gw.pos == len(scripts[-1])

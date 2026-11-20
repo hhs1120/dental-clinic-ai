@@ -282,6 +282,48 @@ def test_input_states_today_and_closed_days(conn):
     assert "오늘: 2026-12-01(화)" in answer and "휴진 요일: 목·일" in answer
 
 
+def test_date_table_resolves_relative_words():
+    from datetime import date
+
+    lines = "\n".join(assistant.date_table(date(2026, 12, 1)))
+    assert "어제 2026-11-30 · 내일 2026-12-02 · 모레 2026-12-03" in lines
+    assert "지지난주 2026-11-16 ~ 2026-11-22" in lines
+    assert "지난주 월 2026-11-23 · 화 2026-11-24" in lines and "일 2026-11-29" in lines
+    assert "이번 주 월 2026-11-30" in lines and "금 2026-12-04" in lines
+    assert "다음 주 월 2026-12-07" in lines and "일 2026-12-13" in lines
+    assert "지난달 2026-11" in lines
+    # 월만 말한 달 → 기준일 앞 10달 ~ 뒤 1달
+    assert "2월 2026-02" in lines and "11월 2026-11" in lines and "1월 2027-01" in lines
+    assert "2025-" not in lines
+
+
+def test_date_table_only_for_local_tool_stage(conn, monkeypatch):
+    """로컬 도구 단계만 날짜 표를 받고, 폴백(Sonnet)과 기본 A 경로의 입력은 그대로"""
+    gw = Turns(conn, [[DONE]], [reply()])
+    turn(conn, gw, "내일 예약 몇 건?")
+    tool = [kw for _, kw in gw.calls if kw.get("tools")][0]["messages"][0]["content"]
+    assert "날짜 표" not in tool
+
+    monkeypatch.setattr(assistant, "TOOL_ALIAS", "local")
+    gw = Turns(conn, [[PATIENT, PATIENT, DONE], [PATIENT, DONE]], [reply()])
+    turn(conn, gw, "김철수 환자")
+    # 실행마다 첫 메시지(입력) — 같은 실행의 호출은 같은 입력을 되풀이한다
+    local, fallback = dict.fromkeys(
+        kw["messages"][0]["content"] for _, kw in gw.calls if kw.get("tools")
+    )
+    assert "날짜 표" in local and "이번 주 월 2026-11-30" in local
+    assert "날짜 표" not in fallback and "오늘: 2026-12-01(화)" in fallback
+
+
+def test_date_table_switch_for_capture(conn, monkeypatch):
+    """학습 예 잡기는 기본 별칭(대본 게이트웨이)이라 DATE_TABLE로 켠다"""
+    monkeypatch.setattr(assistant, "DATE_TABLE", True)
+    gw = Turns(conn, [[DONE]], [reply()])
+    turn(conn, gw, "내일 예약 몇 건?")
+    tool = [kw for _, kw in gw.calls if kw.get("tools")][0]["messages"][0]["content"]
+    assert "날짜 표" in tool
+
+
 DRAFT = (
     "tool",
     "draft_appointment",

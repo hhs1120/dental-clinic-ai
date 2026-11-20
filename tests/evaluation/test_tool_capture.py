@@ -83,14 +83,17 @@ TWO_TURNS = [
 ]
 
 
-def test_capture_input_matches_real_turn(conn, tmp_path):
-    """잡힌 예의 system·messages·tools가 실제 assistant.turn이 게이트웨이에 넘긴 것과 같다 — 같은 시나리오를
-    기록용 게이트웨이(같은 대본)로 assistant.turn을 직접 돌려 비교. 앞 턴 답은 replies 글이 들어간다"""
+def test_capture_input_matches_real_turn(conn, tmp_path, monkeypatch):
+    """잡힌 예의 system·messages·tools가 실제 로컬 도구 단계 assistant.turn(날짜 표 켬)이 게이트웨이에 넘긴 것과
+    같다 — 같은 시나리오를 기록용 게이트웨이(같은 대본)로 assistant.turn을 직접 돌려 비교. 앞 턴 답은 replies 글이
+    들어간다. 잡기가 끝나면 DATE_TABLE은 원래대로"""
     kw = _kw(conn, tmp_path)
     sc = {"id": "t1", "type": "booking", "turns": [{"user": t["user"]} for t in TWO_TURNS]}
     scripts = [script_for(t) for t in TWO_TURNS]
     replies = ["김철수 환자입니다.", "확인했습니다."]
     got = capture(sc, scripts, replies=replies, **kw)
+    assert assistant.DATE_TABLE is False
+    monkeypatch.setattr(assistant, "DATE_TABLE", True)
 
     class Recording(ScriptedGateway):
         def complete(self, alias, **k):
@@ -127,6 +130,7 @@ def test_capture_input_matches_real_turn(conn, tmp_path):
     ]
     second = got["examples"][2]["messages"][0]["content"]
     assert "김철수 환자입니다." in second and "이번 말: 이영희 수요일 오후 레진 잡아 줘" in second
+    assert "날짜 표:" in second and "이번 주 월 2026-11-30" in second
     assert got["examples"][1]["prior_calls"] == [
         {"name": "query_patient", "args": {"chart_no": "C-00001"}, "ok": True}
     ]
@@ -163,6 +167,7 @@ def test_shifted_today_reaches_tools(conn, tmp_path):
     )
     first = shifted["examples"][0]
     assert "오늘: 2025-01-07(화)" in first["messages"][0]["content"]
+    assert "이번 주 월 2025-01-06" in first["messages"][0]["content"]  # 날짜 표도 옮긴 기준일로
     assert "오늘 2025-01-07" in json.dumps(first["tools"], ensure_ascii=False)
     assert shifted["turns"][0]["tool_calls"][0]["ok"]
     plain = capture({"id": "t4", "turns": [{"user": t["user"]}]}, [script_for(t)], **kw)

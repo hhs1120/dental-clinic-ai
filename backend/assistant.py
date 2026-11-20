@@ -7,13 +7,14 @@
 (CONFIRM_CLAIM_RE) 같은 방식으로 다시 부른다. 카드는 이번 턴 결과에 나온
 대상만 남기고 내용은 코드가 채우며, 성공한 초안 카드는 답이 빠뜨려도·답 단계가 실패해도 코드가 붙인다.
 대화·메시지(그 턴의 도구 호출 포함)는 ax_assistant_* 에 저장한다(§6). 도구 단계 별칭이 FALLBACK_ALIAS가 아니면(로컬
-모델) 실행 실패·도구 오류·같은 호출 반복일 때 그 턴의 도구 단계만 FALLBACK_ALIAS로 다시 돈다(§7.1, 초안이 성공했으면 안 함)."""
+모델) 실행 실패·도구 오류·같은 호출 반복일 때 그 턴의 도구 단계만 FALLBACK_ALIAS로 다시 돈다(§7.1, 초안이 성공했으면 안 함).
+로컬 도구 단계 입력만 기준일 아래 날짜 표(date_table, 튜닝 설계 §6.4)를 더 받는다 — 폴백·A 입력은 그대로."""
 
 import json
 import re
 import sqlite3
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from backend import assistant_tools, calls, chat, documents, prompts
 from backend.assistant_tools import assistant_tools as make_tools
@@ -38,6 +39,10 @@ MAX_TOOL_CALLS = (
 MAX_USD = chat.CHAT_MAX_USD
 FAILED_TEXT = "확인된 결과로 답하지 못했습니다"
 WEEKDAYS = "월화수목금토일"
+# 도구 단계 입력에 날짜 표를 늘 붙인다 — 보통은 로컬 도구 단계(TOOL_ALIAS가 FALLBACK_ALIAS 아님)만 받는다. 학습 예 잡기
+# (튜닝 설계 §5.2 capture)는 대본 게이트웨이로 기본 별칭을 쓰므로 이걸 켜 로컬 입력과 같게 잡는다
+DATE_TABLE = False
+TABLE_MONTHS = (10, 1)  # 날짜 표의 달 → 연도 범위: 기준일 달 앞 10달 ~ 뒤 1달
 DONE, ASK, DRAFT = "done_tools", "ask_records", "draft_appointment"
 TITLE_LEN = 40  # 대화 제목 = 첫 말 앞부분(LLM 없음, §6)
 SUMMARY_LEN = 300  # 메시지에 남기는 도구 결과 요약 글자 수(§5.3 "재생성 때" 학습 재료)
@@ -222,6 +227,33 @@ def _today_lines(conn, clinic: Clinic) -> list[str]:
     closed = "·".join(WEEKDAYS[d] for d in sorted(hours["closed_weekdays"]))
     today = clinic.today
     return [f"오늘: {today.isoformat()}({WEEKDAYS[today.weekday()]})", f"휴진 요일: {closed}"]
+
+
+def date_table(today: date) -> list[str]:
+    """도구 단계 날짜 표(튜닝 설계 §6.4) — 작은 로컬 모델은 "이번 주 금요일"·"지난주"·"11월"을 날짜로 셈하다 하루·한 해씩
+    틀려 코드가 미리 푼다. 어제·내일·모레, 지지난주(기간), 지난주·이번 주·다음 주(요일마다), 지난달, 월만 말한 달의 연도"""
+    mon = today - timedelta(today.weekday())
+
+    def week(start: date) -> str:
+        return " · ".join(f"{WEEKDAYS[i]} {(start + timedelta(i)).isoformat()}" for i in range(7))
+
+    def month(k: int) -> date:
+        n = today.year * 12 + today.month - 1 + k
+        return date(n // 12, n % 12 + 1, 1)
+
+    before, after = TABLE_MONTHS
+    months = [month(k) for k in range(-before, after + 1)]
+    day = {k: (today + timedelta(k)).isoformat() for k in (-1, 1, 2)}
+    return [
+        "날짜 표:",
+        f"어제 {day[-1]} · 내일 {day[1]} · 모레 {day[2]}",
+        f"지지난주 {(mon - timedelta(14)).isoformat()} ~ {(mon - timedelta(8)).isoformat()}",
+        f"지난주 {week(mon - timedelta(7))}",
+        f"이번 주 {week(mon)}",
+        f"다음 주 {week(mon + timedelta(7))}",
+        f"지난달 {month(-1):%Y-%m}",
+        "달(월만 말하면): " + " · ".join(f"{m.month}월 {m:%Y-%m}" for m in months),
+    ]
 
 
 def _input(history: list[dict], today_lines: list[str], text: str) -> str:
@@ -610,6 +642,10 @@ def _turn(conn, gw, searcher, clinic, conversation_id, seq, history, text, on_ev
     # 도구 단계에는 휴진 요일을 주지 않는다 — 휴진은 도구(free_slots·draft_appointment)가 판단하고, 미리 알면
     # 조회 없이 끝내 코드 답(_code_reply)이 날짜를 모른다. 답 단계는 둘 다 본다
     prompt_tools = prompt = _input(history, today_lines[:1], text)
+    if (
+        DATE_TABLE or TOOL_ALIAS != FALLBACK_ALIAS
+    ):  # 로컬 도구 단계만 날짜 표 — 폴백은 A 입력 그대로
+        prompt = _input(history, today_lines[:1] + date_table(clinic.today), text)
     reg, names = registry(
         clinic, searcher, {"conversation_id": conversation_id, "turn": seq}, on_event
     )

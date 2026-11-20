@@ -68,10 +68,14 @@ def _seed(conn, sc: dict, a_row: dict, k: int) -> int:
 
 
 def _stage_turn(conn, gw, alias: str, clinic, cid: int, text: str) -> dict:
-    """도구 단계 한 번 — assistant._turn의 도구 단계 앞부분과 같은 입력(기준일만, 휴진 요일 없음)"""
+    """도구 단계 한 번 — assistant._turn의 도구 단계 앞부분과 같은 입력(기준일만, 휴진 요일 없음 — 로컬 별칭이면
+    날짜 표도)"""
     history = assistant._history(conn, cid)[:-1]  # 방금 넣은 이번 말은 앞 대화가 아니다
     seq = len(history) + 1
-    prompt = assistant._input(history, assistant._today_lines(conn, clinic)[:1], text)
+    lines = assistant._today_lines(conn, clinic)[:1]
+    if assistant.DATE_TABLE or alias != assistant.FALLBACK_ALIAS:
+        lines += assistant.date_table(clinic.today)
+    prompt = assistant._input(history, lines, text)
     reg, names = assistant.registry(
         clinic, assistant.NO_INDEX_SEARCHER, {"conversation_id": cid, "turn": seq}
     )
