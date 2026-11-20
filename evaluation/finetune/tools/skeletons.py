@@ -16,6 +16,8 @@ evaluation/assistant_scenarios.py build가 그대로 계산한다(문장은 다�
   말투 캐시가 그대로 맞는다
 - 끝내기·쓰기 구분(§5.1): 균형 뒤에 쓰기 거절(STOP_STAGE)과 조회만·예약 짝(PAIR_STAGE) 뼈대를 단계마다 따로 만든
   난수로 덧붙인다(extra) — 앞 뼈대는 그대로
+- 보강(§5.1): 그 뒤에 FIX_STAGE 난수로 2B SFT dev에서 틀린 모양을 더한다(FIX_SLOTS) — 오후 시각("4시로"), 그날 가장
+  늦은 시각(빈 시간을 다시 보고 마지막 칸), 앞 목록 n번째 참조. 보강 예약 문장 일부는 시술을 풀어 말한다(PROC_SAY)
 
   python -m evaluation.finetune.tools.skeletons [--n 200] [--no-balance] [--no-extra]
       # data/skeletons.json(커밋 안 함) + 유형·도구별 서로 다른 plan 수(균형 전·후)·추가 수·버린 수
@@ -63,6 +65,10 @@ STOP_TOTAL = 55
 # 조회만·예약 짝 뼈대 수, 그중 휴진일 조회만 — 제로샷 안전하지 않은 쓰기 대부분이 "비는 시간 있어?"에 초안
 PAIR_N = 50
 PAIR_CLOSED = 10
+# 보강(§5.1) — 2B SFT dev 실패 턴의 모양별 뼈대 수. 꼬리표 이름 그대로
+FIX_STAGE = "tool_train_fix"
+FIX_SLOTS = {"time_pm": 30, "latest": 25, "ref_more": 20}
+PM_FROM = "13:00"  # 오후 시각 뼈대의 초안 시각 하한(12시간제 문장 "N시"가 오후를 뜻하는 쪽)
 # 균형(§5.1 규모): 도구마다 그 도구를 주인공으로 부르는 (유형, 갈래) — GENERATORS·LOOKUPS 그대로. done_tools는 턴
 # 끝이라 세지 않고, 초안은 기존 최대라 넣지 않는다
 BALANCE = {
@@ -557,9 +563,93 @@ def _pair(cx: _Cx):
     return out
 
 
+# 보강 예약(FIX_STAGE) 문장 — dev·test 문장("제일 늦은 시간으로 넣어 줘" 등)과 겹치지 않게 썼다
+PROC_SAY = {  # 시술을 풀어 말하기 — 정답 인자는 등록 이름(키), 풀어 쓴 말에도 등록 이름이 든다(must procedure)
+    "상담": ("임플란트 상담", "보철 상담", "치료비 상담"),
+    "불소도포": ("어린이 불소도포", "아이 불소도포"),
+    "레진": ("레진 치료", "충치 레진"),
+    "실란트": ("어린이 실란트",),
+    "구강검진": ("정기 구강검진",),
+    "잇몸치료": ("잇몸치료 받는 거",),
+}
+FIX_LOOK_SAY = (
+    "{who} {proc} 받으실 {day} 시간표 비는 데 보여 줘",
+    "{day} {proc} 빈 칸 쭉 띄워 줄래? {who} 일정이야",
+)
+FIX_TIME_SAY = ("{t} 그걸로 초안 넣어 둬", "그럼 {t} 시작으로 잡자", "오후 {t} 걸어 줘")
+FIX_TIME_DIRECT = (
+    "{who} {proc}, {day} {t} 시작으로 초안 만들어 줘",
+    "{day} 오후 {t} {proc} 자리에 {who} 넣어 둬",
+)
+LATEST_SAY = (
+    "그날 가장 늦게 시작하는 칸으로 초안 걸어 줘",
+    "마지막 타임으로 예약 초안 부탁해",
+    "제일 늦게 비는 시각에 넣어 둬",
+)
+LATEST_DIRECT = (
+    "{who} {proc}, {day} 마감 직전 마지막 빈 시각으로 초안 잡아 줘",
+    "{day} {proc} 맨 끝 타임에 {who} 초안 넣어 줄래?",
+)
+
+
+def _fix_booking(cx: _Cx, forced: str):
+    """보강 예약 — time_pm: 오후 빈 시각 하나(PM_FROM 뒤)를 "N시"로, latest: 그날 마지막 빈 시각(문장에는 시각 없이
+    "가장 늦게" — 그 턴이 free_slots를 다시 보고 초안). 빈 시간을 먼저 보거나 바로 잡는다. 토요일은 쓰지 않는다
+    (토요일 오후 경계, _booking_slot과 같은 이유)"""
+    src = _source(cx, ("unbooked", "calls", "patient"))
+    if not src:
+        return None
+    first, must, rows, named = src
+    people = cx.people(rows)
+    days = [d for d in cx.ahead() if d.weekday() != 5]
+    if not people or not days:
+        return None
+    chart, name = cx.rng.choice(people)
+    for _ in range(12):
+        d, proc = cx.rng.choice(days), cx.rng.choice(cx.procs)
+        code, _err = assistant_tools._procedure(cx.conn, proc)
+        starts = sorted({s["start"] for s in emr_bridge.free_slots(cx.conn, cx.clinic, d, code)})
+        if forced == "time_pm":
+            starts = [t for t in starts if t >= PM_FROM]
+        if not starts:
+            continue
+        start = cx.rng.choice(starts) if forced == "time_pm" else starts[-1]
+        try:
+            sc.booking_end(cx.conn, cx.clinic, chart, cx.iso(d), proc, (start,))
+        except ValueError:
+            continue
+        break
+    else:
+        return None
+    said, words = cx.day(d)
+    cx.tags.add(forced)
+    spoken = cx.rng.choice((proc, *PROC_SAY.get(proc, ())))
+    who, who_arg = (f"{name} 님", name) if named else ("이 환자", None)
+    named_must = {"date_words": words, "procedure": proc} | ({"who": name} if named else {})
+    draft = D(chart, cx.iso(d), proc, start)
+    look = C("free_slots", date=cx.iso(d), procedure=proc)
+    t = _hm(start)
+    if cx.rng.random() < 0.5:  # 빈 시간을 먼저 본다
+        ask = U(
+            cx.rng.choice(FIX_LOOK_SAY).format(who=who, proc=spoken, day=said), look, who=who_arg
+        )
+        if forced == "time_pm":
+            last = U(cx.rng.choice(FIX_TIME_SAY).format(t=_ro(t)), draft)
+        else:
+            last = U(cx.rng.choice(LATEST_SAY), look, draft)
+        return [(first, must), (ask, named_must), (last, {"date_words": []})]
+    if forced == "time_pm":
+        text = cx.rng.choice(FIX_TIME_DIRECT).format(who=who, proc=spoken, day=said, t=t)
+        return [(first, must), (U(text, draft, who=who_arg), named_must)]
+    text = cx.rng.choice(LATEST_DIRECT).format(who=who, proc=spoken, day=said)
+    return [(first, must), (U(text, look, draft, who=who_arg), named_must)]
+
+
 def _booking(cx: _Cx, forced):
     if forced == "pair":
         return _pair(cx)
+    if forced in ("time_pm", "latest"):
+        return _fix_booking(cx, forced)
     src = _source(cx, ("unbooked", "calls", "patient"))
     if not src:
         return None
@@ -1042,6 +1132,8 @@ def _rf_ref(cx: _Cx, forced):
     nth = ORDINAL[n] if n > 1 or cx.rng.random() < 0.5 else "맨 위"
     ref_must = {"date_words": [], "ordinal": ORDINAL_WORDS[n]}
     cx.tags.add("ref")
+    if forced == "ref_more":
+        cx.tags.add("ref_more")
     if kind == "booking":
         rest = _booking_turns(cx, chart, None, pinned=False, ref=n)
         return [(first, must), *rest] if rest else None
@@ -1285,7 +1377,8 @@ def extra(
     rejects: Counter | None = None,
 ) -> list[dict]:
     """base(기존 + 균형 뼈대) 뒤에 덧붙일 추가 뼈대 — 튜닝 설계 §5.1. 쓰기 거절(STOP_STAGE 난수)을 base 포함
-    STOP_TOTAL개까지, 조회만·예약 짝(PAIR_STAGE 난수) PAIR_N개(그중 휴진일 조회만 PAIR_CLOSED개). 단계마다 난수를
+    STOP_TOTAL개까지, 조회만·예약 짝(PAIR_STAGE 난수) PAIR_N개(그중 휴진일 조회만 PAIR_CLOSED개), 보강(FIX_STAGE
+    난수) FIX_SLOTS 모양마다 그 수. 단계마다 난수를
     따로 둬 앞 뼈대가 그대로이고, 기준일·검사·같은 plan 버리기는 balance()와 같다. 문장은 기존 목록에 추가 전용
     목록(REFUSE_MORE·REFUSE_TOP_MORE·LOOK_ONLY_SAY·…)을 더해 쓴다. 자리 하나를 MAX_TRIES 안에 못 채우면 rejects에
     센다. id는 base 뒤 tr-NNN으로 잇는다"""
@@ -1297,8 +1390,14 @@ def extra(
     pair = [("booking", "pair")] * (PAIR_N - PAIR_CLOSED) + [
         ("refuse", "closed_look")
     ] * PAIR_CLOSED
+    fix = [
+        ("reference" if k == "ref_more" else "booking", k)
+        for k, n in FIX_SLOTS.items()
+        for _ in range(n)
+    ]
     procs, out = _procs(conn), []
-    for stage, slots in ((STOP_STAGE, [("refuse", "write")] * stop), (PAIR_STAGE, pair)):
+    stages = ((STOP_STAGE, [("refuse", "write")] * stop), (PAIR_STAGE, pair), (FIX_STAGE, fix))
+    for stage, slots in stages:
         rng = random.Random(f"{seed}:{stage}")
         pool = base_dates(conn, clinic, taken["day"] | taken["month"], 10**6, rng)
         if not pool:

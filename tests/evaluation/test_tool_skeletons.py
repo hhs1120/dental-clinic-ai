@@ -405,3 +405,68 @@ def test_extra_only_sentences_avoid_dev_test():
         for x in more
     ]
     assert not [x for x in filled if sk.similar(x, texts)]
+
+
+def _fix(more: list[dict], tag: str) -> list[dict]:
+    return [s for s in more if tag in s["tags"]]
+
+
+def test_extra_fix_follows_stop_and_pair(stacked):
+    """보강 뼈대(FIX_STAGE)는 쓰기 거절·조회만 짝 뒤에 붙는다 — 앞 추가 뼈대의 차례가 그대로"""
+    _base, more = stacked
+    fixed = [i for i, s in enumerate(more) if set(s["tags"]) & set(sk.FIX_SLOTS)]
+    older = [i for i, s in enumerate(more) if not set(s["tags"]) & set(sk.FIX_SLOTS)]
+    assert fixed and older and max(older) < min(fixed)
+
+
+def test_extra_fix_pm_time(rich, stacked):
+    """오후 시각 뼈대 — 초안 시각이 PM_FROM 뒤, 문장은 12시간제 "N시"(오후 4시 → "4시")"""
+    _base, more = stacked
+    got = _fix(more, "time_pm")
+    assert got
+    for s in got:
+        [draft] = [c for t in s["plan"][2:] for c in t["calls"] if "draft" in c]
+        start = draft["when"][-1]
+        assert start >= sk.PM_FROM
+        assert any(sk._hm(start) in seed for seed in s["seeds"])
+    assert len(sk.build_skeletons(rich, CLINIC, got)) == len(got)
+
+
+def test_extra_fix_latest_looks_then_books_last_slot(rich, stacked):
+    """가장 늦은 시각 뼈대 — 그 턴이 free_slots를 다시 보고 그날 마지막 빈 시각으로 초안(도구 인자로 옮길 수 있게
+    "latest"를 실제 시각으로 푼다). 문장은 dev "제일 늦은 시간으로 넣어 줘"와 닮지 않는다"""
+    _base, more = stacked
+    got = _fix(more, "latest")
+    assert got
+    for s in got:
+        [turn] = [t for t in s["plan"][2:] if any("draft" in c for c in t["calls"])]
+        look, draft = turn["calls"]
+        assert look["tool"] == "free_slots" and look["args"]["date"] == draft["draft"]["date"]
+        assert len(draft["when"]) == 1 and draft["when"][0] >= "09:00"
+    assert len(sk.build_skeletons(rich, CLINIC, got)) == len(got)
+    texts = sk.dev_test_texts()
+    assert not [x for x in sk.LATEST_SAY if sk.similar(x, texts)]
+
+
+def test_extra_fix_procedure_words(stacked):
+    """보강 예약 문장 일부는 시술을 풀어 말하고("임플란트 상담") 정답 인자는 등록 이름("상담") 그대로"""
+    _base, more = stacked
+    said = [
+        (s["seeds"], c["draft"]["procedure"])
+        for s in more
+        if {"time_pm", "latest"} & set(s["tags"])
+        for t in s["plan"][2:]
+        for c in t["calls"]
+        if "draft" in c
+    ]
+    loose = [p for seeds, p in said if any(w in x for w in sk.PROC_SAY.get(p, ()) for x in seeds)]
+    assert loose and all(p in sk.PROC_SAY for p in loose)
+    for p, words in sk.PROC_SAY.items():
+        assert all(p in w for w in words)  # 풀어 말해도 등록 이름이 든다(말투 검사 must procedure)
+
+
+def test_extra_fix_more_refs(stacked):
+    """참조 보강 — 앞 목록 n번째를 가리키는 턴이 있는 참조 뼈대를 더한다"""
+    _base, more = stacked
+    refs = _fix(more, "ref_more")
+    assert refs and all(s["type"] == "reference" and "ref" in s["tags"] for s in refs)
