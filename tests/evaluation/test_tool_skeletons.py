@@ -412,11 +412,13 @@ def _fix(more: list[dict], tag: str) -> list[dict]:
 
 
 def test_extra_fix_follows_stop_and_pair(stacked):
-    """보강 뼈대(FIX_STAGE)는 쓰기 거절·조회만 짝 뒤에 붙는다 — 앞 추가 뼈대의 차례가 그대로"""
+    """보강 뼈대(FIX_STAGE)는 쓰기 거절·조회만 짝 뒤에, 보강 2단계(FIX2)는 그 뒤에 붙는다 — 앞 추가 뼈대의 차례가 그대로"""
     _base, more = stacked
+    fix2 = [i for i, s in enumerate(more) if sk.FIX2 in s["tags"]]
     fixed = [i for i, s in enumerate(more) if set(s["tags"]) & set(sk.FIX_SLOTS)]
-    older = [i for i, s in enumerate(more) if not set(s["tags"]) & set(sk.FIX_SLOTS)]
+    older = [i for i in range(len(more)) if i not in fixed and i not in fix2]
     assert fixed and older and max(older) < min(fixed)
+    assert not fix2 or max(fixed) < min(fix2)
 
 
 def test_extra_fix_pm_time(rich, stacked):

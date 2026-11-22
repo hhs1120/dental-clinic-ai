@@ -56,7 +56,7 @@ def with_recovery(script: list[dict], wrong_procedure: str) -> list[dict]:
     """첫 draft_appointment·free_slots 앞에 시술 이름만 틀린 같은 호출(학습 목표 아님, train False)을 넣는다 — 그
     오류 결과(unknown_procedure, 등록 시술 이름)를 본 다음 예가 고친 호출을 배운다(§5.2)"""
     for i, s in enumerate(script):
-        if s["name"] in RECOVER_TOOLS:
+        if s["name"] in RECOVER_TOOLS and s["train"]:
             wrong = {"name": s["name"], "args": {**s["args"], "procedure": wrong_procedure}}
             return [*script[:i], {**wrong, "train": False}, *script[i:]]
     raise ValueError("회복 예를 넣을 호출(draft_appointment·free_slots)이 없음")

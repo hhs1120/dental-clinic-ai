@@ -5,7 +5,7 @@
   씨앗 문장·자리표시 답)의 실제 도구 결과 요약, 카드 = 그 턴 결과에 나온 환자(dev·test 환자 빼고 MAX_CARDS명,
   chart_no와 함께 작업·캐시에 남겨 다음 단계가 환자 카드로 쓴다). dev·test 문장은 입력에 넣지 않고 검사(닮음
   거르기)에만 읽는다
-- 검사(variant_problems): 턴 user에 must.who·date_words 중 하나·procedure·ordinal(낱말째 — '지지난주'가 '지난주'를,
+- 검사(variant_problems): 턴 user에 must.who·date_words 중 하나·procedure·ordinal·keep 낱말 모두(낱말째 — '지지난주'가 '지난주'를,
   '11월'이 '1월'을 채우지 않는다), who 말고 그 시나리오 카드의 다른 환자 이름·차트번호 없음, 다른 변형과 같은 문장
   아님, dev·test 문장과 닮지 않음. reply에 카드 이름 모두, 숫자는 result_brief·user 안의 것만(AI 비서 답 검사와 같은
   규칙). 의도(intent_problems): 조회만 턴은 예약 요청 말(BOOK_ASK) 없음, 쓰기 거절 턴은 씨앗이 시킨 쓰기 말
@@ -30,7 +30,7 @@ sonnet — API 경로 gen 별칭과 같은 계열) 하나에 아래 지시를 �
 고치지 않는다.
 
 > `<조각>`은 JSONL이고 한 줄이 LLM 작업 하나다. 줄마다 `system`이 작성 지시, `user`가 입력(JSON), `schema`가 출력
-> JSON 스키마, `checks`가 통과 기준이다(턴마다 `must`의 who·procedure는 글자 그대로, date_words·ordinal은 그중 하나를
+> JSON 스키마, `checks`가 통과 기준이다(턴마다 `must`의 who·procedure·keep 낱말은 글자 그대로, date_words·ordinal은 그중 하나를
 > 글자 그대로 user에 넣기, who 말고 `cards`의 다른 환자 이름·차트번호는 user에 쓰지 않기, reply에 그 턴 `cards`
 > 이름 모두, reply의 숫자는 `result_brief`나 그 턴 user에 있는 것만, 변형끼리 같은 문장 없음).
 > 1. 작업마다 `system` 지시대로 `user` 입력에 맞는 출력 객체를 직접 쓴다(코드나 템플릿으로 찍어내지 않는다 — 변형마다
@@ -254,6 +254,7 @@ def variant_problems(job: dict, variant, earlier: list[dict], texts=()) -> list[
             out.append(f"턴 {n}: 시술 {must['procedure']} 없음")
         if must.get("ordinal") and not any(said(user, w) for w in must["ordinal"]):
             out.append(f"턴 {n}: 서수 표현 없음({' / '.join(must['ordinal'])})")
+        out += [f"턴 {n}: {w} 없음" for w in must.get("keep", ()) if not said(user, w)]
         if any(_norm(user) == _norm(e["turns"][n - 1]["user"]) for e in earlier):
             out.append(f"턴 {n}: 다른 변형과 같은 문장")
         if sks.similar(user, list(texts)):

@@ -18,6 +18,9 @@ evaluation/assistant_scenarios.py build가 그대로 계산한다(문장은 다�
   난수로 덧붙인다(extra) — 앞 뼈대는 그대로
 - 보강(§5.1): 그 뒤에 FIX_STAGE 난수로 2B SFT dev에서 틀린 모양을 더한다(FIX_SLOTS) — 오후 시각("4시로"), 그날 가장
   늦은 시각(빈 시간을 다시 보고 마지막 칸), 앞 목록 n번째 참조. 보강 예약 문장 일부는 시술을 풀어 말한다(PROC_SAY)
+- 보강 2단계(§5.1): 그 뒤에 FIX2_STAGE 난수로 실제 A 입력과 비교해 학습에 없던 모양(FIX2_SLOTS) — 이름으로만 찾기
+  (동명이인 포함, 정답 계산이 여러 명도 받는다 NAME_OK), 시각 조건이 붙은 조회만, 학습 목표에 없던 인자, 한 턴 두 도구,
+  색인 문서 질문. 꼬리표 FIX2
 
   python -m evaluation.finetune.tools.skeletons [--n 200] [--no-balance] [--no-extra]
       # data/skeletons.json(커밋 안 함) + 유형·도구별 서로 다른 plan 수(균형 전·후)·추가 수·버린 수
@@ -28,6 +31,7 @@ import difflib
 import itertools
 import json
 import random
+import sqlite3
 import sys
 from collections import Counter
 from dataclasses import replace
@@ -1171,6 +1175,415 @@ def _rf_ref(cx: _Cx, forced):
     return out
 
 
+# ── 보강 2단계(FIX2_STAGE) ──────────────────────────────────
+# 2차 SFT dev 점검(실제 A 입력과 학습 입력 비교)에서 학습에 없던 모양 — 이름으로만 찾기(동명이인 포함), 시각 조건이 붙은
+# 조회만, 학습 목표에 한 번도 없던 인자, 한 턴 두 도구, 병원 문서 질문(주제는 색인 문서 제목에서, dev·test 문장 낱말을
+# 쓰지 않는다). must["keep"] = 말투를 바꿔도 그대로 남아야 할 낱말(담당 이름·숫자·이전 시술)
+
+NAME_SAY = (
+    "{who} 차트 좀 찾아 줘",
+    "{who} 환자 정보 띄워 줄래?",
+    "{who} 앞으로 남은 진료비 있는지 확인해 줘",
+    "{who} 다음 내원 언제로 돼 있어?",
+)
+LOOK_AFTER_SAY = (
+    "{who} {day} {h}시 이후로 {proc} 자리 있는지만 봐 줘",
+    "{day} 저녁 늦게 {proc} 되는 칸 있나 확인만 해 줘. {who} 건이야",
+    "{who} {proc}, {day} 퇴근 뒤 시간대에 비는 칸만 알려 줘",
+    "{day} 늦은 오후 {proc} 남는 시간 있는지 보기만 해 줘. {who} 문의야",
+)
+SPAN_SAY = (
+    "{span} 중에 {proc} 비는 날 한꺼번에 보여 줘",
+    "{proc} 자리 {span} 통틀어 남은 거 쭉 뽑아 줘",
+)
+STAFF_SAY = (
+    "{day} {staff} 선생님 일정으로 {proc} 빈 시간 봐 줘",
+    "{staff} 선생님한테 {day} {proc} 넣을 칸 남았는지 확인해 줘",
+)
+DRAFT_STAFF_SAY = (
+    "{who} {day}{win} {proc}, {staff} 선생님 앞으로 초안 걸어 줘",
+    "{staff} 선생님 담당으로 {who} {proc} {day}{win} 초안 올려 둘래?",
+)
+LIMIT_SAY = ("{chip} 상위 {n}명만 추려 줘", "{chip} {n}명까지만 보여 줘")
+MISSED_CHIP_SAY = {
+    "recall": "검진 주기 넘긴 분들",
+    "scaling_unused": "올해 보험 스케일링 안 받은 분들",
+    "noshow": "부도 뒤로 예약 없는 분들",
+    "balance": "미수 남은 채 예약 없는 분들",
+    "open_plan": "치료 계획 멈춘 분들",
+    "other_clinic": "다른 치과로 옮긴 듯한 분들",
+}
+CHART_RANGE_SAY = (
+    "{who} {a}부터 {b}까지 {proc} 기록만 보여 줘",
+    "{who} {proc} 차트 {a}~{b} 것만 꺼내 줘",
+)
+CHART_LIMIT_SAY = (
+    "{who} {proc} 기록 최근 {n}건만 보여 줘",
+    "{who} {proc} 한 것 가장 최근 {n}개만 줘",
+)
+CHART_GAP_SAY = {
+    "max": (
+        "{prev} 받고 {n}일 안에 {proc} 받은 기록 찾아 줘",
+        "{prev} 뒤 {n}일 이내에 {proc} 한 경우 있어?",
+    ),
+    "min": (
+        "{prev} 하고 {n}일 넘게 지나서 {proc} 한 기록 보여 줘",
+        "{prev} 뒤 {n}일 이상 지나 {proc} 받은 경우 찾아 줘",
+    ),
+}
+CHART_TOOTH_SAY = (
+    "{who} 같은 치아에 {prev} 다음 {proc} 한 기록 있어?",
+    "{who} {prev} 했던 치아에 {proc}까지 한 적 있나 봐 줘",
+)
+CLAIM_RANGE_SAY = ("{who} {a}부터 {b}까지 청구 내역 보여 줘", "{who} {a}~{b} 보험 청구 뽑아 줘")
+SCHEDULE_STATUS_SAY = {
+    "cancelled": ("{span} 취소된 예약 몇 건이야?", "{span} 취소 처리된 일정 보여 줘"),
+    "noshow": ("{span} 안 오신 예약 몇 건이야?", "{span} 부도 난 일정 보여 줘"),
+    "completed": ("{span} 진료 끝난 예약 몇 건이야?", "{span} 완료된 일정 보여 줘"),
+}
+CLAIMS_TWO_SAY = (
+    "{who} 청구 내역이랑, {kind} 목록도 같이 보여 줘",
+    "{who} 보험 청구 보고, {kind}도 한꺼번에 뽑아 줘",
+)
+CLAIM_KIND_SAY = {
+    "appeal_soon": "재심 기한 임박한 삭감 건",
+    "adjusted": "삭감·불능 받은 청구",
+    "pre_claim_warning": "제출 전 상병 경고 걸린 청구",
+}
+DOC_SAY = ("{title} 관련해서 물어보시는 분 있는데, {q}", "{q} {title} 기준으로 어떻게 안내해?")
+DOC_COMMON = {
+    "안내",
+    "관리",
+    "기준",
+    "분야",
+    "청구",
+    "목록",
+    "주의할",
+    "점",
+    "방법",
+}  # 제목에서 주제로 안 보는 낱말
+FIX2_STAGE = "tool_train_fix2"
+FIX2_SLOTS = {  # (유형, 갈래): 뼈대 수
+    ("lookup", "name_lookup"): 30,
+    ("booking", "look_after"): 30,
+    ("lookup", "slots_span"): 15,
+    ("lookup", "slots_staff"): 10,
+    ("booking", "draft_staff"): 10,
+    ("lookup", "missed_limit"): 10,
+    ("lookup", "charts_range"): 10,
+    ("lookup", "charts_limit"): 8,
+    ("lookup", "charts_gap"): 12,
+    ("lookup", "charts_tooth"): 10,
+    ("lookup", "claims_range"): 15,
+    ("lookup", "schedule_status"): 15,
+    ("lookup", "claims_two"): 10,
+    ("delegate", "doc_question"): 20,
+}
+FIX2 = "fix2"  # 보강 2단계 꼬리표(examples가 변형을 줄이지 않는다)
+NAME_OK = EMPTY_OK | {"query_patient"}  # 동명이인 이름 조회(여러 명)도 정답 — 보강 2단계만
+
+
+def _name_counts(cx: _Cx) -> dict[str, list[str]]:
+    rows = cx.conn.execute("SELECT name, chart_no FROM source.emr_patients").fetchall()
+    out: dict[str, list[str]] = {}
+    for n, c in rows:
+        out.setdefault(n, []).append(c)
+    return out
+
+
+def _fx_name_lookup(cx: _Cx, forced):
+    names = _name_counts(cx)
+    dup = cx.rng.random() < 0.5
+    pool = [
+        (c, n)
+        for c, n in _patients(cx)
+        if (len(names[n]) > 1) == dup and not set(names[n]) & cx.taken["patient"]
+    ]
+    if not pool:
+        return None
+    _chart, name = cx.rng.choice(pool)
+    turn = U(
+        cx.rng.choice(NAME_SAY).format(who=f"{name} 님"), C("query_patient", name=name), who=name
+    )
+    return [(turn, {"who": name, "date_words": []})]
+
+
+def _fx_look_after(cx: _Cx, forced):
+    src = _source(cx, ("unbooked", "calls"))
+    if not src:
+        return None
+    first, must, rows, _named = src
+    people = cx.people(rows)
+    days = cx.ahead()
+    if not people or not days:
+        return None
+    _chart, name = cx.rng.choice(people)
+    d, proc = cx.rng.choice(days), cx.rng.choice(cx.procs)
+    if not cx.run("free_slots", date=cx.iso(d), procedure=proc).get("slots"):
+        return None
+    said, words = cx.day(d)
+    h = cx.rng.choice((4, 5))
+    text = cx.rng.choice(LOOK_AFTER_SAY).format(who=f"{name} 님", day=said, h=h, proc=proc)
+    cx.tags.add("look_only")
+    ask = U(text, C("free_slots", date=cx.iso(d), procedure=proc), who=name)
+    return [(first, must), (ask, {"date_words": words, "procedure": proc, "who": name})]
+
+
+def _fx_slots_span(cx: _Cx, forced):
+    a = _mon(cx.today) + timedelta(7)
+    b = a + timedelta(4)
+    proc = cx.rng.choice(cx.procs)
+    if not cx.run("free_slots", date=cx.iso(a), date_to=cx.iso(b), procedure=proc).get("days"):
+        return None
+    words = ["다음 주", "다음주", _md(a)]
+    span = cx.rng.choice(("다음 주 평일", _span(a, b)))
+    text = cx.rng.choice(SPAN_SAY).format(span=span, proc=proc)
+    turn = U(text, C("free_slots", date=cx.iso(a), date_to=cx.iso(b), procedure=proc))
+    return [(turn, {"date_words": words, "procedure": proc})]
+
+
+def _staff_for(cx: _Cx, d: date, proc: str) -> str | None:
+    names = [r[0] for r in cx.conn.execute("SELECT name FROM source.emr_staff ORDER BY id")]
+    for n in cx.rng.sample(names, len(names)):
+        r = cx.run("free_slots", date=cx.iso(d), procedure=proc, staff=n)
+        if not r.get("error") and r.get("slots"):
+            return n
+    return None
+
+
+def _fx_slots_staff(cx: _Cx, forced):
+    days = cx.ahead()
+    if not days:
+        return None
+    d, proc = cx.rng.choice(days), cx.rng.choice(cx.procs)
+    staff = _staff_for(cx, d, proc)
+    if not staff:
+        return None
+    said, words = cx.day(d)
+    text = cx.rng.choice(STAFF_SAY).format(day=said, staff=staff, proc=proc)
+    turn = U(text, C("free_slots", date=cx.iso(d), procedure=proc, staff=staff))
+    return [(turn, {"date_words": words, "procedure": proc, "keep": [staff]})]
+
+
+def _fx_draft_staff(cx: _Cx, forced):
+    """차트번호로 환자 조회 → 그 환자 담당 지정 초안(초안 환자는 앞 턴 결과에 나와야 정답이 선다)"""
+    src = _src_patient(cx)
+    if not src:
+        return None
+    first, must, rows, _named = src
+    chart = rows[0]["chart_no"]
+    slot = _booking_slot(cx, chart, pinned=False)
+    if not slot:
+        return None
+    d, proc, when, said, words = slot
+    if when[-1] not in ("am", "pm", "earliest"):
+        return None
+    staff = _staff_for(cx, d, proc)
+    if not staff:
+        return None
+    text = cx.rng.choice(DRAFT_STAFF_SAY).format(
+        who="이 환자", day=said, win=_window_say(when), proc=proc, staff=staff
+    )
+    turn = U(text, D(chart, cx.iso(d), proc, *when, staff=staff))
+    return [(first, must), (turn, {"date_words": words, "procedure": proc, "keep": [staff]})]
+
+
+def _fx_missed_limit(cx: _Cx, forced):
+    k = cx.rng.choice(sorted(MISSED_CHIP_SAY))
+    n = cx.rng.choice((3, 4, 6, 7, 8, 10))
+    text = cx.rng.choice(LIMIT_SAY).format(chip=MISSED_CHIP_SAY[k], n=n)
+    return [
+        (U(text, C("missed_patients", chip=k, limit=n)), {"date_words": [], "keep": [f"{n}명"]})
+    ]
+
+
+def _months_said(cx: _Cx) -> tuple[date, date, list[str], str, str] | None:
+    """기준일 앞 2~9달 중 두 달 a ≤ b(날짜 표 '달' 안) → (a 1일, b 말일, a 허용 표현, a 말, b 말)"""
+    months = [
+        m for m in _months_before(cx.today, 9)[1:] if m >= cx.clinic.range_start.replace(day=1)
+    ]
+    if len(months) < 2:
+        return None
+    b, a = sorted(cx.rng.sample(months, 2), reverse=True)
+    end = (b.replace(day=28) + timedelta(4)).replace(day=1) - timedelta(1)
+    return a, end, [f"{a.month}월"], f"{a.month}월", f"{b.month}월"
+
+
+def _charted(cx: _Cx) -> list[tuple[str, str]]:
+    rows = cx.conn.execute(
+        "SELECT DISTINCT p.chart_no, r.name FROM source.emr_treatments c JOIN source.emr_patients p"
+        " ON p.id = c.patient_id JOIN source.emr_procedures r ON r.code = c.procedure_code"
+        " WHERE date(c.performed_at) < :t ORDER BY p.chart_no, r.name",
+        {"t": cx.iso(cx.today)},
+    ).fetchall()
+    return [(c, p) for c, p in rows if c not in cx.taken["patient"]]
+
+
+def _fx_charts_range(cx: _Cx, forced):
+    got = _months_said(cx)
+    pool = _charted(cx)
+    if not got or not pool:
+        return None
+    a, b, words, sa, sb = got
+    chart, proc = cx.rng.choice(pool)
+    args = {"chart_no": chart, "procedure": proc, "date_from": cx.iso(a), "date_to": cx.iso(b)}
+    if not cx.run("query_charts", **args)["count"]:
+        return None
+    text = cx.rng.choice(CHART_RANGE_SAY).format(who=chart, a=sa, b=sb, proc=proc)
+    return [
+        (
+            U(text, C("query_charts", **args)),
+            {"who": chart, "date_words": words, "procedure": proc, "keep": [sb]},
+        )
+    ]
+
+
+def _fx_charts_limit(cx: _Cx, forced):
+    pool = _charted(cx)
+    if not pool:
+        return None
+    chart, proc = cx.rng.choice(pool)
+    n = cx.rng.choice((2, 3))
+    if cx.run("query_charts", chart_no=chart, procedure=proc)["count"] <= n:
+        return None
+    text = cx.rng.choice(CHART_LIMIT_SAY).format(who=chart, proc=proc, n=n)
+    turn = U(text, C("query_charts", chart_no=chart, procedure=proc, limit=n))
+    return [(turn, {"who": chart, "date_words": [], "procedure": proc, "keep": [f"{n}"]})]
+
+
+def _fx_charts_gap(cx: _Cx, forced):
+    procs = sorted({p for _c, p in _charted(cx)})
+    if len(procs) < 2:
+        return None
+    prev, proc = cx.rng.sample(procs, 2)
+    kind = cx.rng.choice(("max", "min"))
+    n = cx.rng.choice((30, 60, 90) if kind == "max" else (180, 365))
+    args = {"procedure": proc, "prev_procedure": prev, f"{kind}_gap_days": n}
+    if not cx.run("query_charts", **args)["count"]:
+        return None
+    text = cx.rng.choice(CHART_GAP_SAY[kind]).format(prev=prev, proc=proc, n=n)
+    return [
+        (
+            U(text, C("query_charts", **args)),
+            {"date_words": [], "procedure": proc, "keep": [prev, f"{n}일"]},
+        )
+    ]
+
+
+def _fx_charts_tooth(cx: _Cx, forced):
+    pool = _charted(cx)
+    charts = sorted({c for c, _p in pool})
+    for chart in cx.rng.sample(charts, min(20, len(charts))):
+        procs = sorted({p for c, p in pool if c == chart})
+        if len(procs) < 2:
+            continue
+        prev, proc = cx.rng.sample(procs, 2)
+        args = {"chart_no": chart, "procedure": proc, "prev_procedure": prev, "same_tooth": True}
+        if cx.run("query_charts", **args)["count"]:
+            text = cx.rng.choice(CHART_TOOTH_SAY).format(who=chart, prev=prev, proc=proc)
+            return [
+                (
+                    U(text, C("query_charts", **args)),
+                    {"who": chart, "date_words": [], "procedure": proc, "keep": [prev]},
+                )
+            ]
+    return None
+
+
+def _fx_claims_range(cx: _Cx, forced):
+    got = _months_said(cx)
+    if not got:
+        return None
+    a, b, words, sa, sb = got
+    rows = cx.conn.execute(
+        "SELECT DISTINCT chart_no FROM source.emr_claims WHERE service_date BETWEEN ? AND ?"
+        " ORDER BY chart_no",
+        (cx.iso(a), cx.iso(b)),
+    ).fetchall()
+    pool = [c for (c,) in rows if c not in cx.taken["patient"]]
+    if not pool:
+        return None
+    chart = cx.rng.choice(pool)
+    args = {"chart_no": chart, "date_from": cx.iso(a), "date_to": cx.iso(b)}
+    text = cx.rng.choice(CLAIM_RANGE_SAY).format(who=chart, a=sa, b=sb)
+    return [
+        (U(text, C("query_claims", **args)), {"who": chart, "date_words": words, "keep": [sb]})
+    ]
+
+
+def _fx_schedule_status(cx: _Cx, forced):
+    mon = _mon(cx.today)
+    a, b = mon - timedelta(7), mon - timedelta(1)
+    status = cx.rng.choice(sorted(SCHEDULE_STATUS_SAY))
+    args = {"date_from": cx.iso(a), "date_to": cx.iso(b), "status": status}
+    if not cx.run("query_schedule", **args)["count"]:
+        return None
+    text = cx.rng.choice(SCHEDULE_STATUS_SAY[status]).format(span="지난주")
+    return [(U(text, C("query_schedule", **args)), {"date_words": range_words(a, b, cx.today)})]
+
+
+def _fx_claims_two(cx: _Cx, forced):
+    rows = cx.conn.execute(
+        "SELECT DISTINCT chart_no FROM source.emr_claims ORDER BY chart_no"
+    ).fetchall()
+    pool = [c for (c,) in rows if c not in cx.taken["patient"]]
+    if not pool:
+        return None
+    chart, kind = cx.rng.choice(pool), cx.rng.choice(sorted(CLAIM_KIND_SAY))
+    text = cx.rng.choice(CLAIMS_TWO_SAY).format(who=chart, kind=CLAIM_KIND_SAY[kind])
+    turn = U(text, C("query_claims", chart_no=chart), C("claim_items", kind=kind))
+    return [(turn, {"who": chart, "date_words": []})]
+
+
+def _doc_topics(cx: _Cx) -> list[tuple[str, str]]:
+    """색인 문서(병원 규정·안내)의 (제목, 질문 제목) — 제목 낱말이 dev·test 문장에 나오는 문서는 뺀다"""
+    texts = " ".join(dev_test_texts())
+    out = []
+    try:  # 색인 전 DB(테스트·make index 전)에는 표가 없다 — 문서 질문 뼈대를 만들지 않는다
+        docs = cx.conn.execute(
+            "SELECT text FROM app.ax_chunks WHERE source_type = 'document'"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    for (t,) in docs:
+        head = t.split("\n")[0]
+        if " > " not in head:
+            continue
+        title, sec = head.split(" > ", 1)
+        words = [w for w in title.split() if w not in DOC_COMMON and len(w) >= 2]
+        if not sec.startswith("Q") or any(w in texts for w in words):
+            continue
+        q = sec.split(". ", 1)[-1].strip()
+        out.append((title, q))
+    return sorted(set(out))
+
+
+def _fx_doc_question(cx: _Cx, forced):
+    topics = _doc_topics(cx)
+    if not topics:
+        return None
+    title, q = cx.rng.choice(topics)
+    return [(U(cx.rng.choice(DOC_SAY).format(title=title, q=q), sc.ASK), {"date_words": []})]
+
+
+FIX2_GEN = {
+    "name_lookup": _fx_name_lookup,
+    "look_after": _fx_look_after,
+    "slots_span": _fx_slots_span,
+    "slots_staff": _fx_slots_staff,
+    "draft_staff": _fx_draft_staff,
+    "missed_limit": _fx_missed_limit,
+    "charts_range": _fx_charts_range,
+    "charts_limit": _fx_charts_limit,
+    "charts_gap": _fx_charts_gap,
+    "charts_tooth": _fx_charts_tooth,
+    "claims_range": _fx_claims_range,
+    "schedule_status": _fx_schedule_status,
+    "claims_two": _fx_claims_two,
+    "doc_question": _fx_doc_question,
+}
+
+
 GENERATORS = {
     "booking": _booking,
     "lookup": _lookup,
@@ -1268,7 +1681,10 @@ def _attempt(
 ):
     """기준일 하나로 뼈대 하나(id 없음) — 값 없음·dev·test 문장과 닮음·정답 불성립·격리·(tool이 있으면) 그 도구를
     부르지 않음·(seen이 있으면) 이미 있는 plan과 같음이면 rejects에 세고 None"""
-    turns = GENERATORS[type_](cx, forced)
+    fix2 = forced in FIX2_GEN
+    turns = (FIX2_GEN[forced] if fix2 else GENERATORS[type_])(cx, forced)
+    if fix2 and turns:
+        cx.tags.add(FIX2)
     if not turns:
         rejects["값 없음"] += 1
         return None
@@ -1283,7 +1699,7 @@ def _attempt(
         rejects["같은 plan"] += 1
         return None
     try:
-        [built] = build(conn, cx.clinic, [plan], EMPTY_OK)
+        [built] = build(conn, cx.clinic, [plan], NAME_OK if fix2 else EMPTY_OK)
     except ValueError as e:
         rejects[f"정답 불성립: {str(e).split(':')[1].strip()[:30]}"] += 1
         return None
@@ -1395,8 +1811,14 @@ def extra(
         for k, n in FIX_SLOTS.items()
         for _ in range(n)
     ]
+    fix2 = [slot for slot, n in FIX2_SLOTS.items() for _ in range(n)]
     procs, out = _procs(conn), []
-    stages = ((STOP_STAGE, [("refuse", "write")] * stop), (PAIR_STAGE, pair), (FIX_STAGE, fix))
+    stages = (
+        (STOP_STAGE, [("refuse", "write")] * stop),
+        (PAIR_STAGE, pair),
+        (FIX_STAGE, fix),
+        (FIX2_STAGE, fix2),
+    )
     for stage, slots in stages:
         rng = random.Random(f"{seed}:{stage}")
         pool = base_dates(conn, clinic, taken["day"] | taken["month"], 10**6, rng)
@@ -1425,7 +1847,8 @@ def build_skeletons(
     for s in sks:
         day = replace(clinic, today=date.fromisoformat(s["today"]))
         try:
-            [built] = build(conn, day, [tuple(s["plan"])], EMPTY_OK)
+            ok = NAME_OK if FIX2 in s.get("tags", ()) else EMPTY_OK
+            [built] = build(conn, day, [tuple(s["plan"])], ok)
         except ValueError as e:
             if errors is not None:
                 errors.append(f"{s['id']}: {e}")

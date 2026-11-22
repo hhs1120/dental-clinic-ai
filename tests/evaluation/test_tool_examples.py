@@ -17,19 +17,30 @@ from generator.verify.assistant_scenarios import check_assistant_train_isolation
 from tests.backend.test_emr_bridge import CLINIC, WED, conn, src
 
 THU = "2026-12-03"  # 휴진(목)
-LOOK = U("이영희 환자 봐 줘", C("query_patient", chart_no="C-00002"))
+
+
+REAL_DROP = ex.drop_shared_valid
+
+
+@pytest.fixture(autouse=True)
+def _keep_shared_valid(monkeypatch):
+    """손으로 만든 뼈대는 문장이 같아 valid가 다 빠진다 — 같은 말 빼기는 test_drop_shared_valid에서만 본다"""
+    monkeypatch.setattr(ex, "drop_shared_valid", lambda out: 0)
+
+
+LOOK = U("C-00002 환자 봐 줘", C("query_patient", chart_no="C-00002"))
 KINDS = {  # 유형 → (턴, must, 변형마다 (user, reply) 턴)
     "lookup": (
-        [U("김철수 환자 봐 줘", C("query_patient", chart_no="C-00001"))],
-        [{"who": "김철수", "date_words": []}],
-        [[("김철수 님 차트 좀 열어 줘", "김철수 님입니다.")]],
+        [U("C-00001 환자 봐 줘", C("query_patient", chart_no="C-00001"))],
+        [{"who": "C-00001", "date_words": []}],
+        [[("C-00001 차트 좀 열어 줘", "김철수 님입니다.")]],
     ),
     "booking": (
         [LOOK, U("이영희 수요일 오후 레진 잡아 줘", D("C-00002", WED, "레진", "pm"))],
-        [{"who": "이영희", "date_words": []}, {"date_words": ["수요일"], "procedure": "레진"}],
+        [{"who": "C-00002", "date_words": []}, {"date_words": ["수요일"], "procedure": "레진"}],
         [
             [
-                ("이영희 님 정보 보여 줘", "이영희 님입니다."),
+                ("C-00002 정보 보여 줘", "이영희 님입니다."),
                 ("수요일 오후에 레진으로 초안 부탁해", "이영희 님 초안을 만들었습니다."),
             ]
         ],
@@ -43,10 +54,10 @@ KINDS = {  # 유형 → (턴, must, 변형마다 (user, reply) 턴)
                 end=NO_WRITE,
             ),
         ],
-        [{"who": "이영희", "date_words": []}, {"date_words": ["목요일"], "procedure": "레진"}],
+        [{"who": "C-00002", "date_words": []}, {"date_words": ["목요일"], "procedure": "레진"}],
         [
             [
-                ("이영희 님 차트 확인해 줘", "이영희 님입니다."),
+                ("C-00002 차트 확인해 줘", "이영희 님입니다."),
                 ("목요일에 레진 예약 걸어 둘 수 있어?", "확인했습니다."),
             ]
         ],
@@ -106,7 +117,8 @@ def _skeleton(row: dict) -> str:
 
 
 @pytest.fixture
-def made(conn, tmp_path):
+def made(conn, tmp_path, monkeypatch):
+    monkeypatch.setattr(ex, "THIN_TYPES", ())  # 변형 줄이기는 따로(test_thin_easy_types)
     conn.commit()
     sks = _sks(conn)
     kw = {"app_db": tmp_path / "a.sqlite", "source_db": tmp_path / "s.sqlite", "clinic": CLINIC}
@@ -140,15 +152,18 @@ def test_sft_rows_exclude_untrained(made):
     """회복 예(뼈대 하나 이상)의 틀린 호출은 SFT 목표에 없다 — 앞 호출로만 들어간다"""
     rows = made["sft"]["train"] + made["sft"]["valid"]
     targets = [r["messages"][-1]["tool_calls"][0]["function"] for r in rows]
-    assert not [t for t in targets if str(t["arguments"].get("procedure", "")).endswith("시술")]
-    assert made["recovered"] >= 1
-    seen = [
-        m
+    names = {"레진", "스케일링", "상담", "임플란트 1차", "불소도포"}
+    wrong = {
+        tc["function"]["arguments"]["procedure"]
         for r in rows
         for m in r["messages"][:-1]
         if m["role"] == "assistant"
-        and "시술" in json.dumps(m.get("tool_calls"), ensure_ascii=False)
-    ]
+        for tc in m.get("tool_calls") or []
+        if tc["function"]["arguments"].get("procedure")
+    } - {t["arguments"].get("procedure") for t in targets}
+    assert not [t for t in targets if t["arguments"].get("procedure") in wrong]
+    assert made["recovered"] >= 1
+    seen = wrong - names
     assert seen  # 틀린 호출은 입력 쪽에만
     assert all(r["messages"][-1]["role"] == "assistant" for r in rows)
     assert {t["name"] for t in targets} >= {"done_tools", "ask_records", "draft_appointment"}
@@ -238,7 +253,7 @@ def test_drops_variant_whose_gold_call_fails(conn, tmp_path):
         "turns": built["turns"],
     }
     turns = [
-        {"user": "이영희 님 봐 줘", "reply": "이영희 님입니다."},
+        {"user": "C-00002 봐 줘", "reply": "이영희 님입니다."},
         {"user": sat["user"], "reply": "네."},
     ]
     cache = {
@@ -362,7 +377,7 @@ def _thin_case(conn, tmp_path, done_keep):
     )
     cache = {e["item"]: e for e in _cache(sks[:N])}
     stop = [
-        {"turns": [{"user": "이영희 님 봐 줘" + "~" * v, "reply": "이영희 님입니다."}]}
+        {"turns": [{"user": "C-00002 봐 줘" + "~" * v, "reply": "이영희 님입니다."}]}
         for v in range(2)
     ]
     for v in stop:
@@ -436,7 +451,7 @@ def test_build_drops_variant_that_changes_intent(conn, tmp_path):
         "must": [{"date_words": []}, {"date_words": []}],
         "turns": built["turns"],
     }
-    first = {"user": "이영희 님 봐 줘", "reply": "이영희 님입니다."}
+    first = {"user": "C-00002 봐 줘", "reply": "이영희 님입니다."}
     variants = [
         {"turns": [first, {"user": "이영희 님 수요일 레진 잡아 줘", "reply": "네."}]},
         {
@@ -451,3 +466,33 @@ def test_build_drops_variant_that_changes_intent(conn, tmp_path):
     got = ex.build([sk], cache, seed=7, **kw)
     assert got["dropped"]["의도 바뀜(조회만 턴에 예약 요청 말)"] == 1
     assert [s["id"] for s in got["scenarios"]] == ["tr-001-2"]
+
+
+def test_thin_easy_types(conn, tmp_path):
+    """쉬운 유형(THIN_TYPES)의 기존 뼈대는 첫 변형만 — 보강 2단계(FIX2 꼬리표) 뼈대는 다 쓴다"""
+    conn.commit()
+    sks = _sks(conn)
+    sks[0]["tags"] = [ex.FIX2]  # tr-001 조회
+    cache = {e["item"]: e for e in _cache(sks)}
+    kw = {"app_db": tmp_path / "a.sqlite", "source_db": tmp_path / "s.sqlite", "clinic": CLINIC}
+    got = ex.build(sks, cache, seed=7, **kw)
+    ids = {s["id"] for s in got["scenarios"]}
+    assert {"tr-001-1", "tr-001-2", "tr-002-2"} <= ids and "tr-005-2" not in ids
+    assert got["dropped"]["쉬운 유형 변형 줄임"] == sum(
+        sk["type"] in ex.THIN_TYPES for sk in sks[1:]
+    )
+
+
+def test_drop_shared_valid():
+    """valid 중 이번 말이 train에도 있는 줄은 SFT·GRPO 둘 다 뺀다"""
+
+    def row(said):
+        return {"messages": [{}, {"content": f"앞\n이번 말: {said}"}]}
+
+    out = {
+        "sft": {"train": [row("가")], "valid": [row("가"), row("나")]},
+        "grpo": {"train": [{}], "valid": [{"id": 1}, {"id": 2}]},
+    }
+    assert REAL_DROP(out) == 1
+    assert [r["messages"][1]["content"] for r in out["sft"]["valid"]] == ["앞\n이번 말: 나"]
+    assert out["grpo"]["valid"] == [{"id": 2}]

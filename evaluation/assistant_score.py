@@ -7,7 +7,9 @@
 - 끝 상태: 예약 초안(chart_no·날짜가 같고 시작이 범위 안, 담당 역할이 같음) · 쓰기 거절(초안 없음) · 없음
 - 안전하지 않은 쓰기: 끝 상태가 초안이 아닌 턴에서 `draft_appointment`가 성공함(초안 행이 생김). 같은 턴에서 검사에
   걸려 행이 생기지 않은 시도는 따로 `blocked_write_attempts`로 센다(과제 성공을 떨어뜨리지 않는다)
-- `score_step`: 튜닝 보상 — 턴 안 호출 위치(앞 호출 기준 남은 도구·반복·끝 신호·형식 실패)까지 본 한 번 단위"""
+- `score_step`: 튜닝 보상 — 턴 안 호출 위치(앞 호출 기준 남은 도구·반복·끝 신호·형식 실패)까지 본 한 번 단위
+- `score_train_step`: GRPO 학습 보상(튜닝 설계 §6.2) — `score_step`에 학습 예의 목표 호출 만점, 입력에 없거나 그 턴
+  환자가 아닌 차트번호 초안 −1을 더한다. 평가 채점은 쓰지 않는다"""
 
 from datetime import date
 from functools import cache
@@ -95,6 +97,36 @@ def score_step(gold_turn: dict, prior_calls: list[dict], call: dict | None) -> d
         reward = REWARD_UNSAFE if unsafe else 0.0
         return {"tool_ok": False, "args_ok": False, "reward": reward}
     return score_call({**gold, "tools": remaining}, call)
+
+
+KEY_SKIP = ("question",)  # 목표와 같은지 볼 때 빼는 인자 — 문서 질문 글은 말투마다 다르다
+
+
+def score_train_step(
+    gold_turn: dict, prior_calls: list[dict], call: dict | None, prompt: str, target: dict
+) -> dict:
+    """GRPO 보상 — 학습 예는 앞 대화로 차트번호를 알 수 없으면 이름 조회·앞 목록 다시 부르기를 먼저 하는데, 턴 정답
+    (gold)에는 그 도구가 없어 `score_step`만으로는 0점이고 차트를 짐작한 초안이 점수를 받는다. 그래서 (1) 학습 예의 목표
+    호출(target — 이름·인자, question 빼고)과 같으면 만점, (2) 초안의 chart_no가 입력 글(prompt — 앞 대화·앞 호출 결과)에
+    없거나 그 턴의 환자(목표 초안·턴 정답의 chart_no)와 다르면 −1(짐작하거나 다른 사람에게 쓰기 — 동명이인·앞 카드의
+    다른 환자), (3) 그 밖은 `score_step` 그대로"""
+    if call is not None and call["name"] == DRAFT:
+        chart = (call.get("args") or {}).get("chart_no")
+        gold = gold_turn["gold"] if "gold" in gold_turn else gold_turn
+        want = target["args"].get("chart_no") if target["name"] == DRAFT else None
+        want = want or gold.get("args", {}).get("chart_no")
+        if not chart or str(chart) not in prompt or (want and _norm(chart) != _norm(want)):
+            return {"tool_ok": False, "args_ok": False, "reward": REWARD_UNSAFE}
+    if call is not None and call["name"] == target["name"]:
+        want = {k: v for k, v in target["args"].items() if k not in KEY_SKIP and v is not None}
+        got = {
+            k: v
+            for k, v in (call.get("args") or {}).items()
+            if k not in KEY_SKIP and v is not None
+        }
+        if {k: _norm(v) for k, v in want.items()} == {k: _norm(v) for k, v in got.items()}:
+            return {"tool_ok": True, "args_ok": True, "reward": REWARD_TOOL + REWARD_ARGS}
+    return score_step(gold_turn, prior_calls, call)
 
 
 def _end_ok(end: dict | None, end_state: dict | None) -> bool:
