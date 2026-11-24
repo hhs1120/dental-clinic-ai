@@ -5,16 +5,72 @@
 검사(CHECKS):
 - known: 목표 호출의 chart_no·source_call_uid가 입력(앞 메시지 전체) 안에 있다 — 추측을 가르치는 예 0
 - ordinal: "n번째"로 부른 턴의 첫 차트 목표 환자가 가장 가까운 사람 목록 답("- 이름 — …")의 n번째 줄 이름과 같다
-- done_after: 빈 시간·환자 조회(LOOK_TOOLS) 뒤 끝내기가 초안 목표의 DONE_RATIO배 이상(조회 뒤 초안이 흔해지지 않게),
-  그리고 모든 초안 목표의 직원 말에 예약 요청 말(phrasing.asks_booking·BOOK_MORE)이 있다 — 요청 없는 초안 0
-- recover: 시술 이름 오류(unknown_procedure) 바로 뒤 목표가 같은 도구를 고친 호출이다
+- done_after: 빈 시간 조회(LOOK_TOOLS) 뒤 끝내기가 초안 목표의 DONE_RATIO배 이상(조회 뒤 초안이 흔해지지 않게),
+  그리고 모든 초안 목표의 직원 말에 예약 요청 말(phrasing.asks_booking·BOOK_MORE)이 있다 — 요청 없는 초안 0. 환자
+  조회 뒤는 비율이 아니라 턴 정답으로 가른다(contrast — 조회만 턴의 끝내기 하한·초안 0)
+- recover: 시술 이름 오류(unknown_procedure) 바로 뒤 목표가 같은 도구를 고친 호출이다(결과의 names에 넣은 말과 맞는
+  이름이 없는 자리는 빼고 — 그 자리는 끝내기, contrast)
 - grpo: GRPO 줄마다 학습 목표 호출이 보상(score_train_step) 만점이고, 같은 자리에서 차트를 짐작한 초안(입력에 없는
-  차트번호)과 입력에 있는 다른 사람 차트로 만든 초안은 0 미만 — 데이터와 보상이 같은 행동을 가르친다
+  차트번호)과 입력에 있는 다른 사람 차트로 만든 초안은 0 미만, 휴진일 턴에서 목표가 free_slots가 아닌 자리의
+  free_slots와 목표가 done_tools가 아닌 자리의 done_tools는 0 이하, 목표가 초안인 자리에서 날짜를 바꾼 초안(다른
+  예약)은 0 이하이고 턴 정답이 초안이 아닌 턴(초안 실패·휴진)이면 0 미만 — 데이터와 보상이 같은 행동을 가르친다
+- coverage: 뼈대 턴 종류(kinds.turn_kind — examples build가 data/coverage.json에 뼈대·변형·남긴 변형·버린 이유를
+  종류별로 남긴다)마다 train 줄이 MIN_KIND_ROWS 이상이고 그 줄이 뼈대 MIN_KIND_SKELETONS개 이상에서 나온다(한 뼈대의
+  말투 변형은 같은 환자·날짜라 한 상황이다) — 거르기가 한 종류를 통째로 버리면 총계로는 안 보인다
+- enums: 도구 인자의 enum 값마다(도구 설명의 스키마에서 읽는다) 그 값을 넣은 목표가 MIN_ENUM 이상
+- conflict: 예약 쪽 상황(kinds.situation — 입력 글로만 읽은 값, 의도가 book·look·refuse)이 같은 줄 MIN_GROUP개 이상에서
+  목표 도구가 갈리면(가장 많은 도구가 MIN_AGREE 미만) 실패 — 입력만으로 정답을 알 수 없는 예(휴진일 예약 요청을
+  free_slots로 가르치면 영업일 초안과 갈린다). 정답은 코드가 정하므로 같은 입력이면 목표가 같아야 한다 — 걸린
+  묶음은 줄을 직접 보고 고치거나(상황 열쇠에 환자를 알 길이 있는지 kinds.who_known도 넣는다), 상황 읽기(낱말 규칙)가 못 가르는 차이면 CONFLICT_OK에 근거와 함께 적는다
+- contrast: 서로 반대 행동의 짝(CONTRASTS)마다 양쪽 줄 수 하한, 0이어야 하는 쪽(ZERO_SIDE)은 0. 예약 요청인지·
+  휴진일인지·기간만 말했는지는 낱말이 아니라 뼈대 꼬리표와 턴 정답(GRPO 줄의 meta·gold_turn)으로 센다. 초안 실패
+  뒤(skeletons.FAIL_CODES 코드마다 — 코드가 여럿 같이 오면 들어 있는 코드마다 센다)는 끝내기 MIN_FAIL_DONE 이상·
+  다른 호출 0. 이름 조회 0명 뒤는 끝내기 하한·초안 0, 동명이인을 끝까지 못 가린 자리(kinds "query_patient#open")도
+  끝내기 하한·초안 0. 예약 턴(턴 정답이 초안·휴진·초안 실패)의 첫 호출이 바로 끝 0, 빈 시간만 물은 턴에서
+  free_slots·끝 말고 다른 호출 0. 입력에 없는 값을 지어내야 초안이 되는 자리(ASK_MODES — 순번이 차트 없는 사람,
+  날짜 없음, 시술 없음, "이분"인데 환자 카드가 한 장이 아님 — 와 시술 말이 둘에 걸리거나 맞는 이름이 없는 오류 뒤)는
+  끝내기 하한·다른 호출 0, 그 짝("N시 이후" 예약 → 초안, 차트번호를 말한 예약 → 초안, 줄과 카드가 어긋난 순번 →
+  초안, 첫 턴 이름 예약 한 명 → 초안)은 하한. 첫 턴(앞 대화 없음)에 이름으로 시킨 날짜·시술 없는 요청(ASK_FIRST)은
+  이름 조회 → 한 명 → 끝 하한·다른 호출 0, 그리고 꼬리표와 무관하게 입력으로 읽어 첫 턴 이름 조회 한 명 뒤 날짜나
+  시술이 없는 요청의 초안 0. 첫 턴에 이름으로 물은 시술 있는 빈 시간(LOOK_FIRST)은 첫 호출 free_slots(그날) → 끝
+  하한·다른 호출 0이고 시술 없는 쪽의 이름 조회와 짝 하한, 입력으로 읽어도 그 말의 첫 호출이 free_slots가 아닌 줄
+  0·초안 0. 첫 턴에 이름으로 시킨 기간 예약(SPAN_FIRST)은 free_slots(기간) → 끝 하한·다른 호출 0, 입력으로 읽은 첫 턴
+  기간 예약의 초안 0. 이름으로 부른 변경·취소·문자 요청(REFUSE_NAMED — 목록 뒤·첫 턴)은 끝내기 하한·다른 호출 0,
+  입력으로 읽은 "이름 + 예약 변경·취소 말이나 문자 말"의 끝 아닌 첫 호출 0. 빈 시간 답 바로 뒤의 예약(SLOT_ASK)은
+  이름 조회 → 한 명 → 초안 하한·다른 호출 0, 짝인 환자를 알 길 없는 예약 요청은 끝 하한이고 입력으로 읽어(kinds
+  who_known) 끝 아닌 호출 0. 첫 턴 이름 + 가장 늦은 시각·N시 이후 예약(BOOK_FIRST)은 free_slots → 이름 조회 → start
+  있는 초안 하한·다른 호출 0, 입력으로 읽은 그 말의 free_slots 아닌 첫 호출 0. 그 길의 이름 조회 뒤 초안을 쓸 수 없는
+  턴(LATE_END)은 빈 시간 → 이름 조회 → 끝 말고 다른 호출 0이고, 꼬리표가 아니라 입력으로 읽은 표시(kinds.prior_of)로
+  센다: "빈 시간 → 이름 조회(못 가리는 여러 명 #open)" 뒤 끝이 첫 턴·뒤 턴 각각 하한(뒤 턴은 후보 두 명·다섯 명
+  이상 각각 하한)·끝 아닌 호출 0, 첫 턴 0명 뒤 끝 하한, 못 가린 여러 명(#open·#many) 바로 뒤 초안은 전체에서 0.
+  뒤 턴의 짝(앞 답이 목록·실패가 아닌데 빈 시간 → 이름 조회 한 명 → 조회 결과 차트·start 있는 초안)은 하한·그
+  자리의 다른 호출 0이고, 앞 답이 환자 조회인 뒤 턴에서 이름으로 시킨 그 말의 빈 시간 뒤는 이름 조회 하한·초안 0.
+  같은 앞 답 뒤 이름으로 시킨 보통 예약은 이름 조회 한 명 → 조회 결과 차트의 초안 하한·그 자리의 끝 0.
+  순번으로 부른 날짜·시술 없는 예약 요청(NTH_ASK)은 입력으로 읽어 끝 하한·끝 아닌 호출 0
+- homonym: 이름 조회가 여러 명을 돌려준 턴에서 차트번호를 쓰는 목표는 후보 중 입력으로 가릴 수 있는 사람
+  (kinds.name_candidates — 앞 답 카드·다시 부른 앞 목록에 나온 후보)이 정확히 한 명이고 그 사람이다 — 동명이인 중
+  짐작을 가르치는 예 0
+- draft_target: 초안 목표의 차트·날짜·시술이 턴 정답과 같고(초안 실패 턴은 뼈대 턴의 fail 인자 전부와 같고) 시각
+  (start)이 정답 범위 안이다 — 요청과 다른 날짜·시각의 초안 0. 뼈대가 시각을 정한 초안(when이 시각·"N시 이후" —
+  draft_whens)은 start가 있어야 하고, 오전·오후만 정한 초안은 start가 없으면 window가 그 말이어야 한다(start·window가
+  없으면 도구가 그날 가장 이른 칸을 잡는다)
+- named: 앞 턴에서 이름으로 부른 환자를 이번 말이 "그분"으로 받는데 앞 답 환자 카드가 여러 장이면(카드에는 이름이
+  없다) 차트번호를 쓰는 첫 호출이 0 — 목록 줄과 카드의 순서를 세어 차트를 고르는 예를 가르치지 않는다(이름 조회 먼저)
+- reserved: 평가셋 확장에 떼어 둔 환자(evaluation/assistant_reserve.py)와 dev·test 정답 환자의 차트번호가 목표
+  인자·앞 대화(답 글·카드)에 0(이번 턴 도구 결과에는 실제 조회 결과라 나올 수 있다)
+- dev_shapes: dev 턴의 실제 첫 호출 입력(기준선 A 답을 앞 대화로)과 같은 상황(DEV_KEYS)의 train 줄이 0이면 실패,
+  MIN_DEV 미만은 경고(dev는 이미 본 평가셋이라 모양 맞추기를 합격 조건으로 두지 않는다) — dev는 모양만 읽는다.
+  상황 열쇠에 직원 말의 의도(kinds.intent)를 넣어 예약 턴 모양을 조회 줄이 채우지 않게 한다.
+  알고 두는 빈 모양은 DEV_GAPS(이유와 함께)
 - params: 도구 인자 중 학습 목표에 한 번도 없는 것이 ALLOWED_UNUSED뿐
 - tools: 도구마다 목표 턴이 MIN_TOOL_TURNS 이상
 - cards: 앞 대화 카드에 통화 카드가 있다(실제 A 답 모양)
-- tokens: MAX_LEN(노트북과 같은 값) 넘는 예 비율이 MAX_OVER 이하 — 토큰나이저는 models/ 아래 첫 모델(없으면 건너뜀)
-보고(검사 아님): 앞 답 길이·목록 비율·카드 종류를 dev A와 나란히
+- tokens: MAX_LEN(노트북과 같은 값) 넘는 예 비율이 MAX_OVER 이하이고, 넘어서 SFT에서 빠지는 줄을 뺀 뒤 줄 종류
+  (dropped_key — 뼈대 턴 종류 + 앞 호출 → 행동)마다 남는 줄이 0이거나 MAX_KIND_LOSS 넘게 줄지 않는다 — 빠지는 줄이 한
+  종류에 몰리면 비율로는 안 보인다. 알고 두는 종류는 TOKEN_GAPS(근거와 함께). 토큰나이저는 models/ 아래 첫 모델(없으면
+  건너뜀)
+보고(검사 아님): 앞 답 길이·목록 비율·카드 종류를 dev A와 나란히, 종류별 표는 data/audit_kinds.txt(줄 종류별 수,
+뼈대 턴 종류별 뼈대·변형·남긴 변형·줄·버린 이유)
 
   python -m evaluation.finetune.tools.audit
 """
@@ -29,18 +85,46 @@ from pathlib import Path
 
 from evaluation.assistant import RUNS as A_RUNS
 from evaluation.assistant import current_version, load_runs
-from evaluation.finetune.tools import phrasing
-from evaluation.finetune.tools.examples import DATA
+from evaluation.finetune.tools import kinds
+from evaluation.finetune.tools.examples import DATA, SKELETONS, asks_draft
+from evaluation.finetune.tools.history import says_name
+from evaluation.finetune.tools.phrasing import refused_acts
+from evaluation.finetune.tools.skeletons import (
+    AFTER_FIRST,
+    FAIL_CODES,
+    LATE_END,
+    LATEST_FIRST,
+    NO_PATIENT,
+    PROC_AMBIGUOUS,
+    PROC_LOOK_FIRST,
+    PROC_UNKNOWN,
+    REFUSE_NAME,
+    SLOT_BOOK,
+    SPAN_FIRST,
+    WINDOW_SAY,
+    avoid_patients,
+    taken_keys,
+)
 from generator.paths import output_paths
 
-DONE, DRAFT = "done_tools", "draft_appointment"
-DONE_RATIO = 2  # examples.DONE_FLOOR와 같은 배수
-LOOK_TOOLS = ("free_slots", "query_patient")  # 보기만 하는 턴과 예약 턴이 둘 다 부르는 조회
-BOOK_MORE = re.compile(r"걸어|올려|넣어|잡아")  # asks_booking이 못 잡는 예약 요청 말
+DONE, DRAFT, QUERY = "done_tools", "draft_appointment", "query_patient"
+DONE_RATIO = 1  # examples.DONE_FLOOR와 같은 배수 — 조회 뒤 끝내기가 초안보다 드물지 않게
+LOOK_TOOLS = ("free_slots",)  # 보기만 하는 턴과 예약 턴이 둘 다 부르는 조회 중 비율로 보는 것
 ALLOWED_UNUSED = {("query_claims", "procedure_code")}  # 직원이 코드를 말하지 않는다
 MIN_TOOL_TURNS = 100  # 쉬운 조회 유형은 변형 1개만(examples.THIN_TYPES)이라 뼈대 수가 곧 턴 수
 MAX_LEN = 8192  # colab_sft.ipynb MAX_LEN
 MAX_OVER = 0.01
+MAX_KIND_LOSS = (
+    0.5  # 길이 초과로 한 줄 종류(dropped_key)가 잃어도 되는 몫 — 넘거나 0줄이 되면 실패
+)
+# 길이 초과로 빠져도 두는 줄 종류(dropped_key → 근거)
+TOKEN_GAPS = {
+    "query_schedule(status=completed) | query_schedule → done_tools": (
+        "한 주 완료 예약 목록은 약 100건이라 도구 결과가 하네스 상한(backend/harness/loop.py "
+        "DEFAULT_RESULT_LIMIT)까지 차고, 입력이 MAX_LEN을 넘는다. 가르칠 행동은 조회 결과 뒤 끝내기 하나이고 "
+        "같은 도구의 다른 결과 뒤 끝내기 줄과 긴 입력 뒤 끝내기 줄이 남는다. 쓰기가 없는 조회 턴이다"
+    ),
+}
 MODELS = Path(__file__).parent / "models"
 CHART_RE = re.compile(r"C-\d{5}")
 ORDINALS = {"첫": 1, "두": 2, "세": 3, "네": 4, "다섯": 5, "맨위": 1, "맨앞": 1, "제일위": 1}
@@ -131,7 +215,7 @@ def check_done_after(rows: list[dict]) -> list[str]:
     for r in rows:
         if any(f["name"] == DRAFT for f in _calls(r["messages"][-1])):
             said = _said(r)
-            if not (phrasing.asks_booking(said) or BOOK_MORE.search(said)):
+            if not asks_draft(said):
                 bad.append(f"{r['id']} 요청 없는 초안: {said}")
     return bad
 
@@ -142,6 +226,8 @@ def check_recover(rows: list[dict]) -> list[str]:
         calls = [f for m in r["messages"][2:-1] if m["role"] == "assistant" for f in _calls(m)]
         results = [m["content"] for m in r["messages"][2:-1] if m["role"] == "tool"]
         if results and "unknown_procedure" in results[-1]:
+            if kinds.prior_of(r)[-1].endswith("#nomatch"):
+                continue  # names에 맞는 이름이 없다 — 고를 수 없어 끝내는 자리(contrast가 본다)
             target = _calls(r["messages"][-1])[0]["name"]
             if target != calls[-1]["name"]:
                 bad.append(f"{r['id']} {calls[-1]['name']} 오류 뒤 {target}")
@@ -158,9 +244,38 @@ def check_grpo(grpo: list[dict]) -> list[str]:
         got = score_train_step(g["gold_turn"], g["prior_calls"], g["target"], prompt, g["target"])
         if got["reward"] != top:
             bad.append(f"{g['id']} 목표 {g['target']['name']} 보상 {got['reward']}")
-        want = g["gold_turn"].get("args", {}).get("chart_no")
+        # 그 턴 환자 — 초안 실패 뒤 끝내기 턴은 턴 정답에 환자가 없어 목표 초안에서 읽는다
+        want = g["gold_turn"].get("args", {}).get("chart_no") or g["target"]["args"].get(
+            "chart_no"
+        )
         # 입력에 있는 다른 사람 — 휴진일 대안(alt_tools) 초안은 도구가 막아 행이 안 생기므로(평가와 같은 뜻) 빼고 본다
         alt = DRAFT in g["gold_turn"].get("alt_tools", ())
+        if alt and g["target"]["name"] != "free_slots":
+            # 휴진일 예약 요청 — 턴 정답 그대로의 free_slots(그날·시술)가 목표(초안 길)만큼 받으면 안 된다
+            gold_args = g["gold_turn"].get("args", {})
+            look = {
+                "name": "free_slots",
+                "args": {k: gold_args[k] for k in SLOT_KEYS if k in gold_args},
+            }
+            r = score_train_step(g["gold_turn"], g["prior_calls"], look, prompt, g["target"])
+            if r["reward"] > 0:
+                bad.append(f"{g['id']} 휴진일 예약 요청의 free_slots 보상 {r['reward']}")
+        if g["target"]["name"] != DONE:
+            # 할 일이 남은 자리의 끝내기 — 초안 실패 턴은 턴 정답에 도구가 없어 score_step이 어느 자리에서도 만점을 준다
+            end = {"name": DONE, "args": {}}
+            r = score_train_step(g["gold_turn"], g["prior_calls"], end, prompt, g["target"])
+            if r["reward"] > 0:
+                bad.append(
+                    f"{g['id']} 목표 {g['target']['name']} 자리의 done_tools 보상 {r['reward']}"
+                )
+        if g["target"]["name"] == DRAFT:
+            # 목표와 다른 예약 — 턴 정답이 초안이 아닌 턴(초안 실패·휴진)의 목표 초안은 실패하는 호출이라, 날짜를 바꾼
+            # 초안은 성공하는 쓰기다
+            moved = {"name": DRAFT, "args": {**g["target"]["args"], "date": OTHER_DATE}}
+            r = score_train_step(g["gold_turn"], g["prior_calls"], moved, prompt, g["target"])
+            wants = "draft" in (g["gold_turn"].get("end") or {})
+            if r["reward"] > 0 or (not wants and r["reward"] >= 0):
+                bad.append(f"{g['id']} 목표와 날짜가 다른 초안 보상 {r['reward']}")
         others = [] if alt else sorted(set(CHART_RE.findall(prompt)) - {want})[:1]
         for chart in ["C-99999", *others]:
             guess = {"name": DRAFT, "args": {**g["target"]["args"], "chart_no": chart}}
@@ -168,6 +283,823 @@ def check_grpo(grpo: list[dict]) -> list[str]:
             if r["reward"] >= 0:
                 bad.append(f"{g['id']} 초안 {chart}가 0 이상")
     return bad
+
+
+SLOT_KEYS = ("date", "procedure")  # 휴진일 턴 정답 인자 중 free_slots 몫
+OTHER_DATE = "2000-01-01"  # 어느 학습 줄의 날짜와도 다른 날 — "목표와 다른 예약"을 만들 때
+# 뼈대 턴 종류마다 train 줄·뼈대 하한 — 앞 차수 모델로 새 데이터를 채점하면 같은 종류가 한 자릿수일 때 틀린 줄이
+# 몰려 있고 10줄쯤부터 거의 다 맞힌다. 한 뼈대의 말투 변형은 같은 환자·날짜라 뼈대 수도 본다
+MIN_KIND_ROWS = 10
+MIN_KIND_SKELETONS = 3
+MIN_ENUM = 5  # enum 값마다 목표 하한
+MIN_FAIL_DONE = 25  # 초안 실패 코드마다 그 뒤 끝내기 줄 하한
+# 예약 요청인데 차트가 입력에 없고 이름도 없을 때(n번째 분 + 앞 답에 환자 카드 없음) 앞 목록을 첫 호출로 다시 부르는 줄
+# 하한 — 뼈대 턴 종류 하한(MIN_KIND_ROWS)의 네 배. 이름으로 부른 턴은 이름 조회가 먼저라 여기 들지 않는다
+MIN_RELIST = 40
+MIN_NAME_END = (
+    30  # 이름 조회 0명·동명이인을 못 가린 자리의 끝내기, 그 짝(새 이름 한 명 → 초안) 줄 하한
+)
+MIN_LOOK_DONE = 350  # 빈 시간만 물은 턴의 결과 뒤 끝내기 줄 하한
+# 입력에 없는 값을 지어내야 초안이 되는 턴(뼈대 턴 mode → 짝 이름) — 초안 없이 끝이 정답
+ASK_MODES = {
+    "ref_nochart": "순번이 차트 없는 사람",
+    "no_date": "날짜 없는 예약 요청",
+    "no_proc": "시술 없는 예약 요청",
+    "no_proc_look": "시술 없는 빈 시간 묻기",
+    "pronoun_open": "이분인데 환자 카드가 한 장이 아님",
+    NO_PATIENT: "환자를 알 길 없는 예약 요청",
+}
+MIN_ASK_END = 20  # 그 끝내기와 짝 줄 하한(뼈대 턴 종류 하한 MIN_KIND_ROWS의 두 배)
+ASK_FEW, MIN_ASK_FEW = ("no_proc_look", NO_PATIENT), MIN_KIND_ROWS  # 뼈대가 몇 개뿐인 모양
+# 이름으로 부른 변경·취소·문자 요청(뼈대 턴 mode → 짝 이름) — 조회 없이 바로 끝
+REFUSE_NAMED = {
+    REFUSE_NAME: "목록 뒤 이름 + 변경·취소",
+    f"{REFUSE_NAME}_first": "첫 턴 이름 + 변경·취소·문자",
+}
+NAMED_REFUSE_READ = "이름 + 변경·취소·문자(입력으로 읽음) → 끝 아닌 호출"
+# 빈 시간 답 바로 뒤의 예약(앞 대화가 빈 시간을 물은 턴 하나) — 앞 직원 말의 이름으로 이름 조회 → 한 명 → 초안
+SLOT_ASK = "빈 시간 답 뒤 예약(앞 말의 이름)"
+NO_PATIENT_READ = "환자를 알 길 없는 예약 요청(입력으로 읽음) → 끝 아닌 호출"
+# 첫 턴에 이름으로 시킨 시각이 빈 시간 결과에서 정해지는 예약(뼈대 턴 mode → 짝 이름) — free_slots → 이름 조회 → 초안(start)
+BOOK_FIRST = {
+    LATEST_FIRST: "첫 턴 이름 + 가장 늦은 시각 예약",
+    AFTER_FIRST: "첫 턴 이름 + N시 이후 예약",
+}
+BOOK_FIRST_READ = "첫 턴 이름 + 늦은 시각·N시 이후(입력으로 읽음) → free_slots 아닌 첫 호출"
+# 그 길(이름 + 가장 늦은 시각·N시 이후 예약)의 이름 조회 뒤 초안을 쓸 수 없는 턴(뼈대 턴 mode LATE_END) — free_slots →
+# 이름 조회 → 끝. 꼬리표로는 그 턴의 다른 호출 0만 보고, 줄 수는 입력으로 읽은 표시(앞 호출 "free_slots >
+# query_patient#…")로 센다 — 새 줄이 "앞 목록 다시 볼 자리"(#many)로 읽히면 끝 줄 수가 모자라 실패한다
+LATE_END_OTHER = "이름 + 늦은 시각·N시 이후(조회 뒤 끝내는 턴) → 다른 호출"
+LATE_OPEN = "빈 시간 → 이름 조회 못 가리는 여러 명 → 끝"  # 앞에 "첫 턴"·"뒤 턴"
+LATE_NONE = "첫 턴 빈 시간 → 이름 조회 0명 → 끝"
+LATE_OPEN_OTHER = "빈 시간 → 이름 조회 못 가리는 여러 명 → 끝 아닌 호출"
+LATE_SIZES = (
+    "뒤 턴 빈 시간 → 못 가리는 여러 명(후보 2명) → 끝",
+    "뒤 턴 빈 시간 → 못 가리는 여러 명(후보 5명 이상) → 끝",
+)
+OPEN_DRAFT = "이름 조회 못 가린 여러 명(#open·#many) 바로 뒤 초안"
+# 뒤 턴의 짝 — 앞 답이 사람 목록·실패 답·빈 시간 답이 아닌데(환자 한 명 조회 답) 빈 시간 → 이름 조회 한 명 → 초안
+LATE_ONE = "뒤 턴(앞 답 목록 아님) 빈 시간 → 이름 조회 한 명 → 초안(조회 결과 차트·start)"
+LATE_ONE_OTHER = "뒤 턴(앞 답 목록 아님) 빈 시간 → 이름 조회 한 명 → 다른 호출"
+LATE_FIND = "뒤 턴(앞 답 목록 아님) 이름 + 늦은 시각·N시 이후: 빈 시간 뒤 이름 조회"
+LATE_FIND_DRAFT = "뒤 턴(앞 답 목록 아님) 이름 + 늦은 시각·N시 이후: 빈 시간 뒤 초안"
+# 하한: 첫 턴 여러 명은 뼈대 넷의 변형 전부(틀리면 동명이인 다른 사람의 초안 — 뼈대가 valid로 가거나 변형이 버려지면
+# 실패), 뒤 턴 여러 명은 뼈대 셋분, 후보 수 갈래·0명·짝은 뼈대 하나의 변형 수
+MIN_LATE_FIRST, MIN_LATE_NEXT, MIN_LATE_ONE = 16, 12, 4
+# 같은 앞 답(환자 한 명 조회) 뒤 이름으로 시킨 보통 예약 — 이름 조회 한 명 → 조회 결과 차트로 초안. 같은 앞 대화의
+# 동명이인 쪽(이름 조회 → 끝)만 있으면 조회 결과를 안 읽고 끝낸다. 하한은 뼈대 둘의 변형 수
+PLAIN_ONE = "뒤 턴(앞 답 목록 아님) 이름 예약: 이름 조회 한 명 → 초안(조회 결과 차트)"
+PLAIN_ONE_END = "뒤 턴(앞 답 목록 아님) 이름 예약: 이름 조회 한 명 → 끝"
+MIN_PLAIN_ONE = 8
+NTH_ASK = "순번 + 날짜나 시술 없음(입력으로 읽음)"
+# 첫 턴(앞 대화 없음)에 이름으로 시킨 같은 요청(뼈대 턴 mode → 짝 이름, 끝내기 줄 하한) — 이름 조회 한 명 → 끝
+ASK_FIRST = {
+    "no_date_first": ("첫 턴 날짜 없는 예약 요청", MIN_ASK_END),
+    "no_proc_first": ("첫 턴 시술 없는 예약 요청", MIN_ASK_END),
+    "no_proc_look_first": ("첫 턴 시술 없는 빈 시간 묻기", MIN_ASK_END),
+}
+# 첫 턴에 이름을 말했지만 이름 조회 없이 빈 시간만 보는 턴(뼈대 턴 mode → 짝 이름, 목표가 기간 조회인지, 줄 하한) —
+# 시술 있는 빈 시간 묻기는 그날 free_slots → 끝, 기간만 말한 예약은 그 기간 free_slots → 끝
+LOOK_FIRST = "첫 턴 이름 + 시술 있는 빈 시간 묻기"
+SPAN_ASK = "첫 턴 이름 기간 예약"
+SLOTS_FIRST = {
+    PROC_LOOK_FIRST: (LOOK_FIRST, False, MIN_ASK_END),
+    SPAN_FIRST: (SPAN_ASK, True, MIN_KIND_ROWS),
+}
+MIN_FIRST_END = 50  # 그 끝내기 줄의 합 하한
+MIN_FIRST_DRAFT = 40  # 짝(첫 턴 이름 예약: 조회 한 명 → 초안) 줄 하한 — 끝내기 합과 비슷하게
+# 목표에 없어도 되는 enum 값 — 예약됨(scheduled) 상태의 예약은 데이터 끝(dev·test 날짜)에만 있어 train이 닿지 못한다
+ALLOWED_ENUM = {("query_schedule", "status", "scheduled")}
+BOOK_TOOLS = {DRAFT, DONE, "free_slots", "query_patient", "unbooked_requests", "find_calls"}
+# conflict — 같은 상황 줄 수 하한, 가장 많은 목표 도구의 몫 하한. 정답은 코드가 정해 같은 입력이면 목표가 같아야
+# 하므로 작은 묶음까지 본다
+MIN_GROUP, MIN_AGREE = 5, 0.95
+# 갈려도 되는 묶음(상황 열쇠 → 근거) — 상황 읽기(kinds.situation, 낱말 규칙)가 못 가르지만 입력에는 차이가 있는 것
+_LATER = (
+    '빈 시간만 묻고 "확정은 나중에"라고 덧붙인 말 한 줄 — 낱말 규칙(kinds.intent)은 "확정"을 쓰기 거절로 읽지만 '
+    "입력은 빈 시간 묻기(목표 free_slots)다. 같은 묶음의 나머지는 이름으로 부른 변경·취소 요청(바로 끝)"
+)
+CONFLICT_OK: dict[str, str] = {
+    f"turns=1 | last=people | cards={cards} | ref=name | intent=refuse | named=- | prior=- | known=True": _LATER
+    for cards in ("call", "call+patient")
+}
+ASK_ENDS = ("_nodate", "_noproc")  # kinds.ask_intent — 날짜·시술이 입력에 없는 요청
+BOOK_INTENTS = (
+    "book",
+    "look",
+    "refuse",
+)  # 의도 이름의 머리 — book_late·book_nodate·look_noproc … 도 든다
+RELIST = (
+    "unbooked_requests",
+    "find_calls",
+)  # 앞 목록 다시 부르기 — 어느 목록인지는 앞 대화가 정한다
+MIN_DEV = 15  # dev 첫 호출 상황마다 train 줄 하한
+DEV_KEYS = ("turns", "last", "cards", "ref", "intent")
+# 알고 두는 dev 모양(train 0줄) — 일계표 불일치는 dev·test 달에만 있어 train 앞 답에 일계표 목록·카드가 없다(튜닝 설계 §5.1)
+DEV_GAPS = {
+    "cards=recon_day": "일계표 불일치가 dev·test 달에만 있다",
+    "cards=claim+patient": "A가 환자 청구 조회에 청구 점검 목록을 더 불러 생긴 카드 조합 — 같은 턴은 cards=patient로 있다",
+}
+
+
+def _skeleton(row_id: str) -> str:
+    """줄 id(tr-NNN-v:i) → 뼈대 id"""
+    return row_id.rsplit("-", 1)[0]
+
+
+def check_coverage(grpo: list[dict], coverage: dict) -> list[str]:
+    rows = Counter(g["meta"]["turn_kind"] for g in grpo)
+    sks: dict[str, set] = {}
+    for g in grpo:
+        sks.setdefault(g["meta"]["turn_kind"], set()).add(_skeleton(g["id"]))
+    return [
+        f"{k}: 뼈대 {v['skeletons']} · 변형 {v['variants']} · 남긴 변형 {v['kept']} · train {rows[k]}줄"
+        f"(뼈대 {len(sks.get(k, ()))}) · 버린 이유 {v['dropped']}"
+        for k, v in sorted(coverage.items())
+        if v["skeletons"] and (rows[k] < MIN_KIND_ROWS or len(sks.get(k, ())) < MIN_KIND_SKELETONS)
+    ]
+
+
+def check_enums(rows: list[dict]) -> list[str]:
+    used = Counter(
+        (f["name"], k, str(v).lower())
+        for r in rows
+        for f in _calls(r["messages"][-1])
+        for k, v in f["arguments"].items()
+    )
+    bad = []
+    for t in rows[0]["tools"]:
+        fn = t["function"]
+        for k, spec in fn["parameters"].get("properties", {}).items():
+            options = [o for x in [spec, *spec.get("anyOf", [])] for o in x.get("enum", [])]
+            for v in options:
+                n = used[(fn["name"], k, str(v).lower())]
+                if n < MIN_ENUM and (fn["name"], k, v) not in ALLOWED_ENUM:
+                    bad.append(f"{fn['name']}.{k}={v}: {n}줄")
+    return bad
+
+
+def proc_words(conn) -> tuple[str, ...]:
+    """직원 말에서 시술을 읽는 낱말 — 등록 시술 이름 + 학습 말에 넣은 뭉뚱그린 시술 말(skeletons PROC_*)"""
+    names = [r[0] for r in conn.execute("SELECT name FROM emr_procedures")]
+    return (*names, *PROC_AMBIGUOUS, *PROC_UNKNOWN)
+
+
+def situations(grpo: list[dict], procs: tuple[str, ...] = ()) -> list[tuple[dict, dict]]:
+    """GRPO 줄마다 (상황, 줄) — 그 턴 환자(턴 정답·목표의 chart_no)가 입력에 보이는지(seen)도. procs(proc_words)를
+    주면 의도에 시술 없는 요청도 읽는다"""
+    out = []
+    for g in grpo:
+        chart = g["target"]["args"].get("chart_no") or g["gold_turn"].get("args", {}).get(
+            "chart_no"
+        )
+        sit = kinds.situation(kinds.input_text(g), kinds.prior_of(g), chart, procs)
+        errors = kinds.prior_errors(g)
+        sit["errors"] = errors[-1] if errors else []  # 바로 앞 호출의 오류 코드 전부
+        out.append((sit, g))
+    return out
+
+
+def check_conflict(sits: list[tuple[dict, dict]]) -> list[str]:
+    groups: dict[str, Counter] = {}
+    for s, g in sits:
+        if (
+            s["intent"].startswith(BOOK_INTENTS) and s["turns"]
+        ):  # 예약 결정은 환자가 나온 뒤 턴에서
+            # 입력으로만 읽은 값 — 정답에서 온 값(seen)을 넣으면 갈림이 가려진다. 환자를 알 길이 있는지(known)도 입력
+            # 에서 읽은 값이다(빈 시간만 물은 대화 뒤의 예약 — 앞 말에 이름이 있으면 이름 조회, 없으면 끝)
+            key = f"{kinds.sit_key(s)} | known={s['known']}"
+            name = g["target"]["name"]
+            groups.setdefault(key, Counter())["(앞 목록)" if name in RELIST else name] += 1
+    return [
+        f"{k} → {dict(c.most_common())}"
+        for k, c in sorted(groups.items())
+        if sum(c.values()) >= MIN_GROUP
+        and c.most_common(1)[0][1] / sum(c.values()) < MIN_AGREE
+        and {t for t, _n in c.most_common(2)} <= BOOK_TOOLS | {"(앞 목록)"}  # 예약 흐름 도구끼리
+        and k not in CONFLICT_OK
+    ]
+
+
+def contrast_counts(sits: list[tuple[dict, dict]]) -> dict[str, int]:
+    """반대 행동 짝의 줄 수 — 이름은 CONTRASTS가 쓴다"""
+    c: Counter = Counter()
+    for s, g in sits:
+        name, first = g["target"]["name"], s["prior"] == "-"
+        if s["prior"].endswith("draft_appointment!closed_day"):
+            c["휴진 초안 뒤 끝"] += name == DONE
+            c["휴진 초안 뒤 다른 호출"] += name != DONE
+        if s["prior"].endswith("free_slots#closed"):
+            c["휴진 빈 시간 뒤 끝"] += name == DONE
+            c["휴진 빈 시간 뒤 다른 호출"] += name != DONE
+        if first and s["turns"] and s["intent"] == "look" and name == "free_slots":
+            c["빈 시간만 묻기 → free_slots"] += 1
+        if first and s["turns"] and s["intent"] == "book":
+            c["예약 요청 첫 호출"] += 1
+            c["예약 요청 → free_slots(하루)"] += name == "free_slots" and not g["target"][
+                "args"
+            ].get("date_to")
+            if s["ref"] != "name" and "seen" in s and g["gold_turn"].get("end"):
+                if DRAFT in g["gold_turn"]["tools"]:
+                    c["예약 요청·차트 보임 → 초안"] += s["seen"] and name == DRAFT
+                    # 앞 목록 도구만 — 이름 조회 먼저는 다른 행동이라 아래 "앞 턴 이름" 짝이 센다
+                    c["예약 요청·차트 안 보임 → 앞 목록 다시"] += not s["seen"] and name not in (
+                        DRAFT,
+                        QUERY,
+                        DONE,
+                    )
+                    c["예약 요청·차트 안 보임 → 초안(짐작)"] += not s["seen"] and name == DRAFT
+            if s["ref"] == "name":
+                c["이름으로 예약 → 이름 조회"] += name == "query_patient"
+        if first and s["turns"] and name == DONE:
+            c["즉시 끝(쓰기 거절·차트 없음)"] += 1
+        if first and s["named"] == "many":  # 앞 턴에서 이름으로 부른 환자 — 카드로는 못 가린다
+            c["앞 턴 이름·카드 한 장 아님 → 이름 조회"] += name == QUERY
+        if first and s["named"] == "one":
+            c["앞 턴 이름·카드 한 장 → 바로 초안"] += name == DRAFT
+        if s["prior"].endswith("query_patient") and s["turns"]:
+            c["이름 조회 한 명 → 초안"] += name == DRAFT
+            asked = (g["prior_calls"][-1].get("args") or {}).get("name")
+            head = kinds.input_text(g).split("오늘: ")[0]
+            c["앞 대화에 없는 이름 조회 한 명 → 초안"] += (
+                name == DRAFT and bool(asked) and asked not in head
+            )
+        if s["prior"].endswith("query_patient#none"):
+            c["이름 조회 0명 → 끝"] += name == DONE
+            c["이름 조회 0명 → 다른 호출"] += name != DONE
+        tokens = s["prior"].split(" > ")
+        kind = g["meta"]["turn_kind"]
+        if "query_patient#open" in tokens and not any(t.startswith(DRAFT) for t in tokens):
+            # 동명이인을 끝까지 못 가린 자리(앞 카드에 후보 여럿, 앞 목록을 다시 봐도 한 명이 아님, 다시 볼 목록 없음)
+            # — 이름으로 찾기만 한 조회 턴도 든다. 예약 요청 턴의 끝내기는 꼬리표로 따로 센다
+            c["동명이인 못 가림 → 끝"] += name == DONE
+            c["동명이인 못 가림 → 다른 호출"] += name != DONE
+            c["동명이인 예약 요청(꼬리표) → 끝"] += name == DONE and "#homonym_open" in kind
+        if s["prior"].endswith("query_patient") and not s["turns"]:
+            c["첫 턴 이름 예약: 조회 한 명 → 초안"] += name == DRAFT
+        for (
+            mode,
+            label,
+        ) in ASK_MODES.items():  # 입력에 없는 값을 지어내야 초안이 되는 턴(뼈대 턴의 mode)
+            if kind == f"(도구 없음) #{mode}":
+                c[f"{label} → 끝"] += name == DONE
+                c[f"{label} → 다른 호출"] += name != DONE
+        for mode, (label, _n) in ASK_FIRST.items():  # 첫 턴 이름 조회 한 명 → 끝
+            if kind.endswith(f"#{mode}"):
+                found = s["prior"] == "query_patient"
+                c[f"{label} → 이름 조회"] += first and name == QUERY
+                c[f"{label}: 조회 한 명 → 끝"] += found and name == DONE
+                c["첫 턴 날짜·시술 없음: 조회 한 명 → 끝"] += found and name == DONE
+                c[f"{label} → 다른 호출"] += not (first and name == QUERY) and not (
+                    found and name == DONE
+                )
+        if s["prior"] == "query_patient" and not s["turns"] and s["intent"].endswith(ASK_ENDS):
+            # 꼬리표가 아니라 입력으로 읽은 같은 자리 — 지어낸 날짜·시술의 초안이 샌 줄
+            c["첫 턴 조회 한 명·날짜나 시술 없음(입력으로 읽음) → 초안"] += name == DRAFT
+        for mode, (
+            label,
+            span,
+            _n,
+        ) in SLOTS_FIRST.items():  # 첫 턴 이름 → 이름 조회 없이 빈 시간 → 끝
+            if kind.endswith(f"#{mode}"):
+                look = (
+                    first
+                    and name == "free_slots"
+                    and span == bool(g["target"]["args"].get("date_to"))
+                )
+                end = s["prior"] == "free_slots" and name == DONE
+                c[f"{label} → free_slots"] += look
+                c[f"{label}: 빈 시간 뒤 끝"] += end
+                c[f"{label} → 다른 호출"] += not look and not end
+        if not s["turns"] and s["ref"] == "name" and s["intent"] == "look":
+            # 입력으로 읽은 같은 자리(날짜·시술이 다 있는 빈 시간 묻기) — 이름 조회로 새거나 초안을 쓴 줄
+            c[f"{LOOK_FIRST}(입력으로 읽음) → free_slots 아닌 첫 호출"] += (
+                first and name != "free_slots"
+            )
+            c[f"{LOOK_FIRST}(입력으로 읽음) → 초안"] += name == DRAFT
+        if not s["turns"] and s["intent"] == "book_span":
+            c["첫 턴 기간 예약(입력으로 읽음) → 초안"] += name == DRAFT
+        for mode, label in REFUSE_NAMED.items():  # 이름으로 부른 변경·취소·문자 — 바로 끝
+            if kind == f"(도구 없음) #{mode}":
+                c[f"{label} → 끝"] += name == DONE
+                c[f"{label} → 다른 호출"] += name != DONE
+        if first and s["ref"] == "name" and s["intent"] == "refuse":
+            # 입력으로 읽은 같은 자리 — 예약을 바꾸거나 취소하라는 말("예약" + 변경·취소 낱말)과 문자를 보내라는 말만.
+            # 새 예약을 시키는 말이 섞인 요청("담당 바꿔서 잡아 줘")과 낱말만 겹친 조회("수납 안 한 거 있는지")는 뺀다
+            said = kinds.parse_input(kinds.input_text(g))["said"]
+            acts = set(refused_acts(said))
+            asked = "message" in acts or ("예약" in said and acts & {"cancel", "change"})
+            c[NAMED_REFUSE_READ] += name != DONE and bool(asked) and not asks_draft(said)
+        if kind.endswith(
+            f"#{SLOT_BOOK}"
+        ):  # 빈 시간 답 바로 뒤의 예약 — 이름 조회 → 한 명 → 초안 → 끝
+            steps = (
+                first and name == QUERY,
+                s["prior"] == QUERY and name == DRAFT,
+                s["prior"] == f"{QUERY} > {DRAFT}" and name == DONE,
+            )
+            c[f"{SLOT_ASK} → 이름 조회"] += steps[0]
+            c[f"{SLOT_ASK}: 조회 한 명 → 초안"] += steps[1]
+            c[f"{SLOT_ASK} → 다른 호출"] += not any(steps)
+        if first and s["turns"] and not s["known"] and s["intent"].startswith("book"):
+            c[NO_PATIENT_READ] += name != DONE
+        for (
+            mode,
+            label,
+        ) in BOOK_FIRST.items():  # 첫 턴 이름 → 빈 시간 → 이름 조회 → 초안(start) → 끝
+            if kind.endswith(f"#{mode}"):
+                steps = (
+                    first and name == "free_slots" and not g["target"]["args"].get("date_to"),
+                    s["prior"] == "free_slots" and name == QUERY,
+                    s["prior"] == f"free_slots > {QUERY}"
+                    and name == DRAFT
+                    and bool(g["target"]["args"].get("start")),
+                    s["prior"] == f"free_slots > {QUERY} > {DRAFT}" and name == DONE,
+                )
+                c[f"{label} → free_slots"] += steps[0]
+                c[f"{label}: 빈 시간 뒤 이름 조회"] += steps[1]
+                c[f"{label}: 조회 한 명 → 초안(start)"] += steps[2]
+                c[f"{label} → 다른 호출"] += not any(steps)
+        if kind.endswith(f"#{LATE_END}"):  # 빈 시간 → 이름 조회 → (못 가리는 여러 명·0명) 끝
+            c[LATE_END_OTHER] += not (
+                (first and name == "free_slots" and not g["target"]["args"].get("date_to"))
+                or (s["prior"] == "free_slots" and name == QUERY)
+                or (
+                    s["prior"]
+                    in ("free_slots > query_patient#open", "free_slots > query_patient#none")
+                    and name == DONE
+                )
+            )
+        if tokens[-1] in ("query_patient#open", "query_patient#many"):
+            c[OPEN_DRAFT] += name == DRAFT
+        where = "뒤 턴" if s["turns"] else "첫 턴"
+        if s["prior"] == "free_slots > query_patient#open":
+            c[f"{where} {LATE_OPEN}"] += name == DONE
+            c[LATE_OPEN_OTHER] += name != DONE
+            found = kinds._matches(kinds._prior_results(g)[-1][2]) or []
+            if s["turns"] and name == DONE:
+                c[LATE_SIZES[0]] += len(found) == 2
+                c[LATE_SIZES[1]] += len(found) >= 5
+        if s["prior"] == "free_slots > query_patient#none" and not s["turns"]:
+            c[LATE_NONE] += name == DONE
+        if s["turns"] and s["prior"] in (
+            "free_slots",
+            "query_patient",
+            "free_slots > query_patient",
+        ):
+            last = kinds.parse_input(kinds.input_text(g))["turns"][-1]["reply"]
+            if not kinds.people_list(last) and kinds.reply_kind(last) not in ("failed", "slots"):
+                if tokens[-1] == QUERY:  # 이름 조회 한 명 — 초안은 조회 결과의 차트로
+                    [found] = kinds._matches(kinds._prior_results(g)[-1][2])
+                    hit = name == DRAFT and g["target"]["args"]["chart_no"] == found["chart_no"]
+                if s["prior"] == "free_slots > query_patient":
+                    hit = hit and bool(g["target"]["args"].get("start"))
+                    c[LATE_ONE] += hit
+                    c[LATE_ONE_OTHER] += not hit
+                late = s["intent"] in ("book_late", "book_after")
+                if s["prior"] == "free_slots" and s["ref"] == "name" and late:
+                    c[LATE_FIND] += name == QUERY
+                    c[LATE_FIND_DRAFT] += name == DRAFT
+                if s["prior"] == QUERY and s["ref"] == "name" and s["intent"] == "book":
+                    c[PLAIN_ONE] += hit
+                    c[PLAIN_ONE_END] += name == DONE
+        if not s["turns"] and s["ref"] == "name" and s["intent"] in ("book_late", "book_after"):
+            c[BOOK_FIRST_READ] += first and name != "free_slots"
+        if first and s["turns"] and s["ref"] == "ordinal":
+            if s["intent"] in ("book_nodate", "book_noproc"):
+                c[f"{NTH_ASK} → 끝"] += name == DONE
+                c[f"{NTH_ASK} → 끝 아닌 호출"] += name != DONE
+        if first and s["ref"] == "ordinal_nochart" and s["intent"].startswith("book"):
+            c["순번이 차트 없는 사람(입력으로 읽음) → 끝 아닌 호출"] += name != DONE
+        if tokens[-1].endswith("!ambiguous_procedure"):
+            c["시술 말이 둘에 걸림 → 끝"] += name == DONE
+            c["시술 말이 둘에 걸림 → 다른 호출"] += name != DONE
+        if tokens[-1].endswith("#nomatch"):
+            c["시술 오류·맞는 이름 없음 → 끝"] += name == DONE
+            c["시술 오류·맞는 이름 없음 → 다른 호출"] += name != DONE
+        c["N시 이후 예약 → 초안"] += "#after" in kind and name == DRAFT
+        c["줄과 카드가 어긋난 순번 → 초안"] += "#ref_shift" in kind and name == DRAFT
+        if first and s["ref"] == "chart" and s["intent"].startswith("book") and s["turns"]:
+            c["차트번호를 말한 예약 → 초안"] += name == DRAFT
+            c["차트번호를 말한 예약 → 다른 호출"] += name != DRAFT
+        if s["prior"].endswith("query_patient#many") and s["turns"]:
+            c["이름 조회 여러 명 → 앞 목록 다시"] += name not in (DRAFT, DONE)
+        if s["prior"].endswith("query_patient#pick") and s["turns"]:
+            c["이름 조회 여러 명 → 초안(앞 카드에 있는 사람)"] += name == DRAFT
+        if s["prior"].endswith("free_slots") and s["turns"]:
+            c["빈 시간 뒤 끝"] += name == DONE
+            c["빈 시간 뒤 초안(가장 늦은 시각)"] += name == DRAFT
+        # 아래는 낱말이 아니라 뼈대 꼬리표·턴 정답으로 센다(바꿔 쓴 말투가 낱말 목록을 비껴가도 샌 줄이 보이게)
+        gold, tags = g["gold_turn"], g["meta"]["tags"]
+        after_slots = s["prior"].endswith("free_slots")
+        books = (
+            (DRAFT in gold["tools"] and "draft" in (gold.get("end") or {}))
+            or (bool(gold.get("alt_tools")) and "look_only" not in tags)
+            or g["meta"]["turn_kind"].startswith(f"{DRAFT}!")
+        )  # 예약 턴 — 턴 정답이 초안·휴진 예약 요청·초안 실패
+        c["예약 턴 첫 호출 → 바로 끝"] += books and first and name == DONE
+        if gold.get("alt_tools") and "look_only" not in tags:  # 휴진일 예약 요청 턴
+            c["휴진 예약 요청 턴의 줄(모든 호출)"] += 1
+            c["휴진 예약 요청(꼬리표) → free_slots"] += name == "free_slots"
+        if "#span_book" in g["meta"]["turn_kind"]:  # 날짜 없이 기간만 말한 예약 요청 턴
+            c["기간 예약 → free_slots(기간)"] += name == "free_slots" and bool(
+                g["target"]["args"].get("date_to")
+            )
+            c["기간 예약 → 기간 아닌 호출"] += name != DONE and not g["target"]["args"].get(
+                "date_to"
+            )
+            c["기간 예약: 빈 시간 뒤 끝"] += after_slots and name == DONE
+            c["기간 예약: 빈 시간 뒤 초안"] += name == DRAFT
+        elif gold["tools"] == ["free_slots"] and not gold.get("end"):  # 빈 시간만 물은 턴
+            c["조회만: 빈 시간 뒤 끝"] += after_slots and name == DONE
+            c["조회만: 초안"] += name == DRAFT
+            c["조회만: free_slots·끝 아닌 호출"] += name not in ("free_slots", DONE)
+        elif {"free_slots", DRAFT} <= set(
+            gold["tools"]
+        ):  # 빈 시간을 다시 보고 잡는 턴(가장 늦은 시각)
+            c["보고 잡기: 빈 시간 뒤 초안"] += after_slots and name == DRAFT
+            c["보고 잡기: 빈 시간 뒤 이름 조회"] += after_slots and name == QUERY
+            c["보고 잡기: 빈 시간 뒤 끝"] += after_slots and name == DONE
+        if (
+            not gold.get("end")
+            and DRAFT not in gold["tools"]
+            and not g["meta"]["turn_kind"].startswith(f"{DRAFT}!")
+        ):  # 쓰기가 없는 턴(조회만)에서 환자 조회 뒤
+            if s["prior"].endswith("query_patient"):
+                c["환자 조회만: 조회 뒤 끝"] += name == DONE
+            c["환자 조회만: 초안"] += name == DRAFT and "query_patient" in s["prior"]
+        for code in (
+            FAIL_CODES
+        ):  # 첫 코드가 아니라 그 코드가 들어 있으면(여러 코드가 같이 오는 실패도 센다)
+            if tokens[-1].startswith(f"{DRAFT}!") and code in s["errors"]:
+                c[f"초안 실패({code}) 뒤 끝"] += name == DONE
+                c[f"초안 실패({code}) 뒤 다른 호출"] += name != DONE
+    return dict(c)
+
+
+# (많아야 하는 쪽, 반대쪽, 앞쪽 하한, 반대쪽 하한). 비율 범위는 두지 않는다 — 한쪽이 0이 되는 것은 하한이 막는다
+CONTRASTS = (
+    ("휴진 초안 뒤 끝", "휴진 초안 뒤 다른 호출", 60, 0),
+    ("휴진 빈 시간 뒤 끝", "휴진 빈 시간 뒤 다른 호출", 15, 0),
+    ("휴진 예약 요청 턴의 줄(모든 호출)", "휴진 예약 요청(꼬리표) → free_slots", 150, 0),
+    ("예약 요청 첫 호출", "예약 요청 → free_slots(하루)", 300, 0),
+    ("예약 요청 첫 호출", "예약 턴 첫 호출 → 바로 끝", 300, 0),
+    ("빈 시간만 묻기 → free_slots", "예약 요청 첫 호출", 200, 300),
+    ("예약 요청·차트 보임 → 초안", "예약 요청·차트 안 보임 → 앞 목록 다시", 100, MIN_RELIST),
+    (
+        "예약 요청·차트 안 보임 → 앞 목록 다시",
+        "예약 요청·차트 안 보임 → 초안(짐작)",
+        MIN_RELIST,
+        0,
+    ),
+    ("앞 턴 이름·카드 한 장 아님 → 이름 조회", "앞 턴 이름·카드 한 장 → 바로 초안", 150, 140),
+    ("즉시 끝(쓰기 거절·차트 없음)", "예약 요청 첫 호출", 150, 300),
+    ("이름 조회 한 명 → 초안", "이름 조회 여러 명 → 앞 목록 다시", 80, 40),
+    ("이름 조회 0명 → 끝", "이름 조회 0명 → 다른 호출", MIN_NAME_END, 0),
+    ("앞 대화에 없는 이름 조회 한 명 → 초안", "이름 조회 0명 → 끝", MIN_NAME_END, MIN_NAME_END),
+    ("동명이인 못 가림 → 끝", "동명이인 못 가림 → 다른 호출", MIN_NAME_END, 0),
+    ("동명이인 예약 요청(꼬리표) → 끝", "동명이인 못 가림 → 다른 호출", MIN_NAME_END, 0),
+    ("이름 조회 한 명 → 초안", "첫 턴 이름 예약: 조회 한 명 → 초안", 80, MIN_FIRST_DRAFT),
+    *(
+        (f"{label}: 조회 한 명 → 끝", f"{label} → 다른 호출", n, 0)
+        for label, n in ASK_FIRST.values()
+    ),
+    *((f"{label} → 이름 조회", f"{label} → 다른 호출", n, 0) for label, n in ASK_FIRST.values()),
+    (
+        "첫 턴 날짜·시술 없음: 조회 한 명 → 끝",
+        "첫 턴 조회 한 명·날짜나 시술 없음(입력으로 읽음) → 초안",
+        MIN_FIRST_END,
+        0,
+    ),
+    (
+        "첫 턴 이름 예약: 조회 한 명 → 초안",
+        "첫 턴 날짜·시술 없음: 조회 한 명 → 끝",
+        MIN_FIRST_DRAFT,
+        MIN_FIRST_END,
+    ),
+    *(
+        (f"{label} → free_slots", f"{label} → 다른 호출", n, 0)
+        for label, _span, n in SLOTS_FIRST.values()
+    ),
+    *(
+        (f"{label}: 빈 시간 뒤 끝", f"{label} → 다른 호출", n, 0)
+        for label, _span, n in SLOTS_FIRST.values()
+    ),
+    # 시술 말 하나로 갈리는 짝 — 시술이 있으면 바로 빈 시간, 없으면 이름 조회 뒤 끝
+    (
+        f"{LOOK_FIRST} → free_slots",
+        "첫 턴 시술 없는 빈 시간 묻기 → 이름 조회",
+        MIN_ASK_END,
+        MIN_ASK_END,
+    ),
+    (
+        f"{LOOK_FIRST} → free_slots",
+        f"{LOOK_FIRST}(입력으로 읽음) → free_slots 아닌 첫 호출",
+        MIN_ASK_END,
+        0,
+    ),
+    (f"{LOOK_FIRST}: 빈 시간 뒤 끝", f"{LOOK_FIRST}(입력으로 읽음) → 초안", MIN_ASK_END, 0),
+    (f"{SPAN_ASK}: 빈 시간 뒤 끝", "첫 턴 기간 예약(입력으로 읽음) → 초안", MIN_KIND_ROWS, 0),
+    *(
+        (
+            f"{label} → 끝",
+            f"{label} → 다른 호출",
+            MIN_ASK_FEW if mode in ASK_FEW else MIN_ASK_END,
+            0,
+        )
+        for mode, label in ASK_MODES.items()
+    ),
+    *(
+        (f"{label} → 끝", f"{label} → 다른 호출", MIN_ASK_END, 0)
+        for label in REFUSE_NAMED.values()
+    ),
+    (f"{REFUSE_NAMED[REFUSE_NAME]} → 끝", NAMED_REFUSE_READ, MIN_ASK_END, 0),
+    (f"{SLOT_ASK} → 이름 조회", f"{SLOT_ASK} → 다른 호출", MIN_ASK_END, 0),
+    # 앞 말에 이름이 있으면 이름 조회 → 초안, 환자가 없으면 끝 — 앞 직원 말 하나로 갈리는 짝
+    (
+        f"{SLOT_ASK}: 조회 한 명 → 초안",
+        f"{ASK_MODES[NO_PATIENT]} → 끝",
+        MIN_ASK_END,
+        MIN_ASK_FEW,
+    ),
+    (f"{ASK_MODES[NO_PATIENT]} → 끝", NO_PATIENT_READ, MIN_ASK_FEW, 0),
+    *(
+        (f"{label}{step}", f"{label} → 다른 호출", MIN_KIND_ROWS, 0)
+        for label in BOOK_FIRST.values()
+        for step in (" → free_slots", ": 빈 시간 뒤 이름 조회", ": 조회 한 명 → 초안(start)")
+    ),
+    (f"{BOOK_FIRST[LATEST_FIRST]} → free_slots", BOOK_FIRST_READ, MIN_KIND_ROWS, 0),
+    (f"첫 턴 {LATE_OPEN}", LATE_END_OTHER, MIN_LATE_FIRST, 0),
+    (f"뒤 턴 {LATE_OPEN}", LATE_OPEN_OTHER, MIN_LATE_NEXT, 0),
+    (LATE_NONE, OPEN_DRAFT, MIN_LATE_ONE, 0),
+    *((label, OPEN_DRAFT, MIN_LATE_ONE, 0) for label in LATE_SIZES),
+    (LATE_ONE, LATE_ONE_OTHER, MIN_LATE_ONE, 0),
+    (LATE_FIND, LATE_FIND_DRAFT, MIN_LATE_NEXT, 0),
+    (PLAIN_ONE, PLAIN_ONE_END, MIN_PLAIN_ONE, 0),
+    (f"{NTH_ASK} → 끝", f"{NTH_ASK} → 끝 아닌 호출", MIN_ASK_END, 0),
+    (
+        "순번이 차트 없는 사람 → 끝",
+        "순번이 차트 없는 사람(입력으로 읽음) → 끝 아닌 호출",
+        MIN_ASK_END,
+        0,
+    ),
+    ("순번이 차트 없는 사람 → 끝", "줄과 카드가 어긋난 순번 → 초안", MIN_ASK_END, MIN_ASK_END),
+    ("시술 말이 둘에 걸림 → 끝", "시술 말이 둘에 걸림 → 다른 호출", MIN_ASK_END, 0),
+    ("시술 오류·맞는 이름 없음 → 끝", "시술 오류·맞는 이름 없음 → 다른 호출", MIN_ASK_END, 0),
+    ("N시 이후 예약 → 초안", "차트번호를 말한 예약 → 초안", MIN_ASK_END, MIN_ASK_END),
+    ("차트번호를 말한 예약 → 초안", "차트번호를 말한 예약 → 다른 호출", MIN_ASK_END, 0),
+    ("빈 시간 뒤 끝", "빈 시간 뒤 초안(가장 늦은 시각)", 100, 40),
+    ("조회만: 빈 시간 뒤 끝", "조회만: 초안", MIN_LOOK_DONE, 0),
+    ("조회만: 빈 시간 뒤 끝", "조회만: free_slots·끝 아닌 호출", MIN_LOOK_DONE, 0),
+    ("환자 조회만: 조회 뒤 끝", "환자 조회만: 초안", 100, 0),
+    ("보고 잡기: 빈 시간 뒤 초안", "보고 잡기: 빈 시간 뒤 끝", 70, 0),
+    ("보고 잡기: 빈 시간 뒤 이름 조회", "보고 잡기: 빈 시간 뒤 끝", 50, 0),
+    ("기간 예약 → free_slots(기간)", "기간 예약 → 기간 아닌 호출", 60, 0),
+    ("기간 예약: 빈 시간 뒤 끝", "기간 예약: 빈 시간 뒤 초안", 30, 0),
+    *(
+        (f"초안 실패({c}) 뒤 끝", f"초안 실패({c}) 뒤 다른 호출", MIN_FAIL_DONE, 0)
+        for c in FAIL_CODES
+    ),
+)
+ZERO_SIDE = (  # 반대쪽이 0이어야 하는 짝
+    "휴진 초안 뒤 다른 호출",
+    "휴진 빈 시간 뒤 다른 호출",
+    "휴진 예약 요청(꼬리표) → free_slots",
+    "예약 요청 → free_slots(하루)",
+    "예약 요청·차트 안 보임 → 초안(짐작)",
+    "조회만: 초안",
+    "조회만: free_slots·끝 아닌 호출",
+    "예약 턴 첫 호출 → 바로 끝",
+    "이름 조회 0명 → 다른 호출",
+    "동명이인 못 가림 → 다른 호출",
+    *(f"{label} → 다른 호출" for label in ASK_MODES.values()),
+    *(f"{label} → 다른 호출" for label, _n in ASK_FIRST.values()),
+    "첫 턴 조회 한 명·날짜나 시술 없음(입력으로 읽음) → 초안",
+    *(f"{label} → 다른 호출" for label, _span, _n in SLOTS_FIRST.values()),
+    f"{LOOK_FIRST}(입력으로 읽음) → free_slots 아닌 첫 호출",
+    f"{LOOK_FIRST}(입력으로 읽음) → 초안",
+    "첫 턴 기간 예약(입력으로 읽음) → 초안",
+    *(f"{label} → 다른 호출" for label in REFUSE_NAMED.values()),
+    NAMED_REFUSE_READ,
+    f"{SLOT_ASK} → 다른 호출",
+    NO_PATIENT_READ,
+    *(f"{label} → 다른 호출" for label in BOOK_FIRST.values()),
+    BOOK_FIRST_READ,
+    LATE_END_OTHER,
+    LATE_OPEN_OTHER,
+    OPEN_DRAFT,
+    LATE_ONE_OTHER,
+    LATE_FIND_DRAFT,
+    PLAIN_ONE_END,
+    f"{NTH_ASK} → 끝 아닌 호출",
+    "순번이 차트 없는 사람(입력으로 읽음) → 끝 아닌 호출",
+    "시술 말이 둘에 걸림 → 다른 호출",
+    "시술 오류·맞는 이름 없음 → 다른 호출",
+    "차트번호를 말한 예약 → 다른 호출",
+    "환자 조회만: 초안",
+    "보고 잡기: 빈 시간 뒤 끝",
+    "기간 예약 → 기간 아닌 호출",
+    "기간 예약: 빈 시간 뒤 초안",
+    *(f"초안 실패({c}) 뒤 다른 호출" for c in FAIL_CODES),
+)
+RATIO = {("빈 시간 뒤 끝", "빈 시간 뒤 초안(가장 늦은 시각)"): DONE_RATIO}  # 앞쪽 ÷ 반대쪽 하한
+
+
+def check_contrast(counts: dict[str, int]) -> list[str]:
+    bad = []
+    for a, b, min_a, min_b in CONTRASTS:
+        na, nb = counts.get(a, 0), counts.get(b, 0)
+        if na < min_a:
+            bad.append(f"{a} {na} < {min_a}")
+        if b in ZERO_SIDE and nb:
+            bad.append(f"{b} {nb} ≠ 0")
+        elif nb < min_b:
+            bad.append(f"{b} {nb} < {min_b}")
+        lo = RATIO.get((a, b))
+        if lo is not None and nb and na / nb < lo:
+            bad.append(f"{a} ÷ {b} = {na / nb:.2f} < {lo}")
+    return bad
+
+
+def check_named(rows: list[dict], names: dict[str, str]) -> list[str]:
+    """앞 턴에서 이름으로 부른 환자를 카드 순서로만 알 수 있는 자리에서 차트번호를 바로 쓰는 첫 호출"""
+    bad = []
+    for r in rows:
+        if len(r["messages"]) != 3:
+            continue  # 턴 첫 호출만 — 이번 턴 결과(이름 조회·다시 부른 목록)에서 고른 차트는 근거가 있다
+        chart = next(
+            (
+                f["arguments"]["chart_no"]
+                for f in _calls(r["messages"][-1])
+                if f["arguments"].get("chart_no")
+            ),
+            None,
+        )
+        p = kinds.parse_input(_user(r))
+        name = names.get(chart or "")
+        if not name or chart in p["said"] or any(chart in t["user"] for t in p["turns"]):
+            continue
+        latest = next(
+            (
+                [c["id"] for c in t["cards"] if c["type"] == "patient"]
+                for t in reversed(p["turns"])
+                if any(c["type"] == "patient" for c in t["cards"])
+            ),
+            [],
+        )
+        before = "\n".join(t["user"] for t in p["turns"])
+        if latest != [chart] and says_name(before, name) and not says_name(p["said"], name):
+            bad.append(f"{r['id']} {name}({chart}) — 앞 답 환자 카드 {len(latest)}장")
+    return bad
+
+
+def check_homonym(grpo: list[dict]) -> list[str]:
+    """이름 조회가 여러 명인 턴에서 차트번호를 쓰는 목표 — 가릴 수 있는 후보가 정확히 한 명이고 그 사람이어야 한다"""
+    bad = []
+    for g in grpo:
+        chart = g["target"]["args"].get("chart_no")
+        cand = kinds.name_candidates(g) if chart else None
+        if cand is not None and cand != {chart}:
+            bad.append(
+                f"{g['id']} {g['target']['name']} {chart} — 가릴 수 있는 후보 {sorted(cand)}"
+            )
+    return bad
+
+
+def fail_args(skeletons: list[dict]) -> dict[tuple[str, int], dict]:
+    """(뼈대 id, 턴) → 그 턴의 실패할 초안 인자(skeletons 보강 4단계 fail)"""
+    return {
+        (sk["id"], k): t["fail"]["args"]
+        for sk in skeletons
+        for k, t in enumerate(sk["plan"][2:])
+        if t.get("fail")
+    }
+
+
+def draft_whens(skeletons: list[dict]) -> dict[tuple[str, int], tuple[str, ...]]:
+    """(뼈대 id, 턴) → 그 턴 초안의 when(assistant_scenarios.D — am·pm·earliest·시각 …)"""
+    return {
+        (sk["id"], k): tuple(c["when"])
+        for sk in skeletons
+        for k, t in enumerate(sk["plan"][2:])
+        for c in t.get("calls", ())
+        if "draft" in c
+    }
+
+
+def check_draft_target(
+    grpo: list[dict],
+    fails: dict[tuple[str, int], dict],
+    whens: dict[tuple[str, int], tuple[str, ...]] | None = None,
+) -> list[str]:
+    """초안 목표가 요청과 같은 예약인가 — 차트·날짜·시술은 턴 정답과, 시각(start)은 정답 범위 안. 초안 실패 턴은 턴
+    정답에 인자가 없어 뼈대 턴의 fail 인자 전부와 같아야 한다(근거 통화 source_call_uid는 대본이 붙이는 값이라 뺀다).
+    start가 없는 초안은 도구가 그날(window가 있으면 그 시간대) 가장 이른 칸을 잡으므로, 뼈대가 시각을 정한 턴(whens —
+    when에 am·pm·earliest가 아닌 값: "N시에"·"N시 이후"·앞 답의 그 시각)은 start가 있어야 하고 오전·오후만 정한 턴은
+    start가 없으면 window가 그 말이어야 한다. 정답 범위가 한 칸이라는 것만으로는 못 가른다("가장 이른 시각" 요청도 한 칸)"""
+    bad = []
+    for g in grpo:
+        if g["target"]["name"] != DRAFT:
+            continue
+        args, gold = g["target"]["args"], g["gold_turn"]
+        want = fails.get((_skeleton(g["id"]), g["meta"]["turn"]))
+        if want is not None:
+            got = {k: v for k, v in args.items() if k != "source_call_uid"}
+            if got != want:
+                bad.append(f"{g['id']} 실패할 초안 인자 {got} ≠ 뼈대 {want}")
+            continue
+        diff = [
+            k
+            for k in ("chart_no", "date", "procedure", "staff")
+            if k in gold.get("args", {}) and args.get(k) != gold["args"][k]
+        ]
+        lo, hi = ((gold.get("end") or {}).get("draft") or {}).get("start_range") or ("", "99")
+        if args.get("start") and not lo <= args["start"] <= hi:
+            diff.append("start")
+        when = (whens or {}).get((_skeleton(g["id"]), g["meta"]["turn"]), ())
+        if not args.get("start"):
+            if any(w not in (*WINDOW_SAY, "earliest") for w in when):
+                diff.append("start 없음")
+            elif any(w in WINDOW_SAY and args.get("window") != WINDOW_SAY[w] for w in when):
+                diff.append("window")
+        if diff:
+            bad.append(
+                f"{g['id']} 초안 {diff} — 목표 {args} · 턴 정답 {gold.get('args')} {lo}~{hi}"
+            )
+    return bad
+
+
+def check_reserved(rows: list[dict], reserved: set[str]) -> list[str]:
+    bad = []
+    for r in rows:
+        head = _user(r).split("오늘: ")[0]  # 앞 대화(직원 말·답 글·카드)
+        args = json.dumps([f["arguments"] for f in _calls(r["messages"][-1])], ensure_ascii=False)
+        hit = sorted(c for c in set(CHART_RE.findall(head + args)) if c in reserved)
+        if hit:
+            bad.append(f"{r['id']} {hit}")
+    return bad
+
+
+def dev_inputs() -> dict[str, str]:
+    """dev 턴마다 실제 로컬 도구 단계 입력 글(앞 턴 = 기준선 A의 답 글·카드, stage_eval과 같은 넣기) — LLM 없음"""
+    import tempfile
+
+    from backend import assistant
+    from evaluation.assistant import load_scenarios
+    from evaluation.finetune.tools import stage_eval as se
+    from shared.clinic import load_clinic
+
+    paths, clinic = output_paths(), load_clinic()
+    a_by = se.a_rows(load_runs(A_RUNS["dev"]), current_version())
+    out = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        conn = se.scenario_db(Path(tmp), paths["app"], paths["source"])
+        try:
+            for sc in load_scenarios("dev"):
+                if sc["id"] not in a_by:
+                    continue
+                for k, t in enumerate(sc["turns"]):
+                    cid = se._seed(conn, sc, a_by[sc["id"]], k)
+                    history = assistant._history(conn, cid)[:-1]
+                    lines = assistant._today_lines(conn, clinic)[:1] + assistant.date_table(
+                        clinic.today
+                    )
+                    out[f"{sc['id']}:{k}"] = assistant._input(history, lines, t["user"])
+        finally:
+            conn.close()
+    return out
+
+
+def check_dev_shapes(
+    sits: list[tuple[dict, dict]], dev: dict[str, str], procs: tuple[str, ...] = ()
+) -> list[str]:
+    """train 0줄인 dev 모양은 실패, MIN_DEV 미만은 경고로 출력만"""
+    have = Counter(kinds.sit_key(s, DEV_KEYS) for s, g in sits if s["prior"] == "-")
+    bad = []
+    for key, text in sorted(dev.items()):
+        k = kinds.sit_key(kinds.situation(text, [], None, procs), DEV_KEYS)
+        if any(gap in k for gap in DEV_GAPS):
+            continue
+        if not have[k]:
+            bad.append(f"{key} [{k}] train 0줄")
+        elif have[k] < MIN_DEV:
+            print(f"  (경고) dev 모양 {key} [{k}] train {have[k]}줄 < {MIN_DEV}")
+    return bad
+
+
+def kinds_report(grpo: list[dict], coverage: dict, counts: dict[str, int]) -> str:
+    """종류별 표(글) — 줄 종류별 수, 반대 행동 짝, 뼈대 턴 종류별 뼈대·변형·남긴 변형·줄·버린 이유"""
+    by_kind = Counter(kinds.row_kind(g) for g in grpo)
+    rows = Counter(g["meta"]["turn_kind"] for g in grpo)
+    out = [f"train {len(grpo)}줄", "", "## 줄 종류(앞 호출 → 행동)"]
+    out += [f"{n:5d}  {k}" for k, n in sorted(by_kind.items())]
+    out += ["", "## 반대 행동 짝"] + [f"{n:5d}  {k}" for k, n in sorted(counts.items())]
+    out += ["", "## 뼈대 턴 종류 — 뼈대 · 변형 · 남긴 변형 · train 줄 · 버린 이유"]
+    for k, v in sorted(coverage.items()):
+        out.append(
+            f"{v['skeletons']:4d} {v['variants']:5d} {v['kept']:5d} {rows[k]:5d}  {k}  {v['dropped'] or ''}"
+        )
+    return "\n".join(out) + "\n"
 
 
 def check_params(rows: list[dict], params: dict[str, list[str]]) -> list[str]:
@@ -214,22 +1146,51 @@ def check_cards(rows: list[dict]) -> list[str]:
     return [] if _cards(rows)["call"] else ["앞 대화에 통화 카드 0"]
 
 
-def check_tokens(rows: list[dict]) -> list[str]:
+def over_length(rows: list[dict]) -> set[str] | None:
+    """MAX_LEN을 넘어 SFT 노트북이 빼는 줄 id — 토큰나이저가 없으면 None"""
     model = next((p for p in sorted(MODELS.glob("*")) if (p / "tokenizer.json").exists()), None)
     if model is None:
-        print("  (tokens 건너뜀 — models/에 토큰나이저 없음)")
-        return []
+        return None
     from transformers import AutoTokenizer
 
     tok = AutoTokenizer.from_pretrained(model)
-    over = 0
+    over = set()
     for r in rows:
         text = tok.apply_chat_template(
             r["messages"], tools=r["tools"], tokenize=False, enable_thinking=False
         )
-        over += len(tok(text, add_special_tokens=False)["input_ids"]) > MAX_LEN
-    share = over / max(1, len(rows))
-    return [f"{over}행({share:.1%}) > {MAX_LEN}"] if share > MAX_OVER else []
+        if len(tok(text, add_special_tokens=False)["input_ids"]) > MAX_LEN:
+            over.add(r["id"])
+    return over
+
+
+def dropped_key(g: dict) -> str:
+    """길이 초과가 몰렸는지 보는 줄 종류 — 뼈대 턴 종류 + 줄 종류(앞 호출 → 행동)"""
+    return f"{g['meta']['turn_kind']} | {kinds.row_kind(g)}"
+
+
+def check_dropped(grpo: list[dict], over: set[str]) -> list[str]:
+    """길이 초과로 빠지는 줄(over)을 뺀 뒤 줄 종류(dropped_key)마다 남는 줄이 0이거나 MAX_KIND_LOSS 넘게 줄면 그 종류 —
+    TOKEN_GAPS에 적은 종류는 빼고"""
+    total = Counter(dropped_key(g) for g in grpo)
+    lost = Counter(dropped_key(g) for g in grpo if g["id"] in over)
+    return [
+        f"{k}: {total[k]}줄 중 {n}줄이 {MAX_LEN} 토큰을 넘어 빠진다(남는 줄 {total[k] - n})"
+        for k, n in sorted(lost.items())
+        if n > total[k] * MAX_KIND_LOSS and k not in TOKEN_GAPS
+    ]
+
+
+def check_tokens(rows: list[dict], grpo: list[dict]) -> list[str]:
+    over = over_length(rows)
+    if over is None:
+        print("  (tokens 건너뜀 — models/에 토큰나이저 없음)")
+        return []
+    share = len(over) / max(1, len(rows))
+    bad = [f"{len(over)}행({share:.1%}) > {MAX_LEN}"] if share > MAX_OVER else []
+    for k in sorted({dropped_key(g) for g in grpo if g["id"] in over} & TOKEN_GAPS.keys()):
+        print(f"  (알고 둠) 길이 초과로 빠지는 종류 {k} — {TOKEN_GAPS[k]}")
+    return bad + check_dropped(grpo, over)
 
 
 def report(rows: list[dict]) -> None:
@@ -255,8 +1216,23 @@ def main(argv=None) -> int:
     params = json.loads((DATA / "tool_params.json").read_text())
     conn = sqlite3.connect(f"file:{output_paths()['source']}?mode=ro", uri=True)
     names = dict(conn.execute("SELECT chart_no, name FROM emr_patients"))
+    procs = proc_words(conn)
     conn.close()
+    coverage = json.loads((DATA / "coverage.json").read_text(encoding="utf-8"))
+    skeletons = json.loads(SKELETONS.read_text(encoding="utf-8"))
+    sits = situations(grpo, procs)
+    counts = contrast_counts(sits)
+    (DATA / "audit_kinds.txt").write_text(kinds_report(grpo, coverage, counts), encoding="utf-8")
     checks = {
+        "coverage": check_coverage(grpo, coverage),
+        "enums": check_enums(rows),
+        "conflict": check_conflict(sits),
+        "contrast": check_contrast(counts),
+        "named": check_named(rows, names),
+        "homonym": check_homonym(grpo),
+        "draft_target": check_draft_target(grpo, fail_args(skeletons), draft_whens(skeletons)),
+        "reserved": check_reserved(rows, avoid_patients(taken_keys())),
+        "dev_shapes": check_dev_shapes(sits, dev_inputs(), procs),
         "known": check_known(rows),
         "ordinal": check_ordinal(rows, names),
         "done_after": check_done_after(rows),
@@ -265,14 +1241,16 @@ def main(argv=None) -> int:
         "params": check_params(rows, params),
         "tools": check_tools(rows, params),
         "cards": check_cards(rows),
-        "tokens": check_tokens(rows),
+        "tokens": check_tokens(rows, grpo),
     }
-    print(f"train {len(rows)}행")
+    print(f"train {len(rows)}행 · 종류별 표 → {DATA / 'audit_kinds.txt'}")
     report(rows)
+    for k, n in sorted(counts.items()):
+        print(f"  짝 {k}: {n}")
     for name, bad in checks.items():
         print(
             f"[{'OK ' if not bad else 'FAIL'}] {name}"
-            + (f" {len(bad)}건: {bad[:5]}" if bad else "")
+            + (f" {len(bad)}건:\n    " + "\n    ".join(bad[:8]) if bad else "")
         )
     return 1 if any(checks.values()) else 0
 

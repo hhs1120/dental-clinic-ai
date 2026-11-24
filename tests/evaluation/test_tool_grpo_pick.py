@@ -1,18 +1,12 @@
-"""GRPO 프롬프트 고르기(evaluation/finetune/tools/grpo_pick.py) — 표본·신호 없는 줄·틀린 줄 위주 고르기"""
+"""학습 전 확인·GRPO 프롬프트 고르기(evaluation/finetune/tools/grpo_pick.py) — 종류별 표본·신호·고르기"""
 
 from evaluation.finetune.tools import grpo_pick as gp
-
-DRAFT_GOLD = {
-    "tools": ["draft_appointment"],
-    "args": {"chart_no": "C-00003"},
-    "end": {"draft": {}},
-}
 
 
 def _row(i, target="free_slots", gold=None, prompt="입력"):
     return {
         "id": f"tr-{i:03d}-1:1",
-        "prompt": [{"role": "user", "content": prompt}],
+        "prompt": [{"role": "system", "content": ""}, {"role": "user", "content": prompt}],
         "tools": [],
         "gold_turn": gold or {"tools": [target], "args": {}, "end": None},
         "prior_calls": [],
@@ -20,30 +14,52 @@ def _row(i, target="free_slots", gold=None, prompt="입력"):
     }
 
 
-def test_no_signal_when_name_lookup_but_patient_visible():
-    seen = _row(1, "query_patient", DRAFT_GOLD, "카드 C-00003")
-    hidden = _row(2, "query_patient", DRAFT_GOLD, "카드 없음")
-    assert gp.no_signal(seen) and not gp.no_signal(hidden)
-    assert [r["id"] for r in gp.sample([seen, hidden], 10, 1)] == [hidden["id"]]
+def test_sample_is_seeded_and_spread_over_kinds():
+    rows = [_row(i) for i in range(20)] + [_row(30, "prep_rows"), _row(31, "recon_days")]
+    a, b = gp.sample(rows, 6, 1), gp.sample(list(reversed(rows)), 6, 1)
+    assert len(a) == 6 and [r["id"] for r in a] == [r["id"] for r in b]
+    assert {"tr-030-1:1", "tr-031-1:1"} <= {r["id"] for r in a}  # 드문 종류가 먼저 다 들어간다
 
 
-def test_sample_is_seeded_and_capped():
-    rows = [_row(i) for i in range(20)]
-    a, b = gp.sample(rows, 5, 1), gp.sample(list(reversed(rows)), 5, 1)
-    assert len(a) == 5 and [r["id"] for r in a] == [r["id"] for r in b]
-
-
-def test_score_uses_train_reward():
+def test_predict_scores_with_train_reward():
     row = _row(1, "free_slots")
     good = "<tool_call>\n<function=free_slots>\n</function>\n</tool_call>"
-    assert gp.score(row, good)["reward"] == gp.TOP
-    assert gp.score(row, "모르겠습니다")["reward"] < 0
+    p = gp.predict(row, [good, good, "모르겠습니다"])
+    assert p["reward"] == gp.TOP and p["samples"][0] == gp.TOP and p["samples"][1] < 0
+    assert p["kind"] == "- → free_slots [첫 턴]"  # 표본 층 — 줄 종류 + 첫 턴·의도(kinds.pick_kind)
 
 
-def test_pick_keeps_all_wrong_and_share_of_right():
+def test_signal():
+    top = gp.TOP
+    assert gp.signal({"reward": top, "samples": [top, top]}) == "easy"
+    assert gp.signal({"reward": 0.0, "samples": [top, 0.0]}) == "mixed"
+    assert gp.signal({"reward": 0.0, "samples": [0.0, -1.0]}) == "zero"
+    assert gp.signal({"reward": 0.0, "samples": [0.0, 0.0]}) == "flat"
+    assert gp.signal({"reward": top, "samples": []}) == "easy"  # check — 탐욕만
+
+
+def test_pick_keeps_split_rows_and_share_of_easy():
     rows = [_row(i) for i in range(40)]
-    preds = {r["id"]: {"reward": 0.0 if i < 6 else gp.TOP} for i, r in enumerate(rows)}
+    top = gp.TOP
+    preds = {}
+    for i, r in enumerate(rows):
+        samples = (
+            [top, 0.0] if i < 4 else [0.0, -1.0] if i < 6 else [0.0, 0.0] if i < 9 else [top, top]
+        )
+        preds[r["id"]] = {"reward": samples[0], "samples": samples}
     got = gp.pick(rows, preds, 1, share=0.25)
-    wrong = [r for r in got if preds[r["id"]]["reward"] < gp.TOP]
-    assert len(wrong) == 6 and len(got) == 8  # 6 / (1 − 0.25) = 8
+    sig = [gp.signal(preds[r["id"]]) for r in got]
+    assert sig.count("mixed") == 4 and sig.count("zero") == 2 and "flat" not in sig
+    assert len(got) == 8  # 6 / (1 − 0.25)
     assert [r["id"] for r in got] == [r["id"] for r in rows if r in got]  # 원래 순서
+
+
+def test_table_marks_kinds_grpo_cannot_fix():
+    top = gp.TOP
+    preds = [
+        {"kind": "a", "reward": 0.0, "samples": [0.0, 0.0]},
+        {"kind": "a", "reward": 0.0, "samples": [0.0, -1.0]},
+        {"kind": "b", "reward": top, "samples": [top, top]},
+    ]
+    lines = gp.table(preds)
+    assert any(x.endswith("a  ← SFT로") for x in lines) and not any("b  ←" in x for x in lines)

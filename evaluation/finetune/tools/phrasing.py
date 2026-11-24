@@ -482,10 +482,10 @@ def fill_api(root: Path, gateway, sleep=time.sleep, limit: int | None = None) ->
 def job_inputs(
     rows: list[dict], conn, clinic, *, app_db: Path, source_db: Path
 ) -> tuple[list[dict], list[str]]:
-    """뼈대마다 1차 잡기 → ([{item, payload, checks}], 잡기가 실패한 뼈대의 오류). 카드에서 뺄 dev·test 환자는
-    skeletons.taken_keys"""
+    """뼈대마다 1차 잡기 → ([{item, payload, checks}], 잡기가 실패한 뼈대의 오류). 카드에서 뺄 dev·test 환자와
+    떼어 둔 환자는 skeletons.avoid_patients"""
     inputs, errors = [], []
-    taken = sks.taken_keys()["patient"]
+    taken = sks.avoid_patients(sks.taken_keys())
     for sk in rows:
         try:
             facts = turn_facts(sk, conn, clinic, app_db=app_db, source_db=source_db, taken=taken)

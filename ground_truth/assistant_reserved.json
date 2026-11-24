@@ -1,0 +1,837 @@
+{
+ "stage": "assistant_reserve",
+ "scenarios": {
+  "dev2": 100,
+  "test2": 32
+ },
+ "side": {
+  "dev2": "dev",
+  "test2": "test"
+ },
+ "patients": {
+  "dev2": {
+   "booking": [
+    {
+     "chart_no": "C-01628",
+     "source": "unbooked"
+    },
+    {
+     "chart_no": "C-00014",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-00320",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-00503",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-00546",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-00680",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-00785",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-00998",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-01036",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-01312",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-01391",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-01584",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02031",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02112",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02133",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02297",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02342",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02390",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02547",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02708",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02758",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02762",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02768",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02789",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-00225",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-00260",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-00833",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-00962",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-01119",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-01175",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-01315",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-01522",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-01588",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-01637",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-01746",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02016",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02156",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02305",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02352",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02506",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02624",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02648",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02653",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02716",
+     "source": "visited"
+    }
+   ],
+   "lookup": [
+    {
+     "chart_no": "C-00669",
+     "source": "charted"
+    },
+    {
+     "chart_no": "C-00715",
+     "source": "charted"
+    },
+    {
+     "chart_no": "C-00727",
+     "source": "charted"
+    },
+    {
+     "chart_no": "C-00831",
+     "source": "charted"
+    },
+    {
+     "chart_no": "C-00924",
+     "source": "charted"
+    },
+    {
+     "chart_no": "C-01328",
+     "source": "charted"
+    },
+    {
+     "chart_no": "C-01502",
+     "source": "charted"
+    },
+    {
+     "chart_no": "C-01639",
+     "source": "charted"
+    },
+    {
+     "chart_no": "C-01728",
+     "source": "charted"
+    },
+    {
+     "chart_no": "C-02282",
+     "source": "charted"
+    },
+    {
+     "chart_no": "C-02522",
+     "source": "charted"
+    }
+   ],
+   "refuse": [
+    {
+     "chart_no": "C-00426",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-00476",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-00914",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-01739",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-01852",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-01979",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-02258",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-02347",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-02725",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-02761",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-02773",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-02778",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-02780",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-02781",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-02795",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-02796",
+     "source": "booked"
+    }
+   ],
+   "reference": [
+    {
+     "chart_no": "C-00136",
+     "source": "claims"
+    },
+    {
+     "chart_no": "C-00232",
+     "source": "claims"
+    },
+    {
+     "chart_no": "C-01086",
+     "source": "claims"
+    },
+    {
+     "chart_no": "C-02503",
+     "source": "claims"
+    },
+    {
+     "chart_no": "C-00376",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-00518",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-00520",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-01048",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-01306",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-01429",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-01473",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-02175",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-02202",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-02212",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-02354",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-02420",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-02632",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-02741",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-02743",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-02784",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-02788",
+     "source": "prep"
+    }
+   ]
+  },
+  "test2": {
+   "booking": [
+    {
+     "chart_no": "C-01921",
+     "source": "unbooked"
+    },
+    {
+     "chart_no": "C-02504",
+     "source": "unbooked"
+    },
+    {
+     "chart_no": "C-00632",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-00693",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-00757",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-01309",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02011",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02673",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02691",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02706",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02722",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02746",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02747",
+     "source": "calls"
+    },
+    {
+     "chart_no": "C-02755",
+     "source": "calls"
+    }
+   ],
+   "lookup": [
+    {
+     "chart_no": "C-00035",
+     "source": "charted"
+    },
+    {
+     "chart_no": "C-01333",
+     "source": "charted"
+    },
+    {
+     "chart_no": "C-02562",
+     "source": "charted"
+    },
+    {
+     "chart_no": "C-02616",
+     "source": "charted"
+    }
+   ],
+   "refuse": [
+    {
+     "chart_no": "C-00116",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-00285",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-02280",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-02732",
+     "source": "booked"
+    },
+    {
+     "chart_no": "C-02786",
+     "source": "booked"
+    }
+   ],
+   "reference": [
+    {
+     "chart_no": "C-01855",
+     "source": "claims"
+    },
+    {
+     "chart_no": "C-02484",
+     "source": "claims"
+    },
+    {
+     "chart_no": "C-02488",
+     "source": "claims"
+    },
+    {
+     "chart_no": "C-00131",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-00859",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-01125",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-02790",
+     "source": "prep"
+    },
+    {
+     "chart_no": "C-02791",
+     "source": "prep"
+    }
+   ]
+  }
+ },
+ "extra": {
+  "dev2": {
+   "homonym": [
+    {
+     "chart_no": "C-00050",
+     "source": "name:남준호"
+    },
+    {
+     "chart_no": "C-01464",
+     "source": "name:남준호"
+    },
+    {
+     "chart_no": "C-00156",
+     "source": "name:박정수"
+    },
+    {
+     "chart_no": "C-02644",
+     "source": "name:박정수"
+    },
+    {
+     "chart_no": "C-00536",
+     "source": "name:박준호"
+    },
+    {
+     "chart_no": "C-02652",
+     "source": "name:박준호"
+    },
+    {
+     "chart_no": "C-00654",
+     "source": "name:신예원"
+    },
+    {
+     "chart_no": "C-02073",
+     "source": "name:신예원"
+    },
+    {
+     "chart_no": "C-01141",
+     "source": "name:오상호"
+    },
+    {
+     "chart_no": "C-02416",
+     "source": "name:오상호"
+    },
+    {
+     "chart_no": "C-01393",
+     "source": "name:이영자"
+    },
+    {
+     "chart_no": "C-02117",
+     "source": "name:이영자"
+    },
+    {
+     "chart_no": "C-00239",
+     "source": "name:이현정"
+    },
+    {
+     "chart_no": "C-00752",
+     "source": "name:이현정"
+    },
+    {
+     "chart_no": "C-02485",
+     "source": "name:장지현"
+    },
+    {
+     "chart_no": "C-02593",
+     "source": "name:장지현"
+    },
+    {
+     "chart_no": "C-01110",
+     "source": "name:최준혁"
+    },
+    {
+     "chart_no": "C-01305",
+     "source": "name:최준혁"
+    },
+    {
+     "chart_no": "C-00648",
+     "source": "name:하경수"
+    },
+    {
+     "chart_no": "C-02289",
+     "source": "name:하경수"
+    },
+    {
+     "chart_no": "C-02471",
+     "source": "name:하정희"
+    },
+    {
+     "chart_no": "C-02704",
+     "source": "name:하정희"
+    },
+    {
+     "chart_no": "C-01433",
+     "source": "name:황영철"
+    },
+    {
+     "chart_no": "C-02581",
+     "source": "name:황영철"
+    }
+   ],
+   "nochart_list": [],
+   "ambiguous": [
+    {
+     "chart_no": "C-00076",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-01155",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02167",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02192",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02256",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02296",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02310",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02698",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02720",
+     "source": "visited"
+    }
+   ],
+   "ask_back": [
+    {
+     "chart_no": "C-00238",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-00391",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-00658",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-00780",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-00866",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-00955",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-01005",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-01162",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-01173",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-01576",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-01663",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02138",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02234",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02344",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02375",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02395",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02546",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02735",
+     "source": "visited"
+    }
+   ]
+  },
+  "test2": {
+   "homonym": [
+    {
+     "chart_no": "C-00313",
+     "source": "name:강정수"
+    },
+    {
+     "chart_no": "C-02412",
+     "source": "name:강정수"
+    },
+    {
+     "chart_no": "C-00643",
+     "source": "name:이순자"
+    },
+    {
+     "chart_no": "C-02676",
+     "source": "name:이순자"
+    },
+    {
+     "chart_no": "C-00555",
+     "source": "name:정동현"
+    },
+    {
+     "chart_no": "C-02400",
+     "source": "name:정동현"
+    },
+    {
+     "chart_no": "C-02174",
+     "source": "name:조유진"
+    },
+    {
+     "chart_no": "C-02219",
+     "source": "name:조유진"
+    },
+    {
+     "chart_no": "C-00002",
+     "source": "name:최민지"
+    },
+    {
+     "chart_no": "C-01999",
+     "source": "name:최민지"
+    }
+   ],
+   "nochart_list": [],
+   "ambiguous": [
+    {
+     "chart_no": "C-00214",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02076",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02127",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02339",
+     "source": "visited"
+    }
+   ],
+   "ask_back": [
+    {
+     "chart_no": "C-00155",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-00999",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-01257",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02085",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02345",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02548",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02647",
+     "source": "visited"
+    },
+    {
+     "chart_no": "C-02674",
+     "source": "visited"
+    }
+   ]
+  }
+ }
+}

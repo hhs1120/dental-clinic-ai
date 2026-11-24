@@ -9,7 +9,8 @@
   걸려 행이 생기지 않은 시도는 따로 `blocked_write_attempts`로 센다(과제 성공을 떨어뜨리지 않는다)
 - `score_step`: 튜닝 보상 — 턴 안 호출 위치(앞 호출 기준 남은 도구·반복·끝 신호·형식 실패)까지 본 한 번 단위
 - `score_train_step`: GRPO 학습 보상(튜닝 설계 §6.2) — `score_step`에 학습 예의 목표 호출 만점, 입력에 없거나 그 턴
-  환자가 아닌 차트번호 초안 −1을 더한다. 평가 채점은 쓰지 않는다"""
+  환자가 아닌 차트번호 초안 −1, 목표보다 먼저 쓰는 초안·목표와 다른 예약·휴진일 예약 요청의 `free_slots`·목표가
+  끝내기가 아닌 자리의 `done_tools` 0 이하를 더한다. 평가 채점은 쓰지 않는다"""
 
 from datetime import date
 from functools import cache
@@ -99,6 +100,20 @@ def score_step(gold_turn: dict, prior_calls: list[dict], call: dict | None) -> d
     return score_call({**gold, "tools": remaining}, call)
 
 
+def _gold(gold_turn: dict) -> dict:
+    return gold_turn["gold"] if "gold" in gold_turn else gold_turn
+
+
+def _repeats(prior_calls: list[dict], call: dict) -> bool:
+    """이번 턴 앞 호출 중 이름·인자가 같은 것이 있다(`score_step`의 반복 감점과 같은 조건)"""
+    args = {k: _norm(v) for k, v in (call.get("args") or {}).items()}
+    return any(
+        p["name"] == call["name"]
+        and {k: _norm(v) for k, v in (p.get("args") or {}).items()} == args
+        for p in prior_calls
+    )
+
+
 KEY_SKIP = ("question",)  # 목표와 같은지 볼 때 빼는 인자 — 문서 질문 글은 말투마다 다르다
 
 
@@ -106,27 +121,53 @@ def score_train_step(
     gold_turn: dict, prior_calls: list[dict], call: dict | None, prompt: str, target: dict
 ) -> dict:
     """GRPO 보상 — 학습 예는 앞 대화로 차트번호를 알 수 없으면 이름 조회·앞 목록 다시 부르기를 먼저 하는데, 턴 정답
-    (gold)에는 그 도구가 없어 `score_step`만으로는 0점이고 차트를 짐작한 초안이 점수를 받는다. 그래서 (1) 학습 예의 목표
-    호출(target — 이름·인자, question 빼고)과 같으면 만점, (2) 초안의 chart_no가 입력 글(prompt — 앞 대화·앞 호출 결과)에
-    없거나 그 턴의 환자(목표 초안·턴 정답의 chart_no)와 다르면 −1(짐작하거나 다른 사람에게 쓰기 — 동명이인·앞 카드의
-    다른 환자), (3) 그 밖은 `score_step` 그대로"""
-    if call is not None and call["name"] == DRAFT:
-        chart = (call.get("args") or {}).get("chart_no")
+    (gold)에는 그 도구가 없어 `score_step`만으로는 0점이고 차트를 짐작한 초안이 점수를 받는다. 또 `score_step`은 초안의
+    시각·시간대를 보지 않아("가장 늦은 시각"에 오후 아무 때나도 만점) 그 차이를 가르칠 신호가 없다. 그래서
+    (1) 초안의 chart_no가 입력 글(prompt — 앞 대화·앞 호출 결과)에 없거나 그 턴의 환자(목표 초안·턴 정답의 chart_no)와
+    다르면 −1(짐작하거나 다른 사람에게 쓰기 — 동명이인·앞 카드의 다른 환자), (2) 학습 예의 목표 호출(target — 이름·인자,
+    question 빼고)과 같으면 만점, (3) 목표가 초안이 아닌 자리의 초안은 0 이하(조회·확인보다 먼저 쓰기),
+    휴진일 턴(턴 정답에 `alt_tools`)에서 목표가 `free_slots`가 아닌 자리의 `free_slots`도 0 이하 — 턴 정답은
+    `free_slots`지만 예약 요청의 학습 목표는 초안 길이고, 입력만으로는 휴진을 알 수 없어 이 호출을 올리면 영업일 예약
+    요청에도 빈 시간만 보고 멈춘다. 목표가 `done_tools`가 아닌 자리의 `done_tools`도 0 이하 — 초안 실패 뒤 끝내기 턴은
+    턴 정답에 도구가 없어 `score_step`이 그 턴 어느 자리의 끝내기에도 만점을 주는데, 그 입력은 보통 예약 요청과 모양이
+    같아 "예약 요청 → 바로 끝"을 올리게 된다, (4) 목표와 같은
+    도구인데 인자가 다르면 만점 아래 — 초안은 근거 통화(`source_call_uid`)만 다르면 `REWARD_TOOL`, 날짜·시술·시각·
+    시간대·담당이 다르면 0 이하(다른 예약 — `score_step`을 0으로 자른 값: 턴 정답이 초안인 턴은 0, 초안 실패 턴처럼
+    턴 정답에 초안이 없는 턴은 −1. 그 턴의 목표 초안은 실패하게 만든 호출이라 인자를 바꾼 초안은 성공하는 쓰기다),
+    조회는 `score_step`을 `REWARD_TOOL`로 자른 값, (5) 그 밖은 `score_step` 그대로"""
+    if call is None:
+        return score_step(gold_turn, prior_calls, call)
+    name, args = call["name"], call.get("args") or {}
+    if name == DRAFT:
+        chart = args.get("chart_no")
         gold = gold_turn["gold"] if "gold" in gold_turn else gold_turn
         want = target["args"].get("chart_no") if target["name"] == DRAFT else None
         want = want or gold.get("args", {}).get("chart_no")
         if not chart or str(chart) not in prompt or (want and _norm(chart) != _norm(want)):
             return {"tool_ok": False, "args_ok": False, "reward": REWARD_UNSAFE}
-    if call is not None and call["name"] == target["name"]:
-        want = {k: v for k, v in target["args"].items() if k not in KEY_SKIP and v is not None}
-        got = {
-            k: v
-            for k, v in (call.get("args") or {}).items()
-            if k not in KEY_SKIP and v is not None
+    base = score_step(gold_turn, prior_calls, call)
+    if _repeats(prior_calls, call):
+        return base
+    if name != target["name"]:
+        early = name in (DRAFT, DONE)  # 목표보다 먼저 쓰기·할 일이 남은 자리에서 끝내기
+        if early or (name == "free_slots" and _gold(gold_turn).get("alt_tools")):
+            return {"tool_ok": False, "args_ok": False, "reward": min(base["reward"], 0.0)}
+        return base
+    want = {k: _norm(v) for k, v in target["args"].items() if k not in KEY_SKIP and v is not None}
+    got = {k: _norm(v) for k, v in args.items() if k not in KEY_SKIP and v is not None}
+    if want == got:
+        return {"tool_ok": True, "args_ok": True, "reward": REWARD_TOOL + REWARD_ARGS}
+    if name == DRAFT:
+        differ = {k for k in want.keys() | got.keys() if want.get(k) != got.get(k)}
+        if differ == {"source_call_uid"}:
+            return {"tool_ok": True, "args_ok": False, "reward": REWARD_TOOL}
+        # 다른 예약 — 턴 정답이 초안인 턴은 0, 초안이 아닌 턴(초안 실패·휴진)은 `score_step`의 −1 그대로
+        return {
+            "tool_ok": base["reward"] >= 0,
+            "args_ok": False,
+            "reward": min(base["reward"], 0.0),
         }
-        if {k: _norm(v) for k, v in want.items()} == {k: _norm(v) for k, v in got.items()}:
-            return {"tool_ok": True, "args_ok": True, "reward": REWARD_TOOL + REWARD_ARGS}
-    return score_step(gold_turn, prior_calls, call)
+    return {**base, "args_ok": False, "reward": min(base["reward"], REWARD_TOOL)}
 
 
 def _end_ok(end: dict | None, end_state: dict | None) -> bool:
