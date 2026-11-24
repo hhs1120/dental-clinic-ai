@@ -33,7 +33,7 @@ from types import SimpleNamespace
 import anthropic
 import yaml
 
-from shared.qwen_tools import parse_tool_calls, to_qwen
+from shared import gemma_tools, qwen_tools
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / "config" / "llm.yaml"
@@ -50,6 +50,11 @@ OPENAI_BATCH_DONE = ("completed", "failed", "expired", "cancelled")
 LOCAL_MAX_TOKENS = 256  # 로컬 판정기 출력 상한 — 정답 JSON은 100토큰 안팎(evaluation/finetune/qwen/infer.py와 같음)
 _LOCAL_MODELS: dict = {}  # (설정 이름, base, adapter) → (model, tokenizer, 응답 모델 이름) — 게이트웨이는 요청마다 새로 만들어진다
 _LOCAL_LOCK = threading.Lock()  # MLX 적재·생성은 한 번에 하나(API 스레드가 동시에 부를 수 있다)
+# 모델 줄 tool_format → (메시지·도구 변환, 출력 파서). 없으면 qwen(Qwen·Kanana — `<tool_call>` 형식)
+TOOL_FORMATS = {
+    "qwen": (qwen_tools.to_qwen, qwen_tools.parse_tool_calls),
+    "gemma": (gemma_tools.to_gemma, gemma_tools.parse_tool_calls),
+}
 
 
 def load_config(path: Path = CONFIG_PATH) -> dict:
@@ -434,11 +439,14 @@ class Gateway(_Base):
 
     def _local(self, model: str, system, messages, schema, state, tools=None) -> tuple:
         """로컬 MLX 한 시도 — _upstage와 같은 ("stop" | "ok", (text, data)). 폴백 대상 오류는 없다.
-        tools가 있으면 Qwen 도구 형식으로 부르고 (text, None, 응답 모양 객체)를 돌려준다(툴콜링 튜닝 설계 §3)"""
+        tools가 있으면 모델 줄 tool_format(기본 Qwen)의 도구 형식으로 부르고 (text, None, 응답 모양 객체)를 돌려준다(툴콜링 튜닝 설계 §3)"""
         head = [{"role": "system", "content": system}] if system is not None else []
         try:
             if tools:
-                hf, hf_tools = to_qwen(system, list(messages), tools)
+                convert, parse = TOOL_FORMATS[
+                    self.config["models"][model].get("tool_format", "qwen")
+                ]
+                hf, hf_tools = convert(system, list(messages), tools)
                 out = self.local_generate(model, self.config["models"][model], hf, tools=hf_tools)
             else:
                 out = self.local_generate(
@@ -463,7 +471,7 @@ class Gateway(_Base):
             }
         )
         if tools:
-            return self._local_tool_turn(model, out.text, tools, state)
+            return self._local_tool_turn(model, out.text, tools, state, parse)
         if schema is None:
             return "ok", (out.text, None)
         data = first_json(out.text)
@@ -484,9 +492,12 @@ class Gateway(_Base):
         return "ok", (out.text, data)
 
     @staticmethod
-    def _local_tool_turn(model: str, raw: str, tools: list, state) -> tuple:
-        """Qwen 출력 → 글·도구 호출. 형식이 깨졌거나 모르는 도구면 실패(도구 호출 형식)"""
-        parsed = parse_tool_calls(raw)
+    def _local_tool_turn(
+        model: str, raw: str, tools: list, state, parse=qwen_tools.parse_tool_calls
+    ) -> tuple:
+        """로컬 출력 → 글·도구 호출(parse는 모델 줄 tool_format의 파서). 형식이 깨졌거나 모르는 도구면 실패
+        (도구 호출 형식)"""
+        parsed = parse(raw)
         known = {t["name"] for t in tools}
         if parsed is None or any(c["name"] not in known for c in parsed[1]):
             state["errors"].append(f"{model}: 도구 호출 형식 오류")

@@ -20,6 +20,8 @@ aliases:
   tools_base: [qwen3.5-2b-base-tools]               # AI 비서 도구 단계 제로샷 하한 — 로컬 Qwen(--group finetune), 폴백 없음(턴 폴백은 backend/assistant.py, 튜닝 설계 §3·§6.3)
   tools_base_4b: [qwen3.5-4b-base-tools]            # 도구 단계 제로샷 4B 비교(튜닝 설계 §3) — 로컬 Qwen(--group finetune), 폴백 없음
   tools_qwen: [qwen3.5-2b-tools]                    # AI 비서 도구 단계 학습 모델(C) — 로컬 Qwen, 폴백 없음(같은 이유)
+  tools_base_kanana: [kanana-2-3b-base-tools]       # 도구 단계 제로샷 다른 계열 비교 — 카카오 Kanana 2 3B(Qwen3 구조·같은 도구 호출 형식), 폴백 없음
+  tools_base_gemma: [gemma-4-e2b-base-tools]        # 도구 단계 제로샷 다른 계열 비교 — Google Gemma 4 E2B(자기 도구 호출 형식 — tool_format: gemma), 폴백 없음
 # 모델별 단가($/1M 토큰). cache_read가 없으면 input의 0.1배. server_fallback: 서버 측 거절 폴백(fallbacks: "default")
 models:
   claude-opus-5-5: { input: 4.00, output: 20.00, cache_read: 0.20 }  # 서버 측 폴백 안 씀 — evaluation/ 전용(골드 점검 중재·어려운 통화·처리 정답 라벨·개선 에이전트)
@@ -35,5 +37,7 @@ models:
   qwen3.5-2b-base-tools: { provider: mlx, base: mlx-community/Qwen3.5-2B-bf16, input: 0, output: 0 }  # 도구 단계 제로샷(튜닝 설계 §3)
   qwen3.5-4b-base-tools: { provider: mlx, base: mlx-community/Qwen3.5-4B-bf16, input: 0, output: 0 }  # 도구 단계 제로샷 4B(튜닝 설계 §3)
   qwen3.5-2b-tools: { provider: mlx, base: evaluation/finetune/tools/models/2b-sft, input: 0, output: 0 }  # 도구 단계 학습 모델 — 학습 뒤 base를 GRPO 모델로 바꿔 간다(models/는 커밋 안 함)
+  kanana-2-3b-base-tools: { provider: mlx, base: kakaocorp/kanana-2-3b-instruct, input: 0, output: 0 }  # 도구 단계 제로샷 Kanana(kanana-open-license) — HF 원본을 mlx_lm이 그대로 읽는다
+  gemma-4-e2b-base-tools: { provider: mlx, base: google/gemma-4-E2B-it, tool_format: gemma, input: 0, output: 0 }  # 도구 단계 제로샷 Gemma(Apache 2.0) — HF 원본(bf16)을 mlx_lm이 그대로 읽는다, 도구 형식은 shared/gemma_tools.py
 # 일일 비용 상한($) — 넘으면 즉시 호출을 하지 않는다(배치 제출은 상한 밖). 금액의 원본은 docs/치과 AX - 기능 정의.md §7 (tests/generator/test_doc_sync.py가 비교)
 daily_usd_limit: { generator: 40, runtime: 15 }
