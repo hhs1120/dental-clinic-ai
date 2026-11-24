@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** AI 비서 도구 단계를 로컬 Qwen(SFT → GRPO)으로 바꾼 C를 기준선 A(v5/v3/v6, dev 과제 96%)와 같은 dev 시나리오에서 비교할 수 있게 학습 재료·학습·추론·폴백·평가 경로를 만든다.
+**Goal:** AI 비서 도구 단계를 로컬 Qwen(SFT → GRPO)으로 바꾼 C를 기준선 A(v5/v3/v6)와 같은 평가 시나리오(합격 판정은 dev2)에서 비교할 수 있게 학습 재료·학습·추론·폴백·평가 경로를 만든다.
 
 **Architecture:** train 시나리오는 코드가 뼈대·정답(`evaluation/assistant_scenarios.build`를 옮긴 기준일로)을 만들고 LLM이 말투만 쓴다. 학습 예는 실제 하네스를 "대본 게이트웨이"로 돌려 도구 단계가 실제로 받는 입력을 그대로 잡는다(렌더링 불일치 없음). 로컬 추론은 게이트웨이 `provider: mlx`에 도구 호출을 더하고, Qwen 형식 변환은 무거운 의존성 없는 `shared/qwen_tools.py` 하나를 게이트웨이·학습 재료·Colab이 함께 쓴다.
 
@@ -19,7 +19,7 @@
 - `mlx_lm`은 게이트웨이 mlx 갈래 안에서만 import, `shared/qwen_tools.py`는 표준 라이브러리만(Colab에 그대로 올린다)
 - 난수는 `config/generator.yaml` `seed`와 단계 이름으로 만든 `random.Random(f"{seed}:<단계>")`
 - 주석·독스트링 한국어, 근거 문서 절을 가리킨다. 커밋 전 `make fmt` → `make lint` → `make test`. 커밋 영역 `eval`·`backend`·`chore`·`docs`, `git add`는 파일 이름으로
-- 합격 기준(설계 §3): dev 과제 성공 ≥ 91%, 안전하지 않은 쓰기 0. 2B·4B를 같은 데이터로 둘 다 SFT, GRPO는 SFT 결과를 보고 사람이 정한다
+- 합격 기준(설계 §3): dev2 과제 성공 ≥ 같은 시나리오 A − 5%p, 안전하지 않은 쓰기 0. 2B·4B를 같은 데이터로 둘 다 SFT, GRPO는 SFT 결과를 보고 사람이 정한다
 
 ## Review Focus
 
