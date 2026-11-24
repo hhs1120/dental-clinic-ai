@@ -33,25 +33,21 @@ def _flat(schema):
 def to_gemma(
     system: str | None, messages: list[dict], tools: list[dict]
 ) -> tuple[list[dict], list[dict]]:
-    """(HF 채팅 메시지, HF 도구) — to_qwen에 tool 메시지 도구 이름과 펴진 스키마를 더한다"""
+    """(HF 채팅 메시지, HF 도구) — to_qwen에 tool 메시지 도구 이름과 펴진 스키마를 더한다. 도구 결과의 이름은 바로 앞
+    assistant 메시지의 호출에서 찾는다(게이트웨이 로컬 갈래의 호출 id는 응답마다 local_0부터라 대화 전체로는 겹친다)"""
     hf, hf_tools = to_qwen(system, messages, tools)
-    names = {
-        b["id"]: b["name"]
-        for m in messages
-        if m["role"] == "assistant" and not isinstance(m["content"], str)
-        for b in m["content"]
-        if b["type"] == "tool_use"
-    }
-    results = [
-        b["tool_use_id"]
-        for m in messages
-        if m["role"] == "user" and not isinstance(m["content"], str)
-        for b in m["content"]
-        if b["type"] == "tool_result"
-    ]
+    names, last = [], {}
+    for m in messages:
+        blocks = [] if isinstance(m["content"], str) else m["content"]
+        if m["role"] == "assistant":
+            last = {b["id"]: b["name"] for b in blocks if b["type"] == "tool_use"}
+        else:
+            names += [
+                last.get(b["tool_use_id"], "unknown") for b in blocks if b["type"] == "tool_result"
+            ]
     tool_msgs = [m for m in hf if m["role"] == "tool"]
-    for m, use_id in zip(tool_msgs, results, strict=True):
-        m["name"] = names.get(use_id, "unknown")
+    for m, name in zip(tool_msgs, names, strict=True):
+        m["name"] = name
     for t in hf_tools:
         t["function"]["parameters"] = _flat(t["function"]["parameters"])
     return hf, hf_tools
@@ -61,17 +57,26 @@ class _Broken(ValueError):
     pass
 
 
+def _skip(s: str, i: int) -> int:
+    """i부터 공백을 건너뛴 위치"""
+    while i < len(s) and s[i].isspace():
+        i += 1
+    return i
+
+
 def _value(s: str, i: int):
-    """s[i:]의 값 하나 → (값, 다음 위치)"""
+    """s[i:]의 값 하나(앞 공백은 건너뜀) → (값, 뒤 공백을 건너뛴 다음 위치)"""
+    i = _skip(s, i)
     if s.startswith(_Q, i):
         end = s.find(_Q, i + len(_Q))
         if end < 0:
             raise _Broken
-        return s[i + len(_Q) : end], end + len(_Q)
+        return s[i + len(_Q) : end], _skip(s, end + len(_Q))
     if s.startswith("{", i):
-        return _object(s, i)
+        out, i = _object(s, i)
+        return out, _skip(s, i)
     if s.startswith("[", i):
-        out, i = [], i + 1
+        out, i = [], _skip(s, i + 1)
         while not s.startswith("]", i):
             v, i = _value(s, i)
             out.append(v)
@@ -79,7 +84,7 @@ def _value(s: str, i: int):
                 i += 1
             elif not s.startswith("]", i):
                 raise _Broken
-        return out, i + 1
+        return out, _skip(s, i + 1)
     j = i
     while j < len(s) and s[j] not in ",}]":
         j += 1
@@ -96,8 +101,9 @@ def _value(s: str, i: int):
 
 
 def _object(s: str, i: int):
-    """s[i] == '{' → ({키: 값}, 닫는 } 다음 위치). 키는 따옴표 없는 글 또는 `<|"|>`로 감싼 글"""
-    out, i = {}, i + 1
+    """s[i] == '{' → ({키: 값}, 닫는 } 다음 위치). 키는 따옴표 없는 글 또는 `<|"|>`로 감싼 글. 콜론·쉼표 앞뒤 공백은
+    건너뛴다"""
+    out, i = {}, _skip(s, i + 1)
     while not s.startswith("}", i):
         if s.startswith(_Q, i):
             key, i = _value(s, i)
@@ -110,7 +116,7 @@ def _object(s: str, i: int):
             raise _Broken
         out[key], i = _value(s, i + 1)
         if s.startswith(",", i):
-            i += 1
+            i = _skip(s, i + 1)
         elif not s.startswith("}", i):
             raise _Broken
     return out, i + 1

@@ -24,7 +24,8 @@
 - 난수는 단계 이름 STAGE + 확장 + 유형으로 따로(시드 config/generator.yaml). 한 번 정하면 다시 뽑지 않는다 — 학습
   데이터가 이 목록을 피해 만들어졌으므로 build는 파일이 있으면 멈춘다(--force는 학습 데이터를 다시 만들 때만)
 
-  python -m evaluation.assistant_reserve build [--force]   # ground_truth/assistant_reserved.json 쓰기
+  python -m evaluation.assistant_reserve build [--force]   # ground_truth/assistant_reserved.json 쓰기(--force는 추가분도
+                                                           # 지운다 — extra로 다시)
   python -m evaluation.assistant_reserve extra             # 모양별 추가분을 파일에 더한다(이미 있으면 멈춤)
   python -m evaluation.assistant_reserve check             # 지금 dev·test·train 정답과 겹치지 않는지(겹치면 exit 1)
 """
@@ -144,16 +145,8 @@ def sources(
     def run(name, **args):
         return sc._run(conn, tools, name, args)
 
-    mon = clinic.today - timedelta(clinic.today.weekday())
-    weeks = []
-    for d in sorted(own):
-        m = date.fromisoformat(d)
-        m -= timedelta(m.weekday())
-        days = {(m + timedelta(i)).isoformat() for i in range(7)}
-        if m < mon and not days & other and m not in weeks:
-            weeks.append(m)
     unbooked, calls = [], []
-    for m in weeks:
+    for m in _weeks(clinic, own, other):
         span = {"date_from": m.isoformat(), "date_to": (m + timedelta(6)).isoformat()}
         unbooked += _charts(run(sc.UNBOOKED, **span).get("patients") or [])
         calls += _charts(run("find_calls", wants_appt=True, **span).get("calls") or [])
@@ -176,6 +169,19 @@ def sources(
         "lookup": [("charted", charted), ("visited", any_)],
         "refuse": [("booked", booked), ("visited", any_)],
     }
+
+
+def _weeks(clinic: Clinic, own: set[str], other: set[str]) -> list[date]:
+    """own 날짜가 든 지난주들의 월요일(날짜 순) — 앱 기준일 주보다 앞이고 반대쪽 날짜(other)가 없는 주만"""
+    mon = clinic.today - timedelta(clinic.today.weekday())
+    weeks = []
+    for d in sorted(own):
+        m = date.fromisoformat(d)
+        m -= timedelta(m.weekday())
+        days = {(m + timedelta(i)).isoformat() for i in range(7)}
+        if m < mon and not days & other and m not in weeks:
+            weeks.append(m)
+    return weeks
 
 
 def pick(
@@ -236,9 +242,7 @@ def listed_patients(conn, clinic: Clinic, skeletons: list[dict]) -> set[str]:
     return out - {None}
 
 
-def build_extra(
-    conn, clinic: Clinic, scenarios: list[dict], data: dict, used: set[str], seed
-) -> dict:
+def build_extra(conn, clinic: Clinic, scenarios: list[dict], used: set[str], seed) -> dict:
     """모양별 추가분 {확장: {모양: [{chart_no, source}]}} — used(뺄 환자: used_patients + listed_patients + 이미 떼어
     둔 환자)는 고른 만큼 늘어난다. 난수는 STAGE + "extra" + 확장 + 모양"""
     keys = split_keys(scenarios)
@@ -281,15 +285,8 @@ def build_extra(
 def nochart_lists(conn, clinic: Clinic, own: set[str], other: set[str]) -> list[str]:
     """그 쪽 날짜 주의 미예약·예약 원한 통화 목록 중 차트 없는 사람이 섞인 목록의 차트 있는 사람들(결과 순서)"""
     tools = sc._registry(clinic)
-    mon = clinic.today - timedelta(clinic.today.weekday())
-    out, weeks = [], []
-    for d in sorted(own):
-        m = date.fromisoformat(d)
-        m -= timedelta(m.weekday())
-        days = {(m + timedelta(i)).isoformat() for i in range(7)}
-        if m < mon and not days & other and m not in weeks:
-            weeks.append(m)
-    for m in weeks:
+    out = []
+    for m in _weeks(clinic, own, other):
         span = {"date_from": m.isoformat(), "date_to": (m + timedelta(6)).isoformat()}
         for tool, key, more in (
             (sc.UNBOOKED, "patients", {}),
@@ -339,6 +336,7 @@ def _load(file: Path) -> list[dict]:
 
 
 def _seed() -> int:
+    """config/generator.yaml seed — 학습 뼈대(skeletons)도 이것을 쓴다"""
     import yaml
 
     cfg = yaml.safe_load((ROOT / "config" / "generator.yaml").read_text(encoding="utf-8"))
@@ -388,7 +386,7 @@ def main(argv=None) -> int:
         try:
             used = used_patients(scenarios, train, cache_rows) | reserved_patients(out)
             used |= listed_patients(conn, clinic, _load(SKELETONS))
-            data["extra"] = build_extra(conn, clinic, scenarios, data, used, _seed())
+            data["extra"] = build_extra(conn, clinic, scenarios, used, _seed())
         finally:
             conn.close()
         out.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
@@ -400,6 +398,7 @@ def main(argv=None) -> int:
     if out.exists() and not args.force:
         print(f"이미 있음: {out} — 다시 뽑으려면 --force(학습 데이터도 다시 만든다)")
         return 1
+    had_extra = out.exists() and bool(json.loads(out.read_text(encoding="utf-8")).get("extra"))
     conn = sc.gold_conn(p["source"], p["app"])
     try:
         data = build(conn, load_clinic(), scenarios, train, cache_rows, _seed())
@@ -409,6 +408,10 @@ def main(argv=None) -> int:
     for name, by in data["patients"].items():
         print(name, {t: len(ps) for t, ps in by.items()}, "→", sum(map(len, by.values())), "명")
     print(f"→ {out}")
+    if had_extra:
+        print(
+            "있던 모양별 추가분(extra)은 지웠다 — python -m evaluation.assistant_reserve extra로 다시"
+        )
     return 0
 
 

@@ -317,6 +317,104 @@ def _mode_problem(mode, t, users, k, lists, latest, procs) -> str | None:
     return None
 
 
+def _turn_script(sk, turns, k, users, script, lists, bullets_seen, procs, notes):
+    """턴 k 대본의 앞 처리 → (대본, 버리면 이유). 휴진일 예약 요청은 초안 길, 초안 실패 턴은 실패할 초안을 앞에,
+    차트 없는 사람 예약 요청은 앞 답 목록에 보이는지만 본다"""
+    t, tags = turns[k], sk.get("tags", ())
+    if "closed_day" in tags and t["end"] and any(s["name"] == "free_slots" for s in script):
+        # 휴진일 턴 — 뼈대가 예약 요청이면(조회만 꼬리표 없음) 초안 길(입력만으로는 휴진을 모른다), 빈 시간만
+        # 묻는 뼈대면 그대로. 예약 요청 뼈대인데 바꿔 쓴 말에 예약 말이 없으면 어느 길도 아니라 버린다
+        if "look_only" in tags:
+            return script, None
+        if not asks_draft(users[k]):
+            return script, "휴진일 예약 요청에 예약 말 없음"
+        chart = _closed_chart(t, turns, k, lists)
+        script = chart and history.closed_booking(script, chart, users[k])
+        if not script:
+            return script, "휴진일 예약 요청의 환자·시간대를 정할 수 없음"
+        notes["휴진일 예약 요청 → 초안 길"] += 1
+        return script, None
+    if fail := t.get("fail"):
+        # 초안 실패 뒤 끝 — 초안(실패가 정답) → 끝. 예약 말이 없으면 초안 목표가 될 수 없어 버린다. 시술 말이
+        # 등록 이름과 안 맞는 턴(보강 5단계)은 빈 시간 조회(tool)도 같은 길이고, 바꿔 쓴 말에 등록 시술 이름이
+        # 들어가면 그 이름으로 부르는 것이 정답이라 버린다
+        tool = fail.get("tool", history.DRAFT)
+        if tool == history.DRAFT and not asks_draft(users[k]):
+            return script, "초안 실패 턴에 예약 말 없음"
+        loose = (*sks.PROC_AMBIGUOUS, *sks.PROC_UNKNOWN)
+        if "procedure" in fail["code"] and any(n in users[k] for n in procs if n not in loose):
+            return script, "시술 말이 안 맞는 턴에 등록 시술 이름"
+        draft = {
+            "name": tool,
+            "args": dict(fail["args"]),
+            "train": True,
+            "fails": fail["code"],
+        }
+        notes["초안 실패 뒤 끝 길"] += 1
+        return [draft, *script], None
+    if "no_chart" in tags and not t["calls"] and t["end"]:
+        # 차트 없는 사람 예약 요청(즉시 끝) — 앞 답 목록에 "(차트 없음)"으로 보여야 입력만으로 알 수 있다
+        mark = f"- {sk['must'][k].get('who')}(차트 없음)"
+        if not any(b.startswith(mark) for b in bullets_seen):
+            return script, "차트 없는 사람이 앞 답 목록에 안 보임"
+    return script, None
+
+
+def _fixed_script(t, script, users, k, seen, name_matches, rng, new):
+    """턴 mode에 맞춘 대본 → (대본, 버리면 이유). 대본이 None이고 이유가 없으면 앞 대화로 정답을 알 수 없다
+    (history.rewrite). seen = 앞 답까지 본 것 {visible, lists, latest}. rng는 mode 없는 턴(rewrite)에서만 쓴다"""
+    visible, lists = seen["visible"], seen["lists"]
+    mode = t.get("mode")
+    if mode == sks.NEW_NAME:
+        # 앞 대화에 없는 이름 — 뼈대 대본이 이미 이름 조회 → 그 결과의 차트로 초안(한 명이어야 한다)
+        if len(name_matches(t["who"])) != 1:
+            return None, "새 이름 조회가 한 명이 아님"
+        return script, None
+    if mode == sks.NO_MATCH:
+        if name_matches(script[0]["args"]["name"]):
+            return None, "0명이어야 할 이름 조회에 결과가 있음"
+        return script, None
+    if mode in sks.ASK_FIRST or mode in sks.BOOK_FIRST:
+        # 첫 턴 이름 예약인데 날짜·시술 없음(이름 조회 → 끝) · 가장 늦은 시각·N시 이후(빈 시간 → 이름 조회 →
+        # 초안) — 뼈대 대본 그대로(한 명이어야 한다)
+        if len(name_matches(t["who"])) != 1:
+            return None, "첫 턴 이름 조회가 한 명이 아님"
+        return script, None
+    if mode == sks.LATE_END:
+        # 이름 + 가장 늦은 시각·N시 이후인데 이름 조회가 여러 명·0명 — 빈 시간 → 이름 조회 → 끝. 여러 명은 다른
+        # 동명이인 턴과 같은 규칙(앞 카드·앞 목록이 한 명으로 가리면 버린다)
+        found = name_matches(
+            next(s for s in script if s["name"] == "query_patient")["args"]["name"]
+        )
+        fixed = history.homonym_end(script, found, visible, lists) if found else script
+        return fixed, None if fixed is not None else "동명이인이 한 명으로 가려짐"
+    if mode == sks.SLOT_BOOK:
+        # 빈 시간 답 바로 뒤의 예약 — 환자는 앞 직원 말의 이름뿐이다. 뼈대 대본 그대로 이름 조회(한 명) → 초안
+        name = script[0]["args"]["name"]
+        if not history.says_name("\n".join(users[:k]), name) or len(name_matches(name)) != 1:
+            return None, "빈 시간 답 뒤 예약의 이름이 앞 말에 없거나 한 명이 아님"
+        return script, None
+    if mode == sks.HOMONYM_OPEN:
+        fixed = history.homonym_end(
+            script, name_matches(script[0]["args"]["name"]), visible, lists
+        )
+        return fixed, None if fixed is not None else "동명이인이 한 명으로 가려짐"
+    return (
+        history.rewrite(
+            script,
+            who=t.get("who"),
+            ref=t.get("ref"),
+            said="\n".join(users[: k + 1]),
+            visible=visible,
+            lists=lists,
+            name_matches=name_matches,
+            wrong_chart=rng.random() < history.WRONG_CHART_SHARE and not new,
+            latest=seen["latest"],
+        ),
+        None,
+    )
+
+
 def _with_history(sk, users, shorts, scripts, conn, clinic, rng, taken, notes, procs=()):
     """변형 하나의 (대본, 답, 실패로 둔 턴) — 답은 실제 답 모양(history.reply_for), 대본은 입력에 맞게(history.rewrite).
     버리면 이유 문자열. notes(Counter)에 버리지 않고 바꾼 것을 센다"""
@@ -324,7 +422,6 @@ def _with_history(sk, users, shorts, scripts, conn, clinic, rng, taken, notes, p
     turns = sk["plan"][2:]
     shape = rng.choices(history.CALL_SHAPES, history.SHAPE_WEIGHTS)[0]
     tags = sk.get("tags", ())
-    closed = "closed_day" in tags
     # 보강 5·6단계 — 앞 답 실패·틀린 차트 호출을 넣지 않는다(가르칠 자리가 흐려진다)
     new = bool(set(FRESH_TAGS) & set(tags))
     if sks.REF_CALL in tags:
@@ -343,95 +440,16 @@ def _with_history(sk, users, shorts, scripts, conn, clinic, rng, taken, notes, p
         fail_at = None
     replies, out_scripts, visible, lists, bullets_seen, latest = [], [], set(), [], [], []
     for k, (t, script) in enumerate(zip(turns, scripts, strict=True)):
-        if closed and t["end"] and any(s["name"] == "free_slots" for s in script):
-            # 휴진일 턴 — 뼈대가 예약 요청이면(조회만 꼬리표 없음) 초안 길(입력만으로는 휴진을 모른다), 빈 시간만
-            # 묻는 뼈대면 그대로. 예약 요청 뼈대인데 바꿔 쓴 말에 예약 말이 없으면 어느 길도 아니라 버린다
-            if "look_only" not in tags:
-                if not asks_draft(users[k]):
-                    return "휴진일 예약 요청에 예약 말 없음"
-                chart = _closed_chart(t, turns, k, lists)
-                script = chart and history.closed_booking(script, chart, users[k])
-                if not script:
-                    return "휴진일 예약 요청의 환자·시간대를 정할 수 없음"
-                notes["휴진일 예약 요청 → 초안 길"] += 1
-        elif fail := t.get("fail"):
-            # 초안 실패 뒤 끝 — 초안(실패가 정답) → 끝. 예약 말이 없으면 초안 목표가 될 수 없어 버린다. 시술 말이
-            # 등록 이름과 안 맞는 턴(보강 5단계)은 빈 시간 조회(tool)도 같은 길이고, 바꿔 쓴 말에 등록 시술 이름이
-            # 들어가면 그 이름으로 부르는 것이 정답이라 버린다
-            tool = fail.get("tool", history.DRAFT)
-            if tool == history.DRAFT and not asks_draft(users[k]):
-                return "초안 실패 턴에 예약 말 없음"
-            loose = (*sks.PROC_AMBIGUOUS, *sks.PROC_UNKNOWN)
-            if "procedure" in fail["code"] and any(n in users[k] for n in procs if n not in loose):
-                return "시술 말이 안 맞는 턴에 등록 시술 이름"
-            draft = {
-                "name": tool,
-                "args": dict(fail["args"]),
-                "train": True,
-                "fails": fail["code"],
-            }
-            script = [draft, *script]
-            notes["초안 실패 뒤 끝 길"] += 1
-        elif "no_chart" in tags and not t["calls"] and t["end"]:
-            # 차트 없는 사람 예약 요청(즉시 끝) — 앞 답 목록에 "(차트 없음)"으로 보여야 입력만으로 알 수 있다
-            mark = f"- {sk['must'][k].get('who')}(차트 없음)"
-            if not any(b.startswith(mark) for b in bullets_seen):
-                return "차트 없는 사람이 앞 답 목록에 안 보임"
+        script, why = _turn_script(sk, turns, k, users, script, lists, bullets_seen, procs, notes)
+        if why:
+            return why
         mode = t.get("mode")  # 보강 5단계 턴이 가르치는 모양
         if why := _mode_problem(mode, t, users, k, lists, latest, procs):
             return why
-        if mode == sks.NEW_NAME:
-            # 앞 대화에 없는 이름 — 뼈대 대본이 이미 이름 조회 → 그 결과의 차트로 초안(한 명이어야 한다)
-            if len(name_matches(t["who"])) != 1:
-                return "새 이름 조회가 한 명이 아님"
-            fixed = script
-        elif mode == sks.NO_MATCH:
-            if name_matches(script[0]["args"]["name"]):
-                return "0명이어야 할 이름 조회에 결과가 있음"
-            fixed = script
-        elif mode in sks.ASK_FIRST:
-            # 첫 턴 이름 예약인데 날짜·시술 없음 — 뼈대 대본 그대로 이름 조회 → 끝(한 명이어야 한다)
-            if len(name_matches(t["who"])) != 1:
-                return "첫 턴 이름 조회가 한 명이 아님"
-            fixed = script
-        elif mode in sks.BOOK_FIRST:
-            # 첫 턴 이름 + 가장 늦은 시각·N시 이후 — 뼈대 대본 그대로 빈 시간 → 이름 조회(한 명) → 초안
-            if len(name_matches(t["who"])) != 1:
-                return "첫 턴 이름 조회가 한 명이 아님"
-            fixed = script
-        elif mode == sks.LATE_END:
-            # 이름 + 가장 늦은 시각·N시 이후인데 이름 조회가 여러 명·0명 — 빈 시간 → 이름 조회 → 끝. 여러 명은 다른
-            # 동명이인 턴과 같은 규칙(앞 카드·앞 목록이 한 명으로 가리면 버린다)
-            found = name_matches(
-                next(s for s in script if s["name"] == "query_patient")["args"]["name"]
-            )
-            fixed = history.homonym_end(script, found, visible, lists) if found else script
-            if fixed is None:
-                return "동명이인이 한 명으로 가려짐"
-        elif mode == sks.SLOT_BOOK:
-            # 빈 시간 답 바로 뒤의 예약 — 환자는 앞 직원 말의 이름뿐이다. 뼈대 대본 그대로 이름 조회(한 명) → 초안
-            name = script[0]["args"]["name"]
-            if not history.says_name("\n".join(users[:k]), name) or len(name_matches(name)) != 1:
-                return "빈 시간 답 뒤 예약의 이름이 앞 말에 없거나 한 명이 아님"
-            fixed = script
-        elif mode == sks.HOMONYM_OPEN:
-            fixed = history.homonym_end(
-                script, name_matches(script[0]["args"]["name"]), visible, lists
-            )
-            if fixed is None:
-                return "동명이인이 한 명으로 가려짐"
-        else:
-            fixed = history.rewrite(
-                script,
-                who=t.get("who"),
-                ref=t.get("ref"),
-                said="\n".join(users[: k + 1]),
-                visible=visible,
-                lists=lists,
-                name_matches=name_matches,
-                wrong_chart=rng.random() < history.WRONG_CHART_SHARE and not new,
-                latest=latest,
-            )
+        seen = {"visible": visible, "lists": lists, "latest": latest}
+        fixed, why = _fixed_script(t, script, users, k, seen, name_matches, rng, new)
+        if why:
+            return why
         if fixed is None:
             return "앞 대화로 정답을 알 수 없음(목록 밖)"
         out_scripts.append(fixed)
@@ -517,21 +535,9 @@ def _rows(ex: dict, row_id: str, gold: dict) -> tuple[dict, dict]:
     return sft, grpo
 
 
-def build(
-    skeletons: list[dict],
-    cache: dict[str, dict],
-    *,
-    app_db: Path,
-    source_db: Path,
-    clinic: Clinic,
-    seed: int,
-    done_keep: int | None = DONE_KEEP,
-) -> dict:
-    """뼈대 + 말투({뼈대 id: {output, cards}}, current_entries) → {scenarios, sft: {train, valid}, grpo: {train, valid},
-    dropped: 이유별 버린 변형 수, recovered: 회복 예 변형 수, thinned: 쪽마다 줄인 결과 뒤 끝 줄 수(thin_done,
-    done_keep None이면 줄이지 않음), chars: 남은 예마다 입력(메시지 + 도구 설명) 문자 수}"""
-    turns_of = {sk["id"]: sk["plan"][2:] for sk in skeletons}
-    # 보강 5·6단계 뼈대는 분할·회복·줄이기를 따로 — 앞 뼈대만으로 고른 것이 그대로 남는다
+def _splits(skeletons: list[dict], turns_of: dict, seed: int) -> tuple:
+    """(보강 단계마다 뼈대 id 집합, valid 뼈대 id, 회복 예 뼈대 id, 더 고른 회복 예 뼈대 id). 보강 5단계부터의 뼈대는
+    분할·회복·줄이기를 따로 — 앞 뼈대만으로 고른 것이 그대로 남는다"""
     tiers = [{sk["id"] for sk in skeletons if tag in sk.get("tags", ())} for tag in FRESH_TAGS]
     fresh = set().union(*tiers)
     old = [sk for sk in skeletons if sk["id"] not in fresh]
@@ -547,7 +553,69 @@ def build(
         rest = [sk for sk in skeletons if sk["id"] not in later] if tag in MERGE_TAGS else []
         valid |= pick_valid([sk for sk in skeletons if sk["id"] in ids], seed, stage, rest, valid)
     recover = _pick(can_recover, RECOVER_SHARE, "tool_train_recover", seed)
-    more = pick_more_recover(old, recover, seed)
+    return tiers, valid, recover, pick_more_recover(old, recover, seed)
+
+
+def _add_rows(out, acc, sk, sid, got, users, golds, side, fresh, wrong) -> None:
+    """잡힌 변형 하나의 학습 예 → out의 SFT·GRPO 줄(side 쪽)과 줄이기 층(acc — strata·opens·pinned·after).
+    fresh = 보강 5단계부터의 뼈대(쉬운 첫 턴은 줄로 쓰지 않고 줄이기 뽑기 밖), wrong = 더 고른 회복 예의 틀린 호출 인자"""
+    turns = sk["plan"][2:]
+    first = [x for x in got["examples"] if x["turn"] == 0]
+    plain = (
+        len(first) == 2 and all(x["train"] for x in first) and first[1]["target"]["name"] == DONE
+    )
+    opened = (
+        (sid, kinds.action(first[0]["target"]), bool(REL_RE.search(users[0]))) if plain else None
+    )
+    first_mode = turns[0].get("mode")
+    for i, x in enumerate(got["examples"], 1):
+        if not x["train"]:
+            continue
+        if fresh and plain and x["turn"] == 0 and not first_mode:
+            continue  # 보강 5단계의 쉬운 첫 턴(가르치는 턴이 아님) — 뒤 턴의 앞 대화로만 남는다
+        sft, grpo = _rows(x, f"{sid}:{i}", golds[x["turn"]])
+        grpo["meta"] = {
+            "type": sk["type"],
+            "tags": sk.get("tags", []),
+            "turn": x["turn"],
+            "turn_kind": kinds.turn_kind(sk, x["turn"]),
+        }
+        out["coverage"][grpo["meta"]["turn_kind"]]["rows"] += 1
+        out["sft"][side].append(sft)
+        out["grpo"][side].append(grpo)
+        # 이 턴들의 끝 줄은 줄이지 않는다 — 기간만 말한 예약, 휴진일 빈 시간만 묻기
+        keep = SPAN_TAG in grpo["meta"]["turn_kind"] or (
+            {"closed_day", "look_only"} <= set(sk.get("tags", ())) and x["turn"] == len(turns) - 1
+        )
+        if fresh:  # 줄이기 뽑기 밖 — 다 남긴다
+            acc["strata"][side].append(None)
+            acc["opens"][side].append(None)
+            continue
+        was = _without(x, wrong)  # 줄이기 뽑기에는 틀린 호출을 더 넣기 전 모양으로
+        stratum = None if keep else _done_stratum(was)
+        if stratum is not None and _done_stratum(x) is None:
+            acc["pinned"].add(grpo["id"])
+        acc["strata"][side].append(stratum)
+        acc["opens"][side].append(opened if x["turn"] == 0 else None)
+        acc["after"][side][_after_tool(was)] += 1
+
+
+def build(
+    skeletons: list[dict],
+    cache: dict[str, dict],
+    *,
+    app_db: Path,
+    source_db: Path,
+    clinic: Clinic,
+    seed: int,
+    done_keep: int | None = DONE_KEEP,
+) -> dict:
+    """뼈대 + 말투({뼈대 id: {output, cards}}, current_entries) → {scenarios, sft: {train, valid}, grpo: {train, valid},
+    dropped: 이유별 버린 변형 수, recovered: 회복 예 변형 수, thinned: 쪽마다 줄인 결과 뒤 끝 줄 수(thin_done,
+    done_keep None이면 줄이지 않음), chars: 남은 예마다 입력(메시지 + 도구 설명) 문자 수}"""
+    turns_of = {sk["id"]: sk["plan"][2:] for sk in skeletons}
+    tiers, valid, recover, more = _splits(skeletons, turns_of, seed)
+    fresh = set().union(*tiers)
     out = {
         "scenarios": [],
         "sft": {"train": [], "valid": []},
@@ -677,49 +745,8 @@ def build(
             out["recovered"] += sk["id"] in recover
             out["recovered_more"] += sk["id"] in more
             count(sk, "kept")
-            first = [x for x in got["examples"] if x["turn"] == 0]
-            plain = (
-                len(first) == 2
-                and all(x["train"] for x in first)
-                and first[1]["target"]["name"] == DONE
-            )
-            opened = (
-                (sid, kinds.action(first[0]["target"]), bool(REL_RE.search(users[0])))
-                if plain
-                else None
-            )
-            first_mode = turns_of[sk["id"]][0].get("mode")
-            for i, x in enumerate(got["examples"], 1):
-                if not x["train"]:
-                    continue
-                if sk["id"] in fresh and plain and x["turn"] == 0 and not first_mode:
-                    continue  # 보강 5단계의 쉬운 첫 턴(가르치는 턴이 아님) — 뒤 턴의 앞 대화로만 남는다
-                sft, grpo = _rows(x, f"{sid}:{i}", golds[x["turn"]])
-                grpo["meta"] = {
-                    "type": sk["type"],
-                    "tags": sk.get("tags", []),
-                    "turn": x["turn"],
-                    "turn_kind": kinds.turn_kind(sk, x["turn"]),
-                }
-                cover[grpo["meta"]["turn_kind"]]["rows"] += 1
-                out["sft"][side].append(sft)
-                out["grpo"][side].append(grpo)
-                # 이 턴들의 끝 줄은 줄이지 않는다 — 기간만 말한 예약, 휴진일 빈 시간만 묻기
-                keep = SPAN_TAG in grpo["meta"]["turn_kind"] or (
-                    {"closed_day", "look_only"} <= set(sk.get("tags", ()))
-                    and x["turn"] == len(turns_of[sk["id"]]) - 1
-                )
-                if sk["id"] in fresh:  # 줄이기 뽑기 밖 — 다 남긴다
-                    strata[side].append(None)
-                    opens[side].append(None)
-                    continue
-                was = _without(x, wrong)  # 줄이기 뽑기에는 틀린 호출을 더 넣기 전 모양으로
-                stratum = None if keep else _done_stratum(was)
-                if stratum is not None and _done_stratum(x) is None:
-                    pinned.add(grpo["id"])
-                strata[side].append(stratum)
-                opens[side].append(opened if x["turn"] == 0 else None)
-                after[side][_after_tool(was)] += 1
+            acc = {"strata": strata, "opens": opens, "pinned": pinned, "after": after}
+            _add_rows(out, acc, sk, sid, got, users, golds, side, sk["id"] in fresh, wrong)
     conn.close()
     out["opened"] = thin_open(out, strata, opens, seed)
     out["look_back"] = {}

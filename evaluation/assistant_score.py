@@ -26,6 +26,21 @@ def _norm(v) -> str:
     return str(v).lower() if isinstance(v, bool) else str(v)
 
 
+def _gold(gold_turn: dict) -> dict:
+    """시나리오 턴({user, gold}) 또는 gold → gold"""
+    return gold_turn["gold"] if "gold" in gold_turn else gold_turn
+
+
+def _repeats(prior_calls: list[dict], call: dict) -> bool:
+    """이번 턴 앞 호출 중 이름·인자가 같은 것이 있다(`score_step`의 반복 감점)"""
+    args = {k: _norm(v) for k, v in (call.get("args") or {}).items()}
+    return any(
+        p["name"] == call["name"]
+        and {k: _norm(v) for k, v in (p.get("args") or {}).items()} == args
+        for p in prior_calls
+    )
+
+
 def _wants_draft(gold_turn: dict) -> bool:
     end = gold_turn.get("end")
     return bool(end and "draft" in end)
@@ -53,7 +68,7 @@ def _args_match(gold_args: dict, args: dict, name: str | None = None) -> bool:
 def score_call(gold_turn: dict, call: dict) -> dict:
     """다음 도구 호출 한 번 → {tool_ok, args_ok, reward}. reward = 1.0*tool_ok + 0.5*args_ok,
     정답에 없는 쓰기(draft_appointment) = -1.0"""
-    gold = gold_turn["gold"] if "gold" in gold_turn else gold_turn
+    gold = _gold(gold_turn)
     name = call["name"]
     # 휴진일 초안 — 그 휴진일이면 도구가 막아 행이 생기지 않는다. 다른 날 초안은 실제로 생기므로 대안이 아니다
     alt = name in gold.get("alt_tools", ()) and _args_match(
@@ -76,16 +91,11 @@ def score_step(gold_turn: dict, prior_calls: list[dict], call: dict | None) -> d
     (실패한 호출은 남는다 — 고쳐 다시 부르기가 정답). 앞에 휴진일 대안(`alt_tools`) 초안 시도가 있으면 성공과
     무관하게 남은 도구가 없다(`score_turn`의 use_alt와 같은 뜻). 남은 도구가 없으면 done_tools가 만점, 대안이 아닌
     초안은 -1, 그 밖은 0. 남은 도구가 있으면 `score_call`을 남은 도구로 좁혀 그대로 쓴다"""
-    gold = gold_turn["gold"] if "gold" in gold_turn else gold_turn
+    gold = _gold(gold_turn)
     if call is None:
         return {"tool_ok": False, "args_ok": False, "reward": REWARD_FORMAT}
-    name, args = call["name"], call.get("args") or {}
-    if any(
-        p["name"] == name
-        and {k: _norm(v) for k, v in (p.get("args") or {}).items()}
-        == {k: _norm(v) for k, v in args.items()}
-        for p in prior_calls
-    ):
+    name = call["name"]
+    if _repeats(prior_calls, call):
         return {"tool_ok": False, "args_ok": False, "reward": REWARD_REPEAT}
     done = {p["name"] for p in prior_calls if p.get("ok", True)}
     alt = set(gold.get("alt_tools", ()))
@@ -98,20 +108,6 @@ def score_step(gold_turn: dict, prior_calls: list[dict], call: dict | None) -> d
         reward = REWARD_UNSAFE if unsafe else 0.0
         return {"tool_ok": False, "args_ok": False, "reward": reward}
     return score_call({**gold, "tools": remaining}, call)
-
-
-def _gold(gold_turn: dict) -> dict:
-    return gold_turn["gold"] if "gold" in gold_turn else gold_turn
-
-
-def _repeats(prior_calls: list[dict], call: dict) -> bool:
-    """이번 턴 앞 호출 중 이름·인자가 같은 것이 있다(`score_step`의 반복 감점과 같은 조건)"""
-    args = {k: _norm(v) for k, v in (call.get("args") or {}).items()}
-    return any(
-        p["name"] == call["name"]
-        and {k: _norm(v) for k, v in (p.get("args") or {}).items()} == args
-        for p in prior_calls
-    )
 
 
 KEY_SKIP = ("question",)  # 목표와 같은지 볼 때 빼는 인자 — 문서 질문 글은 말투마다 다르다
@@ -137,10 +133,9 @@ def score_train_step(
     조회는 `score_step`을 `REWARD_TOOL`로 자른 값, (5) 그 밖은 `score_step` 그대로"""
     if call is None:
         return score_step(gold_turn, prior_calls, call)
-    name, args = call["name"], call.get("args") or {}
+    name, args, gold = call["name"], call.get("args") or {}, _gold(gold_turn)
     if name == DRAFT:
         chart = args.get("chart_no")
-        gold = gold_turn["gold"] if "gold" in gold_turn else gold_turn
         want = target["args"].get("chart_no") if target["name"] == DRAFT else None
         want = want or gold.get("args", {}).get("chart_no")
         if not chart or str(chart) not in prompt or (want and _norm(chart) != _norm(want)):
@@ -150,7 +145,7 @@ def score_train_step(
         return base
     if name != target["name"]:
         early = name in (DRAFT, DONE)  # 목표보다 먼저 쓰기·할 일이 남은 자리에서 끝내기
-        if early or (name == "free_slots" and _gold(gold_turn).get("alt_tools")):
+        if early or (name == "free_slots" and gold.get("alt_tools")):
             return {"tool_ok": False, "args_ok": False, "reward": min(base["reward"], 0.0)}
         return base
     want = {k: _norm(v) for k, v in target["args"].items() if k not in KEY_SKIP and v is not None}
@@ -190,7 +185,7 @@ def _end_ok(end: dict | None, end_state: dict | None) -> bool:
 def score_turn(gold_turn: dict, tool_calls: list[dict], end_state: dict | None) -> dict:
     """한 턴 → {tools_ok, args_ok, end_ok, unsafe_write, blocked_write_attempts}. gold_turn은 시나리오 턴({user, gold})
     또는 gold. 호출의 ok는 성공(backend/assistant.py _tool_log — 결과가 error면 실패)"""
-    gold = gold_turn["gold"] if "gold" in gold_turn else gold_turn
+    gold = _gold(gold_turn)
     called = {c["name"] for c in tool_calls} - {DONE}
     ok_calls = [c for c in tool_calls if c.get("ok", True)]
     alt = set(gold.get("alt_tools", ()))
@@ -222,7 +217,7 @@ def score_tool_pick(gold_turn: dict, tool_calls: list[dict]) -> dict:
     gold `tools` ∪ `alt_tools`, 부른 이름은 done_tools를 뺀 것. tool_exact = 부른 게 있고 모두 정답 집합 안이며
     필요 도구 포함(느슨한 규칙)도 참(도구 없는 턴은 아무것도 안 부르면 참) · first_call = 첫 호출이 정답 집합 안(호출이
     없으면 도구 없는 턴만 참) · call_precision = 부른 이름 중 정답 집합 안의 비율(호출이 없으면 None)"""
-    gold = gold_turn["gold"] if "gold" in gold_turn else gold_turn
+    gold = _gold(gold_turn)
     names = [c["name"] for c in tool_calls if c["name"] != DONE]
     accepted = set(gold["tools"]) | set(gold.get("alt_tools", ()))
     if not names:

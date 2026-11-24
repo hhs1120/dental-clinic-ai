@@ -112,6 +112,10 @@ class ScriptedGateway:
         return _result("", tool_calls=(call,), content=[{"type": "tool_use", **call}])
 
 
+class CaptureMismatch(Exception):
+    """대본과 실제 실행이 어긋남(코드 버그) — 턴 예외(RuntimeError, 변형을 버림)와 달리 잡지 않고 멈춘다"""
+
+
 def _result(text: str, **kw) -> LLMResult:
     return LLMResult(True, text, kw.pop("data", None), "scripted", False, 0, 0, 0.0, 0, **kw)
 
@@ -137,10 +141,14 @@ def capture(
         assistant.DATE_TABLE = table
     if errors := [t["error"] for t in turns if "error" in t]:
         raise RuntimeError(f"{sc.get('id')}: {errors[0]}")
-    assert len(turns) == len(scripts) == gw.turn + 1 and gw.pos == len(scripts[-1])
+    if not (len(turns) == len(scripts) == gw.turn + 1 and gw.pos == len(scripts[-1])):
+        raise CaptureMismatch(
+            f"{sc.get('id')}: 대본을 다 쓰지 않았다(턴 {len(turns)}/{len(scripts)})"
+        )
     for ex in gw.captured:  # ok = 실제 도구 결과(assistant._tool_log와 같은 규칙)
         logged = turns[ex["turn"]]["tool_calls"]
         for p, real in zip(ex["prior_calls"], logged, strict=False):
-            assert p["name"] == real["name"]
+            if p["name"] != real["name"]:
+                raise CaptureMismatch(f"{sc.get('id')}: 앞 호출 {p['name']} ≠ 기록 {real['name']}")
             p["ok"] = real["ok"]
     return {"examples": gw.captured, "turns": [{k: t[k] for k in TURN_KEYS} for t in turns]}

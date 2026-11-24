@@ -89,7 +89,17 @@ def test_pick_extra_homonym_takes_whole_name_groups(monkeypatch):
     monkeypatch.setattr(rv, "EXTRA", {"dev2": dict.fromkeys(rv.EXTRA["dev2"], 1)})
     scenarios = [_sc("dev", "lookup", "C-9"), _sc("test", "lookup", "C-10")]
     used = {"C-3"}
-    got = rv.build_extra(Conn(), None, scenarios, {}, used, 7)["dev2"]
+    got = rv.build_extra(Conn(), None, scenarios, used, 7)["dev2"]
     assert [p["chart_no"] for p in got["homonym"]] == ["C-1", "C-2"]
     picked = [p["chart_no"] for ps in got.values() for p in ps]
     assert len(picked) == len(set(picked)) == 4 and "C-3" not in picked
+
+
+def test_weeks_before_today_without_other_side():
+    """그 쪽 날짜가 든 지난주 월요일(날짜 순) — 기준일 주와 반대쪽 날짜가 든 주는 뺀다(sources·nochart_lists 공용)"""
+    from datetime import date
+
+    clinic = type("C", (), {"today": date(2026, 11, 25)})()  # 수요일
+    own = {"2026-11-03", "2026-11-04", "2026-11-10", "2026-11-17", "2026-11-24"}
+    other = {"2026-11-12"}
+    assert rv._weeks(clinic, own, other) == [date(2026, 11, 2), date(2026, 11, 16)]

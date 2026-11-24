@@ -150,6 +150,65 @@ def test_run_skips_and_counts_scenarios_without_a_row(tmp_path):
     [row] = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
     assert row["id"] == "as-001" and row["type"] == "booking" and row["alias"] == "m"
     assert len(row["turns"]) == 2
+    assert not out.with_name(out.name + ".part").exists()
+
+
+def test_run_keeps_old_file_when_it_dies(tmp_path):
+    """같은 라벨로 다시 돌다 죽으면 옛 결과 파일이 그대로 남는다(끝까지 돈 뒤에 바꿔 놓는다)"""
+    out = tmp_path / "stage_x.jsonl"
+    out.write_text('{"id": "old"}\n', encoding="utf-8")
+
+    def boom(sc, a):
+        raise RuntimeError("죽음")
+
+    with pytest.raises(RuntimeError):
+        se.run([SC], se.a_rows([A_ROW], "v5/v3/v6"), out=out, meta={}, stage_one=boom)
+    assert out.read_text(encoding="utf-8") == '{"id": "old"}\n'
+
+
+def test_main_meta_records_local_model(tmp_path, monkeypatch):
+    """결과 줄 meta에 별칭의 로컬 모델(tool_model) — 같은 별칭의 모델을 바꿔도 어느 모델 결과인지 보인다"""
+    cfg = {
+        "aliases": {"tools_x": ["q"]},
+        "models": {"q": {"provider": "mlx", "base": "evaluation/finetune/tools/models/2b-sft4"}},
+    }
+    monkeypatch.setattr(se, "load_config", lambda: cfg)
+    monkeypatch.setattr(se, "warm", lambda c, a: None)
+    monkeypatch.setattr(se, "OUT", tmp_path)
+    monkeypatch.setattr(se, "load_scenarios", lambda split: [SC])
+    monkeypatch.setattr(
+        se,
+        "load_runs",
+        lambda path: (
+            [A_ROW]
+            if path != tmp_path / "stage_l.jsonl"
+            else [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+        ),
+    )
+    monkeypatch.setattr(se, "current_version", lambda: "v5/v3/v6")
+    monkeypatch.setattr(
+        se,
+        "stage_scenario",
+        lambda sc, a, **kw: [
+            {
+                "tool_calls": [],
+                "end_state": None,
+                "fallback_cond": False,
+                "latency_ms": 1,
+                "cost_usd": 0.0,
+            }
+            for _ in sc["turns"]
+        ],
+    )
+    assert se.main(["--alias", "tools_x", "--label", "l"]) == 0
+    [row] = [
+        json.loads(x)
+        for x in (tmp_path / "stage_l.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert (
+        row["tool_model"] == "evaluation/finetune/tools/models/2b-sft4"
+        and row["alias"] == "tools_x"
+    )
 
 
 def test_summary_and_render():

@@ -610,8 +610,9 @@ def _aliases(gw):
 def test_no_fallback_for_sonnet(conn):
     gw = Turns(conn, [[PATIENT, PATIENT, DONE]], [reply()])
     out = turn(conn, gw, "김철수 환자")
-    assert out["tool_fallback"] is False and len(_runs(conn)) == 1
-    assert out["tool_fallback_reason"] is None
+    assert len(_runs(conn)) == 1
+    # A(도구 별칭 = 폴백 별칭)는 결과에 폴백 키를 붙이지 않는다 — 화면·SSE가 받는 모양 그대로
+    assert "tool_fallback" not in out and "tool_fallback_reason" not in out
     assert set(_aliases(gw)) == {assistant.TOOL_ALIAS}
 
 

@@ -1,6 +1,10 @@
 """학습 전 확인·GRPO 프롬프트 고르기(evaluation/finetune/tools/grpo_pick.py) — 종류별 표본·신호·고르기"""
 
+import json
+import re
+
 from evaluation.finetune.tools import grpo_pick as gp
+from shared import llm
 
 
 def _row(i, target="free_slots", gold=None, prompt="입력"):
@@ -63,3 +67,53 @@ def test_table_marks_kinds_grpo_cannot_fix():
     ]
     lines = gp.table(preds)
     assert any(x.endswith("a  ← SFT로") for x in lines) and not any("b  ←" in x for x in lines)
+
+
+GOOD = "<tool_call>\n<function=free_slots>\n</function>\n</tool_call>"
+
+
+def test_run_resumes_only_rows_with_same_content(tmp_path):
+    """이어 돌기는 id와 줄 해시가 같은 예측만 — 데이터를 다시 만들어 같은 id의 내용이 바뀌면 다시 낸다. 표본 수가
+    모자라거나 해시가 없는 옛 줄도 다시"""
+    rows = [_row(1), _row(2), _row(3)]
+    path, calls = tmp_path / "pick_x.jsonl", []
+
+    def gen(row):
+        calls.append(row["id"])
+        return [GOOD, GOOD]
+
+    preds = gp.run(rows, path, gen, 1)
+    assert calls == [r["id"] for r in rows] and all(p["row_hash"] for p in preds.values())
+    assert gp.run(rows, path, gen, 1) and calls == [r["id"] for r in rows]  # 다 있음 — 다시 안 냄
+    changed = [rows[0], _row(2, prompt="바뀐 입력"), rows[2]]
+    gp.run(changed, path, gen, 1)
+    assert calls[3:] == ["tr-002-1:1"]
+    gp.run(changed, path, gen, 2)  # 표본 수가 늘면 전부 다시
+    assert calls[4:] == [r["id"] for r in rows]
+    # 해시 없는 옛 줄
+    old = tmp_path / "pick_old.jsonl"
+    old.write_text(json.dumps({"id": rows[0]["id"], "samples": [0.0]}) + "\n", encoding="utf-8")
+    calls.clear()
+    gp.run(rows[:1], old, gen, 1)
+    assert calls == [rows[0]["id"]]
+
+
+def test_row_seed_is_stable_per_row():
+    assert gp.row_seed(1, "a") == gp.row_seed(1, "a")
+    assert gp.row_seed(1, "a") != gp.row_seed(1, "b") != gp.row_seed(2, "b")
+
+
+def _nb_value(name, notebook="colab_grpo.ipynb"):
+    nb = json.loads((gp.HERE / notebook).read_text(encoding="utf-8"))
+    src = "".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code")
+    return float(re.search(rf"^{name} = ([\d.]+)", src, re.M).group(1))
+
+
+def test_constants_match_grpo_notebook():
+    """GRPO 그룹 크기·온도·출력 상한이 노트북과 같아야 고른 줄이 GRPO가 볼 신호와 같다"""
+    assert _nb_value("NUM_GEN") == gp.K
+    assert _nb_value("TEMPERATURE") == gp.GRPO_TEMP
+    assert _nb_value("MAX_NEW_TOKENS") == llm.LOCAL_MAX_TOKENS
+    assert (
+        _nb_value("MAX_NEW_TOKENS", "colab_sft.ipynb") == llm.LOCAL_MAX_TOKENS
+    )  # valid 예측 — convert와 같게

@@ -153,3 +153,40 @@ def test_template_round_trip_when_tokenizer_cached():
         {"name": "draft_appointment", "input": DRAFT_INPUT},
         {"name": "done_tools", "input": {}},
     ]
+
+
+NAME_CALL = (
+    "<tool_call>\n<function=query_patient>\n<parameter=name>\n4321\n</parameter>\n"
+    "<parameter=limit>\n3\n</parameter>\n<parameter=memo>\nNone\n</parameter>\n</function>\n</tool_call>"
+)
+SCHEMAS = {
+    "query_patient": {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "limit": {"type": "integer"},
+            "memo": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        },
+    }
+}
+
+
+def test_parse_xml_string_args_by_schema():
+    """스키마를 주면 글 인자는 숫자만이어도 글 그대로(null을 받는 글은 None) — 주지 않으면(학습 보상·노트북) 예전대로
+    JSON으로 읽는다"""
+    assert parse_tool_calls(NAME_CALL, SCHEMAS)[1] == [
+        {"name": "query_patient", "input": {"name": "4321", "limit": 3, "memo": None}}
+    ]
+    assert parse_tool_calls(NAME_CALL)[1] == [
+        {"name": "query_patient", "input": {"name": 4321, "limit": 3, "memo": "None"}}
+    ]
+    # 스키마에 없는 도구·인자는 예전대로
+    assert parse_tool_calls(NAME_CALL, {"other": {}})[1][0]["input"]["name"] == 4321
+
+
+def test_parse_drops_lone_think_tags():
+    """짝 없이 남은 생각 태그는 글에서 뺀다 — 호출은 그대로"""
+    call = '<tool_call>{"name": "f", "arguments": {}}</tool_call>'
+    assert parse_tool_calls("</think>\n\n" + call) == ("", [{"name": "f", "input": {}}])
+    assert parse_tool_calls("<think>음 " + call) == ("음", [{"name": "f", "input": {}}])
+    assert parse_tool_calls("<think>음</think>끝") == ("끝", [])

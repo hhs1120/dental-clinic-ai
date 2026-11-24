@@ -79,3 +79,43 @@ def test_no_tools_keeps_judge_path(tmp_path):
     )
     assert r.ok and r.data == {"label": "예약"} and r.stop_reason is None and r.content is None
     assert seen == [None]
+
+
+def test_gateway_reads_string_args_by_tool_schema(tmp_path):
+    """게이트웨이는 도구 입력 스키마로 XML 값을 읽는다 — 숫자만인 글 인자가 정수가 되어 인자 검사에 걸리지 않게"""
+    tools = [
+        {
+            "name": "query_patient",
+            "description": "d",
+            "input_schema": {"type": "object", "properties": {"name": {"type": "string"}}},
+        }
+    ]
+    xml = "<tool_call>\n<function=query_patient>\n<parameter=name>\n4321\n</parameter>\n</function>\n</tool_call>"
+    r, _ = _run(tmp_path, xml, tools)
+    assert r.tool_calls == ({"id": "local_0", "name": "query_patient", "input": {"name": "4321"}},)
+
+
+def test_mlx_generate_tool_limit(monkeypatch):
+    """도구 호출 출력 상한은 LOCAL_TOOL_MAX_TOKENS — 판정기(도구 없음)는 LOCAL_MAX_TOKENS 그대로, max_tokens를 주면 그 값"""
+    import sys
+    import types
+
+    seen = []
+    fake = types.SimpleNamespace(
+        generate=lambda m, t, prompt, max_tokens: seen.append(max_tokens) or "x"
+    )
+    monkeypatch.setitem(sys.modules, "mlx_lm", fake)
+
+    class Tok:
+        def apply_chat_template(self, messages, **kw):
+            return "p"
+
+        def encode(self, text):
+            return [1]
+
+    monkeypatch.setattr(llm, "_local_model", lambda name, cfg: (None, Tok(), name))
+    llm._mlx_generate("m", {}, MSGS)
+    llm._mlx_generate("m", {}, MSGS, tools=[{"type": "function"}])
+    llm._mlx_generate("m", {}, MSGS, tools=[{"type": "function"}], max_tokens=llm.LOCAL_MAX_TOKENS)
+    assert seen == [llm.LOCAL_MAX_TOKENS, llm.LOCAL_TOOL_MAX_TOKENS, llm.LOCAL_MAX_TOKENS]
+    assert llm.LOCAL_MAX_TOKENS == 256  # 판정기 상한은 그대로

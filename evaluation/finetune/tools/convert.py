@@ -6,12 +6,14 @@
 - 글 전용 클래스(Qwen3_5ForCausalLM)로 저장한 config는 model_type이 qwen3_5_text라 mlx-lm이 모른다 — 변환 전에
   MODEL_TYPES로 바꾼다(mlx-lm qwen3_5는 text_config가 없으면 평평한 config를 글 config로 읽는다)
 - 변환 뒤 valid 앞 N건(grpo_valid.jsonl 순서, 노트북 예측이 있는 것)을 게이트웨이 로컬 갈래 생성(shared.llm._mlx_generate —
-  같은 채팅 템플릿·생각 끔·탐욕 디코딩)으로 다시 내 노트북 예측(valid_pred.jsonl, 기본은 merged/ 옆)과 글·첫 호출이 같은지
-  출력한다. GPU(fp16·4비트)와 MLX(bf16)의 수치 차이로 글이 갈릴 수 있어 첫 호출을 따로 본다. 맞춰 볼 줄이 0건이면
-  변환하지 않고 실패
+  같은 채팅 템플릿·생각 끔·탐욕 디코딩, 출력 상한은 노트북 MAX_NEW_TOKENS와 같은 LOCAL_MAX_TOKENS)으로 다시 내 노트북
+  예측(valid_pred.jsonl, 기본은 merged/ 옆)과 글·첫 호출이 같은지 출력한다. GPU(fp16·4비트)와 MLX(bf16)의 수치 차이로
+  글이 갈릴 수 있어 첫 호출을 따로 본다. 맞춰 볼 줄이 0건이면 변환하지 않고 실패. 첫 호출이 하나라도 다르면 exit 1 —
+  변환한 models/<name>은 남는다(맞춰 보기만 다시 하려면 --compare-only: 변환을 건너뛰고 있는 models/<name>으로)
 - mlx_lm은 import하지 않고 하위 프로세스로 부른다(mlx_lm import는 게이트웨이 mlx 갈래 안에서만)
 
   uv run --group finetune python -m evaluation.finetune.tools.convert <merged_dir> <name> [--pred <jsonl>] [--n 5]
+      [--compare-only]
 """
 
 import argparse
@@ -56,7 +58,9 @@ def convert(merged: Path, name: str, *, models: Path = MODELS, run=subprocess.ru
             f"{merged}/config.json 없음 — 노트북 마지막 칸의 merged/ 폴더를 준다"
         )
     if out.exists():
-        raise FileExistsError(f"{out} 이미 있음 — 지우거나 다른 이름으로")
+        raise FileExistsError(
+            f"{out} 이미 있음 — 지우거나 다른 이름으로(맞춰 보기만 다시 하려면 --compare-only)"
+        )
     _fix_model_type(merged)
     out.parent.mkdir(parents=True, exist_ok=True)
     run(command(merged, out), check=True)
@@ -116,6 +120,11 @@ def main(argv=None) -> int:
         "--pred", type=Path, help="노트북 valid 예측(기본: merged 옆 valid_pred.jsonl)"
     )
     parser.add_argument("--n", type=int, default=N_DEFAULT)
+    parser.add_argument(
+        "--compare-only",
+        action="store_true",
+        help="변환을 건너뛰고 이미 있는 models/<name>으로 맞춰 보기만",
+    )
     args = parser.parse_args(argv)
     pred = args.pred or default_pred(args.merged)
     if not pred.exists():
@@ -131,19 +140,33 @@ def main(argv=None) -> int:
     if not rows:  # 맞춰 볼 줄이 없으면 변환을 확인할 수 없다 — 통과로 치지 않는다
         print(f"맞춰 볼 줄 0건 — {pred}의 id가 {VALID}에 없다(노트북에 올린 것과 같은 valid인지)")
         return 1
-    try:
-        out = convert(args.merged, args.name)
-    except (FileNotFoundError, FileExistsError) as e:
-        print(e)
-        return 1
-    print(f"→ {out}")
+    if args.compare_only:
+        out = MODELS / args.name
+        if not (out / "config.json").exists():
+            print(f"{out} 없음 — --compare-only는 이미 변환한 모델로만")
+            return 1
+    else:
+        try:
+            out = convert(args.merged, args.name)
+        except (FileNotFoundError, FileExistsError) as e:
+            print(e)
+            return 1
+        print(f"→ {out}")
+    return report(compare(rows, preds, local_generate(args.name, out)))
 
-    from shared.llm import _mlx_generate
+
+def local_generate(name: str, out: Path) -> Callable[[dict], str]:
+    """줄 → MLX 출력 글(게이트웨이 로컬 갈래 생성, 출력 상한은 노트북과 같은 LOCAL_MAX_TOKENS)"""
+    from shared.llm import LOCAL_MAX_TOKENS, _mlx_generate
 
     cfg = {"base": str(out)}
-    diffs = compare(
-        rows, preds, lambda r: _mlx_generate(args.name, cfg, r["prompt"], tools=r["tools"]).text
+    return lambda r: (
+        _mlx_generate(name, cfg, r["prompt"], tools=r["tools"], max_tokens=LOCAL_MAX_TOKENS).text
     )
+
+
+def report(diffs: list[dict]) -> int:
+    """줄마다 같음·다름을 찍고 첫 호출이 모두 같으면 0, 아니면 1"""
     for d in diffs:
         print(
             f"{d['id']}: 글 {'같음' if d['same_text'] else '다름'} · 첫 호출 {'같음' if d['same_call'] else '다름'}"

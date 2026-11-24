@@ -17,7 +17,10 @@
 - 표본: 종류마다 한 줄씩 돌아가며(GRPO_PICK_STAGE 난수, 줄 id 정렬 뒤) 전체 --n줄. 이름 조회가 목표인데 턴 정답 초안의
   환자 카드가 이미 입력에 있는 줄도 넣는다(바로 쓴 초안은 0 이하 — `score_train_step`)
 - 생성은 게이트웨이 로컬 갈래와 같은 모델·채팅 템플릿·생각 끔. 프롬프트(약 5천 토큰)를 한 번만 넣고 그 상태를 복사해
-  탐욕·표본을 낸다(같은 프롬프트를 K+1번 다시 읽지 않는다). 예측은 out/pick_<name>.jsonl에 한 줄씩(이어 돎)
+  탐욕·표본을 낸다(같은 프롬프트를 K+1번 다시 읽지 않는다). 온도 표본의 난수는 줄마다 seed·줄 id로 정해(mx.random.seed)
+  다시 돌려도 같다. 예측은 out/pick_<name>.jsonl에 한 줄씩(이어 돎 — 예측 줄의 줄 해시(row_hash)가 지금 학습 줄과 다르거나
+  없으면 다시 낸다: 데이터를 다시 만들면 옛 예측을 쓰지 않게)
+- K·GRPO_TEMP·출력 상한(LOCAL_MAX_TOKENS)은 GRPO 노트북 NUM_GEN·TEMPERATURE·MAX_NEW_TOKENS와 같아야 한다(테스트가 비교)
 
   uv run --group finetune python -m evaluation.finetune.tools.grpo_pick check <앞 차수 모델> [--n 400]
   uv run --group finetune python -m evaluation.finetune.tools.grpo_pick pick <SFT 모델> [--n 600] [--k 4]
@@ -25,6 +28,7 @@
 
 import argparse
 import copy
+import hashlib
 import json
 import random
 import sqlite3
@@ -76,6 +80,18 @@ def sample(rows: list[dict], n: int, seed: int, procs: tuple[str, ...] = ()) -> 
     return out[:n]
 
 
+def row_hash(row: dict) -> str:
+    """학습 줄 내용의 지문(sha256 앞 16자) — 이어 돌기가 같은 id의 다른 내용(다시 만든 데이터)을 가린다"""
+    raw = json.dumps(row, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def row_seed(seed: int, row_id: str) -> int:
+    """줄 하나의 온도 표본 난수 시드 — seed·GRPO_PICK_STAGE·줄 id에서(이어 돌아도 같은 표본)"""
+    raw = f"{seed}:{GRPO_PICK_STAGE}:{row_id}".encode()
+    return int.from_bytes(hashlib.sha256(raw).digest()[:4], "big")
+
+
 def score(row: dict, text: str) -> float:
     return score_train_step(
         row["gold_turn"], row["prior_calls"], first_call(text), _prompt_text(row), row["target"]
@@ -87,6 +103,7 @@ def predict(row: dict, texts: list[str], procs: tuple[str, ...] = ()) -> dict:
     rewards = [score(row, t) for t in texts]
     return {
         "id": row["id"],
+        "row_hash": row_hash(row),
         "kind": kinds.pick_kind(row, procs),
         "text": texts[0],
         "reward": rewards[0],
@@ -142,8 +159,9 @@ def table(preds: list[dict]) -> list[str]:
     return out
 
 
-def make_generate(name: str, k: int):
-    """줄 → [탐욕 글, 표본 글 k개] — 프롬프트 상태를 한 번 만들고 복사해 쓴다(shared.llm 로컬 갈래와 같은 모델·템플릿)"""
+def make_generate(name: str, k: int, seed: int):
+    """줄 → [탐욕 글, 표본 글 k개] — 프롬프트 상태를 한 번 만들고 복사해 쓴다(shared.llm 로컬 갈래와 같은 모델·템플릿).
+    표본 난수는 줄마다 row_seed로"""
     import mlx.core as mx
     import mlx_lm
     from mlx_lm.models.cache import make_prompt_cache
@@ -158,6 +176,7 @@ def make_generate(name: str, k: int):
         with llm._LOCAL_LOCK:
             model, tok, _label = llm._local_model(name, cfg)
             ids = tok.encode(llm._chat_prompt(tok, row["prompt"], row["tools"]))
+            mx.random.seed(row_seed(seed, row["id"]))
             cache = make_prompt_cache(model)
             model(mx.array(ids[:-1])[None], cache=cache)
             mx.eval([c.state for c in cache])
@@ -185,8 +204,14 @@ def _read(path: Path) -> list[dict]:
 def run(
     rows: list[dict], pred_path: Path, generate, k: int, procs: tuple[str, ...] = ()
 ) -> dict[str, dict]:
-    """표본 줄마다 예측을 pred_path에 이어 쓴다 → {id: 예측 줄}. 표본 수가 k보다 적은 옛 줄은 다시 낸다"""
-    preds = {p["id"]: p for p in _read(pred_path) if len(p["samples"]) >= k}
+    """표본 줄마다 예측을 pred_path에 이어 쓴다 → {id: 예측 줄}. 표본 수가 k보다 적거나 줄 해시가 지금 줄과 다른(없는)
+    옛 줄은 다시 낸다(같은 id는 나중 줄)"""
+    want = {r["id"]: row_hash(r) for r in rows}
+    preds = {
+        p["id"]: p
+        for p in _read(pred_path)
+        if len(p["samples"]) >= k and p.get("row_hash") == want.get(p["id"])
+    }
     todo = [r for r in rows if r["id"] not in preds]
     print(f"표본 {len(rows)}줄 · 이미 {len(rows) - len(todo)} · 이번 {len(todo)}")
     pred_path.parent.mkdir(parents=True, exist_ok=True)
@@ -222,7 +247,11 @@ def main(argv=None) -> int:
     seed, k = _seed(), args.k if args.cmd == "pick" else 0
     rows = sample(_read(TRAIN), args.n or SAMPLE[args.cmd], seed, procs)
     preds = run(
-        rows, HERE / "out" / f"{args.cmd}_{args.name}.jsonl", make_generate(args.name, k), k, procs
+        rows,
+        HERE / "out" / f"{args.cmd}_{args.name}.jsonl",
+        make_generate(args.name, k, seed),
+        k,
+        procs,
     )
     lines = table([preds[r["id"]] for r in rows])
     if args.cmd == "check":  # 표본이 없다 — 표시는 "앞 차수 모델이 틀리는 종류"라는 뜻

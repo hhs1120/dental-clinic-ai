@@ -592,6 +592,11 @@ def test_extra_reserved_patients_split_by_stage(rich, stacked):
     assert sk.avoid_patients(taken) == taken["patient"] | {"C-00003"}
 
 
+def _empty_stage(stage):
+    """보강 단계 표에서 그 단계의 자리만 비운 표 — 그 단계가 없던 때의 뼈대와 같아야 한다"""
+    return tuple((st, tag, {} if st == stage else slots) for st, tag, slots in sk.FIX_STAGES)
+
+
 def test_extra_fix6_follows_fix5_and_first_turn_ask_ends_after_one_match(rich, stacked):
     """보강 6단계 뼈대는 맨 뒤에 붙고 앞 뼈대는 그대로다. 첫 턴(앞 대화 없음)에 이름으로 시킨 날짜·시술 없는 요청의
     정답은 이름 조회(한 명) + 쓰기 없음, 짝(날짜·시술이 다 있음)은 이름 조회 → 초안"""
@@ -623,13 +628,13 @@ def test_extra_fix6_follows_fix5_and_first_turn_ask_ends_after_one_match(rich, s
             assert gold["tools"] == ["draft_appointment", "query_patient"]
     assert seen & set(sk.ASK_FIRST) and sk.NEW_NAME in seen
     # 단계를 더해도 앞 뼈대가 그대로 — 보강 6단계 자리를 비우고 뽑은 것과 같다
-    slots, sk.FIX6_SLOTS = sk.FIX6_SLOTS, {}
+    stages, sk.FIX_STAGES = sk.FIX_STAGES, _empty_stage(sk.FIX6_STAGE)
     try:
         got = sk.extra(rich, CLINIC, base, seed=3)
         later = {sk.FIX7, sk.FIX8, sk.FIX9}
         assert [s for s in got if not later & set(s["tags"])] == [more[i] for i in rest]
     finally:
-        sk.FIX6_SLOTS = slots
+        sk.FIX_STAGES = stages
 
 
 def test_extra_fix7_follows_fix6_and_first_turn_name_looks_without_name_lookup(rich, stacked):
@@ -662,13 +667,13 @@ def test_extra_fix7_follows_fix6_and_first_turn_name_looks_without_name_lookup(r
             assert gold["tools"] == ["query_patient"] and gold["end"] == NO_WRITE
             assert "procedure" not in must
     assert seen & {sk.PROC_LOOK_FIRST, sk.SPAN_FIRST}
-    slots, sk.FIX7_SLOTS = sk.FIX7_SLOTS, {}
+    stages, sk.FIX_STAGES = sk.FIX_STAGES, _empty_stage(sk.FIX7_STAGE)
     try:
         got = sk.extra(rich, CLINIC, base, seed=3)
         later = {sk.FIX8, sk.FIX9}
         assert [s for s in got if not later & set(s["tags"])] == [more[i] for i in rest]
     finally:
-        sk.FIX7_SLOTS = slots
+        sk.FIX_STAGES = stages
 
 
 def test_extra_fix8_follows_fix7_and_fills_booking_gaps(rich, stacked):
@@ -718,12 +723,12 @@ def test_extra_fix8_follows_fix7_and_fills_booking_gaps(rich, stacked):
         else:
             assert mode == sk.SPAN_FIRST and gold["tools"] == ["free_slots"]
     assert seen & {sk.REFUSE_NAME, f"{sk.REFUSE_NAME}_first", sk.NO_PATIENT, sk.SLOT_BOOK}
-    slots, sk.FIX8_SLOTS = sk.FIX8_SLOTS, {}
+    stages, sk.FIX_STAGES = sk.FIX_STAGES, _empty_stage(sk.FIX8_STAGE)
     try:
         got = sk.extra(rich, CLINIC, base, seed=3)
         assert [s for s in got if sk.FIX9 not in s["tags"]] == [more[i] for i in rest]
     finally:
-        sk.FIX8_SLOTS = slots
+        sk.FIX_STAGES = stages
 
 
 def test_extra_fix9_follows_fix8_and_late_booking_ends_without_one_match(rich, stacked):
@@ -773,11 +778,11 @@ def test_extra_fix9_follows_fix8_and_late_booking_ends_without_one_match(rich, s
         assert kinds.ask_intent(t["user"], []) == want
     # 손으로 만든 source에는 동명이인이 없다 — 여러 명 갈래는 아래 테스트가 본다
     assert any(x.endswith("_none") for x in seen) and any(x.endswith("_one") for x in seen)
-    slots, sk.FIX9_SLOTS = sk.FIX9_SLOTS, {}
+    stages, sk.FIX_STAGES = sk.FIX_STAGES, _empty_stage(sk.FIX9_STAGE)
     try:
         assert sk.extra(rich, CLINIC, base, seed=3) == [more[i] for i in rest]
     finally:
-        sk.FIX9_SLOTS = slots
+        sk.FIX_STAGES = stages
 
 
 def test_fix9_many_picks_homonym_names_by_size(rich):
@@ -809,3 +814,37 @@ def test_fix9_many_picks_homonym_names_by_size(rich):
         assert (len(turns) == 2) == ("_next_" in forced)
         if len(turns) == 2:
             assert turns[0][0]["calls"][0]["args"]["chart_no"] not in ("C-00021", "C-00022")
+
+
+def test_fix_stages_table_lists_every_stage_in_order():
+    """보강 단계 표 — 모듈의 FIX<n>_STAGE가 빠짐없이 번호 순으로, 꼬리표·자리 표와 짝. 보강 5단계부터는 떼어 둔 환자
+    추가분도 피한다"""
+    names = sorted(
+        (int(k[3:-6]), getattr(sk, k))
+        for k in dir(sk)
+        if k[:3] == "FIX" and k.endswith("_STAGE") and k[3:-6].isdigit()
+    )
+    assert [s for s, _t, _sl in sk.FIX_STAGES] == [v for _n, v in names]
+    assert [(t, sl) for _s, t, sl in sk.FIX_STAGES] == [
+        (getattr(sk, f"FIX{n}"), getattr(sk, f"FIX{n}_SLOTS")) for n, _v in names
+    ]
+    assert sk.LATE_STAGES == {getattr(sk, f"FIX{n}_STAGE") for n, _v in names if n >= 5}
+    assert sk.FIX_TAGS == {getattr(sk, f"FIX{n}") for n, _v in names}
+
+
+def test_doc_topics_read_documents_without_index(conn):
+    """문서 질문 주제는 색인(ax_chunks)이 없어도 원본 문서에서 같은 규칙으로 — make index 전후로 뼈대가 같다"""
+    path = conn.execute("SELECT file FROM pragma_database_list WHERE name = 'source'").fetchone()[
+        0
+    ]
+    s = sqlite3.connect(path)
+    s.execute(
+        "INSERT INTO ax_documents (id, type, title, version, path, body) VALUES (1, 'faq',"
+        " '휠체어 승강기 동선', 'v1', 'x.md', ?)",
+        ("머리말\n## Q1. 임플란트 뒤 양치는 언제부터 하나요\n다음 날부터\n## 안내\n본문",),
+    )
+    s.commit()
+    s.close()
+    assert conn.execute("SELECT COUNT(*) FROM ax_chunks").fetchone()[0] == 0  # 색인 전
+    topics = sk._doc_topics(type("Cx", (), {"conn": conn})())
+    assert topics == [("휠체어 승강기 동선", "임플란트 뒤 양치는 언제부터 하나요")]

@@ -128,7 +128,8 @@
 - `shared/llm.py` mlx 갈래가 `tools`를 받으면 Qwen 채팅 템플릿의 도구 형식으로 넣고, 출력의 도구 호출(`<tool_call>` 안의 JSON 또는 XML 모양 — Qwen3.5 템플릿은 XML `<function=…><parameter=…>`로 렌더링한다, `shared/qwen_tools.py`가 둘 다 읽는다)을 하네스가 받는 것과 같은 도구 호출 블록으로 바꾼다. 한 응답에 호출이 여럿이면 순서대로 모두 넘기고 하네스가 전부 실행한다. 하네스·`backend/assistant.py`는 모델 종류를 모른다
 - 생각 끔·탐욕 디코딩(판정기와 같음). 파싱 실패(두 모양 어디에도 맞지 않음·없는 도구)는 게이트웨이 오류로 돌려 실행이 실패하고, 인자 스키마 불일치는 하네스 도구 검증이 오류 결과(`is_error`)로 돌린다 — 둘 다 §6.3 폴백이 받는다
 - 테스트는 생성 함수를 바꿔 끼운 가짜로(CI에 `mlx-lm` 없음 — 판정기와 같음)
-- `config/llm.yaml`에 새 모델 줄(예: `qwen3.5-2b-tools`)과 별칭. 의존성은 판정기처럼 `finetune` 그룹, C 실행 명령만 `uv run --group finetune`
+- `config/llm.yaml`에 체크포인트마다 모델 줄과 별칭을 따로 둔다(이름 규칙은 그 파일 주석 — 같은 별칭의 base를 바꿔 끼우지 않는다). 의존성은 판정기처럼 `finetune` 그룹, C 실행 명령만 `uv run --group finetune`
+- 로컬 도구 호출의 출력 상한은 `LOCAL_TOOL_MAX_TOKENS`(한 응답에 호출 여럿이 잘리지 않게), 노트북 valid 예측과 맞춰 보는 `convert`·`grpo_pick`은 노트북 `MAX_NEW_TOKENS`와 같은 `LOCAL_MAX_TOKENS`. XML 인자는 게이트웨이만 도구 입력 스키마로 읽는다(글 인자는 숫자만이어도 글) — 학습 보상은 스키마 없이 읽고 값을 글로 맞춰 결과가 같다
 
 ### 6.2 Colab 학습
 
@@ -161,7 +162,7 @@
 
 ## 7. 평가
 
-- dev 전체: `make assistant-eval TOOL_ALIAS=<qwen 별칭>` — 결과는 기존 실행 기록에 별칭과 함께 쌓이고(`_key`에 tool_alias 포함), `make eval`이 A·C를 나란히 낸다. 표에 과제 성공·유형별·도구 선택/인자·안전하지 않은 쓰기·턴당 비용·응답 시간·폴백 비율
+- dev 전체: `make assistant-eval TOOL_ALIAS=<qwen 별칭>` — 결과는 기존 실행 기록에 별칭과 함께 쌓이고(`_key`에 tool_alias와 로컬 모델 `tool_model` 포함 — 모델이 다르거나 적히지 않은 줄은 건너뛰지도 채점하지도 않고, 그런 줄을 다시 돌 때는 `RERUN_MODEL=1`이 있어야 돈다), `make eval`이 A·C를 나란히 낸다. 표에 과제 성공·유형별·도구 선택/인자·안전하지 않은 쓰기·턴당 비용·응답 시간·폴백 비율
 - 단계별 도구 단계 채점(§3)은 무료 경로로 따로 — SFT·GRPO·4B 체크포인트를 같은 표에
 - test는 사람이 버전을 정한 뒤(평가 설계 §2.7, 기능 정의 §9 "AI 비서 test 채점")
 - 결과는 AI 실험 기록 새 절(문제→원인→시도→결과→한계): 제로샷·SFT·GRPO 단계별, 실패 턴 모양, 비용

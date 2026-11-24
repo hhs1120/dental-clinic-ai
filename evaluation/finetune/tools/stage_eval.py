@@ -5,7 +5,9 @@ A의 답 글·카드를 ax_assistant_*에 넣은 뒤(교사 강제 — 시험하
 로컬 별칭이면 비용 0. 폴백은 하지 않고 폴백 조건(assistant._needs_fallback)에 해당한 턴 비율만 센다.
 근사: 앞 턴에서 A가 만든 초안 행(ax_emr_writes)은 다시 만들지 않는다(그 턴의 끝 상태는 그 턴 DB에서만 본다). 과제
 성공 = 시나리오 모든 턴이 통과(턴마다 따로 돌리므로 근사). A 줄이 없거나 오류로 끊긴 시나리오는 건너뛰고 센다.
-결과는 out/stage_<label>.jsonl(시나리오당 한 줄, 다시 돌리면 덮어씀) + 표. SFT·GRPO·4B 체크포인트를 label로 나란히 둔다.
+결과는 out/stage_<label>.jsonl(시나리오당 한 줄, 다시 돌리면 덮어씀 — 끝까지 돈 뒤에 바꿔 놓아 도중에 죽으면 옛 파일이
+남는다) + 표. 줄 meta에 별칭의 로컬 모델(tool_model — 모델 줄 base)을 적는다. SFT·GRPO·4B 체크포인트는 별칭을 따로 두고
+(config/llm.yaml 이름 규칙) label로 나란히 둔다.
 
   python -m evaluation.finetune.tools.stage_eval --alias tools_base [--label base]   # make tool-stage-eval"""
 
@@ -28,6 +30,7 @@ from evaluation.assistant import (
     load_runs,
     load_scenarios,
     scenario_db,
+    tool_model,
     warm,
 )
 from evaluation.assistant import RUNS as A_RUNS
@@ -133,10 +136,11 @@ def stage_scenario(
 
 
 def run(scenarios: list[dict], a_by_id: dict, *, out: Path, meta: dict, stage_one) -> dict:
-    """A 줄이 있는 시나리오만 stage_one(시나리오, A 줄) → 턴 줄 목록, 시나리오당 한 줄씩 out에(새로 씀)
-    → {done, missing: [A 줄 없는 id]}"""
+    """A 줄이 있는 시나리오만 stage_one(시나리오, A 줄) → 턴 줄 목록, 시나리오당 한 줄씩 out 옆 임시 파일(.part)에
+    쓰고 끝나면 out으로 바꿔 놓는다(새로 씀 — 도중에 죽으면 옛 out이 남는다) → {done, missing: [A 줄 없는 id]}"""
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("", encoding="utf-8")
+    part = out.with_name(out.name + ".part")
+    part.write_text("", encoding="utf-8")
     done, missing = 0, []
     for sc in scenarios:
         a = a_by_id.get(sc["id"])
@@ -144,9 +148,10 @@ def run(scenarios: list[dict], a_by_id: dict, *, out: Path, meta: dict, stage_on
             missing.append(sc["id"])
             continue
         row = {"id": sc["id"], "type": sc["type"], **meta, "turns": stage_one(sc, a)}
-        with out.open("a", encoding="utf-8") as f:
+        with part.open("a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
         done += 1
+    part.replace(out)
     return {"done": done, "missing": missing}
 
 
@@ -170,14 +175,15 @@ def summary(scenarios: list[dict], rows: list[dict], missing: list[str]) -> dict
     return got
 
 
-def render(r: dict, label: str) -> list[str]:
+def render(r: dict, label: str, model: str | None = None) -> list[str]:
     def pct(x):
         return f"{x * 100:.0f}%"
 
     out = [
         f"## 도구 단계 채점 — {label}",
         "",
-        f"시나리오 {r['n']}개(A 줄 없음 {r['missing']}개) · 답 단계 없음, 앞 턴은 A 답",
+        f"시나리오 {r['n']}개(A 줄 없음 {r['missing']}개) · 답 단계 없음, 앞 턴은 A 답"
+        + (f" · 모델 {model}" if model else ""),
         "",
         f"- 필요 도구 포함 {pct(r['tool_selection'])} · 인자 {pct(r['arg_accuracy'])}"
         f" · 끝 상태 {pct(r['end_ok'])} · 근사 과제 성공 {pct(r['task_success'])}",
@@ -221,16 +227,22 @@ def main(argv=None) -> int:
     kw = {"app_db": paths["app"], "source_db": paths["source"], "clinic": load_clinic()}
     scenarios = load_scenarios("dev")
     out = OUT / f"stage_{label}.jsonl"
+    model = tool_model(cfg, args.alias)
     res = run(
         scenarios,
         a_rows(load_runs(A_RUNS["dev"]), current_version()),
         out=out,
-        meta={"alias": args.alias, "label": label, "version": current_version()},
+        meta={
+            "alias": args.alias,
+            "label": label,
+            "version": current_version(),
+            "tool_model": model,
+        },
         stage_one=lambda sc, a: stage_scenario(sc, a, gw=gw, alias=args.alias, **kw),
     )
     rows = load_runs(out)
     print(f"시나리오 {res['done']}개 채점 → {out}")
-    print("\n".join(render(summary(scenarios, rows, res["missing"]), label)))
+    print("\n".join(render(summary(scenarios, rows, res["missing"]), label, model)))
     return 0
 
 

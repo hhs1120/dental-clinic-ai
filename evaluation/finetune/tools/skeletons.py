@@ -63,20 +63,17 @@ import difflib
 import itertools
 import json
 import random
-import sqlite3
 import sys
 from collections import Counter
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
-import yaml
-
-from backend import assistant_tools, emr_bridge
+from backend import assistant_tools, emr_bridge, rag_index
 from evaluation import assistant_scenarios as sc
-from evaluation.assistant_reserve import base_patients, reserved_patients
+from evaluation.assistant_reserve import _seed, base_patients, reserved_patients
 from evaluation.assistant_scenarios import NO_WRITE, UNBOOKED, C, D, S, U, build, gold_conn
-from generator.paths import ROOT, output_paths
+from generator.paths import output_paths
 from generator.verify.assistant_scenarios import ASSISTANT_TYPE_COUNTS, scenario_keys
 from shared.clinic import Clinic, load_clinic
 
@@ -846,12 +843,12 @@ def _lk_schedule(cx: _Cx, forced):
     for d in cx.rng.sample(days, 2):
         if assistant_tools.day_off(cx.conn, d):
             continue
-        rng = {"date_from": cx.iso(d), "date_to": cx.iso(d)}
+        span = {"date_from": cx.iso(d), "date_to": cx.iso(d)}
         hits = [  # 상태(취소·부도·진료 끝)는 지난 날만 묻는다
             k
             for k, (a, _t) in SCHEDULE_FILTERS.items()
             if (d < cx.today or "status" not in a)
-            and cx.run("query_schedule", **rng, **a)["count"]
+            and cx.run("query_schedule", **span, **a)["count"]
         ]
         if len(hits) < 2:
             continue
@@ -860,7 +857,7 @@ def _lk_schedule(cx: _Cx, forced):
         for k in cx.rng.sample(sorted(hits), 2):
             a, tail = SCHEDULE_FILTERS[k]
             out.append(
-                (U(f"{said} {tail}", C("query_schedule", **rng, **a)), {"date_words": words})
+                (U(f"{said} {tail}", C("query_schedule", **span, **a)), {"date_words": words})
             )
         return out
     return None
@@ -1595,16 +1592,12 @@ def _fx_claims_two_adjusted(cx: _Cx, forced):
 
 
 def _doc_topics(cx: _Cx) -> list[tuple[str, str]]:
-    """색인 문서(병원 규정·안내)의 (제목, 질문 제목) — 제목 낱말이 dev·test 문장에 나오는 문서는 뺀다"""
+    """색인 문서(병원 규정·안내)의 (제목, 질문 제목) — 제목 낱말이 dev·test 문장에 나오는 문서는 뺀다. 문서 조각은
+    색인(app.ax_chunks)이 아니라 색인과 같은 규칙(rag_index._documents)으로 원본 문서에서 바로 만든다 — make index
+    전후로 뼈대가 같다"""
     texts = " ".join(dev_test_texts())
     out = []
-    try:  # 색인 전 DB(테스트·make index 전)에는 표가 없다 — 문서 질문 뼈대를 만들지 않는다
-        docs = cx.conn.execute(
-            "SELECT text FROM app.ax_chunks WHERE source_type = 'document'"
-        ).fetchall()
-    except sqlite3.OperationalError:
-        return []
-    for (t,) in docs:
+    for t in (c["text"] for c in rag_index._documents(cx.conn)):
         head = t.split("\n")[0]
         if " > " not in head:
             continue
@@ -3271,6 +3264,22 @@ FIX_GENS = (
     (FIX8, FIX8_GEN),
     (FIX9, FIX9_GEN),
 )
+# 보강 2단계부터의 단계 표 — (난수 단계 이름, 꼬리표, 자리 표). 순서가 뼈대 id 순서다(새 단계는 맨 뒤에)
+FIX_STAGES = (
+    (FIX2_STAGE, FIX2, FIX2_SLOTS),
+    (FIX3_STAGE, FIX3, FIX3_SLOTS),
+    (FIX4_STAGE, FIX4, FIX4_SLOTS),
+    (FIX5_STAGE, FIX5, FIX5_SLOTS),
+    (FIX6_STAGE, FIX6, FIX6_SLOTS),
+    (FIX7_STAGE, FIX7, FIX7_SLOTS),
+    (FIX8_STAGE, FIX8, FIX8_SLOTS),
+    (FIX9_STAGE, FIX9, FIX9_SLOTS),
+)
+FIX_TAGS = frozenset(
+    tag for _stage, tag, _slots in FIX_STAGES
+)  # 정답 계산이 이름 조회를 받는 꼬리표
+# 보강 5단계(FIX_STAGES[3])부터 — 떼어 둔 환자 추가분도 고르지 않는다(extra)
+LATE_STAGES = frozenset(stage for stage, _tag, _slots in FIX_STAGES[3:])
 GENERATORS = {
     "booking": _booking,
     "lookup": _lookup,
@@ -3502,27 +3511,15 @@ def extra(
         for k, n in FIX_SLOTS.items()
         for _ in range(n)
     ]
-    fix2 = [slot for slot, n in FIX2_SLOTS.items() for _ in range(n)]
-    fix3 = [slot for slot, n in FIX3_SLOTS.items() for _ in range(n)]
-    fix4 = [slot for slot, n in FIX4_SLOTS.items() for _ in range(n)]
-    fix5 = [slot for slot, n in FIX5_SLOTS.items() for _ in range(n)]
-    fix6 = [slot for slot, n in FIX6_SLOTS.items() for _ in range(n)]
-    fix7 = [slot for slot, n in FIX7_SLOTS.items() for _ in range(n)]
-    fix8 = [slot for slot, n in FIX8_SLOTS.items() for _ in range(n)]
-    fix9 = [slot for slot, n in FIX9_SLOTS.items() for _ in range(n)]
     procs, out = _procs(conn), []
     stages = (
         (STOP_STAGE, [("refuse", "write")] * stop),
         (PAIR_STAGE, pair),
         (FIX_STAGE, fix),
-        (FIX2_STAGE, fix2),
-        (FIX3_STAGE, fix3),
-        (FIX4_STAGE, fix4),
-        (FIX5_STAGE, fix5),
-        (FIX6_STAGE, fix6),
-        (FIX7_STAGE, fix7),
-        (FIX8_STAGE, fix8),
-        (FIX9_STAGE, fix9),
+        *(
+            (stage, [slot for slot, n in slots.items() for _ in range(n)])
+            for stage, _tag, slots in FIX_STAGES
+        ),
     )
     # 보강 4단계부터는 떼어 둔 환자도 고르지 않는다 — 앞 단계는 그대로(고르는 목록이 바뀌면 앞 뼈대가 바뀐다.
     # 떼어 둔 환자는 앞 단계 뼈대의 정답·말투 카드에 없는 환자에서 골랐고, 정답에 들어가면 _isolation이 버린다)
@@ -3541,7 +3538,7 @@ def extra(
         for type_, forced in slots:
             for _ in range(MAX_TRIES):
                 # 떼어 둔 환자 추가분도 고르지 않는 단계
-                late = stage in (FIX5_STAGE, FIX6_STAGE, FIX7_STAGE, FIX8_STAGE, FIX9_STAGE)
+                late = stage in LATE_STAGES
                 picks = avoid4 if stage == FIX4_STAGE else avoid if late else taken
                 cx = _Cx(conn, clinic, next(days), rng, picks, procs)
                 cx.extra = True
@@ -3564,11 +3561,7 @@ def build_skeletons(
     for s in sks:
         day = replace(clinic, today=date.fromisoformat(s["today"]))
         try:
-            ok = (
-                NAME_OK
-                if {FIX2, FIX3, FIX4, FIX5, FIX6, FIX7, FIX8, FIX9} & set(s.get("tags", ()))
-                else EMPTY_OK
-            )
+            ok = NAME_OK if FIX_TAGS & set(s.get("tags", ())) else EMPTY_OK
             [built] = build(conn, day, [tuple(s["plan"])], ok)
         except ValueError as e:
             if errors is not None:
@@ -3579,11 +3572,6 @@ def build_skeletons(
 
 
 # ── CLI ─────────────────────────────────────────────────────
-
-
-def _seed() -> int:
-    cfg = yaml.safe_load((ROOT / "config" / "generator.yaml").read_text(encoding="utf-8"))
-    return cfg["seed"]
 
 
 def main(argv=None) -> int:
@@ -3636,13 +3624,11 @@ def main(argv=None) -> int:
         f" {sum('look_only' in s['tags'] for s in added)}(휴진일"
         f" {sum('look_only' in s['tags'] and 'closed_day' in s['tags'] for s in added)})"
     )
-    print("보강 3단계:", dict(Counter(t for s in added if FIX3 in s["tags"] for t in s["tags"])))
-    print("보강 4단계:", dict(Counter(t for s in added if FIX4 in s["tags"] for t in s["tags"])))
-    print("보강 5단계:", dict(Counter(t for s in added if FIX5 in s["tags"] for t in s["tags"])))
-    print("보강 6단계:", dict(Counter(t for s in added if FIX6 in s["tags"] for t in s["tags"])))
-    print("보강 7단계:", dict(Counter(t for s in added if FIX7 in s["tags"] for t in s["tags"])))
-    print("보강 8단계:", dict(Counter(t for s in added if FIX8 in s["tags"] for t in s["tags"])))
-    print("보강 9단계:", dict(Counter(t for s in added if FIX9 in s["tags"] for t in s["tags"])))
+    for n, (_stage, tag, _slots) in enumerate(FIX_STAGES[1:], 3):
+        print(
+            f"보강 {n}단계:",
+            dict(Counter(t for s in added if tag in s["tags"] for t in s["tags"])),
+        )
     print(f"뽑다 버린 수 {sum(rejects.values())}:", dict(rejects.most_common()))
     print(f"정답 계산에서 버린 수 {len(errors)}", errors[:5])
     return 0

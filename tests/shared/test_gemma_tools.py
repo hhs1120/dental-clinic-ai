@@ -163,3 +163,44 @@ def test_gemma_format_rejects_qwen_calls_and_qwen_default_rejects_gemma(tmp_path
         "q", task="assistant", messages=MSGS, tools=TOOLS
     )
     assert r.ok and r.stop_reason == "end_turn" and r.tool_calls == ()
+
+
+def test_parse_allows_spaces_around_colons_and_commas():
+    """콜론·쉼표 앞뒤 공백(`{a: <|"|>x<|"|>, b: 3}`)도 읽는다"""
+    raw = f"<|tool_call>call:free_slots{{ date: {Q}2026-12-04{Q} , limit: 3, codes: [ {Q}a{Q} , 2 ] }}<tool_call|>"
+    assert parse_tool_calls(raw) == (
+        "",
+        [{"name": "free_slots", "input": {"date": "2026-12-04", "limit": 3, "codes": ["a", 2]}}],
+    )
+
+
+def _use(id_, name):
+    return {"type": "tool_use", "id": id_, "name": name, "input": {}}
+
+
+def _result(id_):
+    return {"type": "tool_result", "tool_use_id": id_, "content": "r"}
+
+
+def test_to_gemma_pairs_results_with_the_previous_call_across_rounds():
+    """게이트웨이 로컬 갈래의 호출 id는 응답마다 local_0부터 — 3라운드 이상이어도 도구 결과 이름은 바로 앞 assistant
+    메시지의 호출에서 찾는다(뒤 라운드가 앞 이름을 덮어쓰지 않게)"""
+    msgs = [
+        {"role": "user", "content": "말"},
+        {"role": "assistant", "content": [_use("local_0", "free_slots")]},
+        {"role": "user", "content": [_result("local_0")]},
+        {
+            "role": "assistant",
+            "content": [_use("local_0", "query_patient"), _use("local_1", "free_slots")],
+        },
+        {"role": "user", "content": [_result("local_0"), _result("local_1")]},
+        {"role": "assistant", "content": [_use("local_0", "draft_appointment")]},
+        {"role": "user", "content": [_result("local_0")]},
+    ]
+    hf, _tools = to_gemma(None, msgs, TOOLS)
+    assert [m["name"] for m in hf if m["role"] == "tool"] == [
+        "free_slots",
+        "query_patient",
+        "free_slots",
+        "draft_appointment",
+    ]

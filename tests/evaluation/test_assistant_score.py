@@ -202,7 +202,7 @@ def test_run_scenario_shares_one_log_across_scenarios(conn, tmp_path):
     # 시나리오마다 도구 단계 1회(done_tools) + 답 단계 1회
     assert [t["cost_usd"] for t in first["turns"] + second["turns"]] == [0.02, 0.02]
     assert first["turns"][0]["text"] == "안녕하세요" and first["turns"][0]["cards"] == []
-    assert first["turns"][0]["tool_fallback_reason"] is None  # A는 폴백 없음
+    assert "tool_fallback" not in first["turns"][0]  # A는 폴백 키가 없다(턴 결과 모양 그대로)
     lines = (tmp_path / "llm.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 4
     day = date.fromisoformat(json.loads(lines[0])["at"][:10])
@@ -448,33 +448,113 @@ def test_makefile_c_run_uses_finetune_group():
     """C(TOOL_ALIAS=…) 실행은 mlx-lm이 있는 finetune 그룹으로 — A(별칭 없음)는 기본 그룹 그대로"""
     text = (ev.ROOT / "Makefile").read_text(encoding="utf-8")
     recipe = text.split("\nassistant-eval:\n", 1)[1].splitlines()[0]
-    assert "$(if $(TOOL_ALIAS),--group finetune)" in recipe
+    assert "$(if $(filter-out chat,$(TOOL_ALIAS)),--group finetune)" in recipe
+    assert "$(if $(PLAN),--plan)" in recipe and "$(if $(RERUN_MODEL),--rerun-model)" in recipe
 
 
-def _row(id_, tool_alias, version=None):
+def _row(id_, tool_alias, version=None, model=None):
     return {
         "id": id_,
         "type": "lookup",
         "version": version or ev.current_version(),
         "tool_alias": tool_alias,
         "reply_alias": "chat",
+        **({"tool_model": model} if model else {}),
         "turns": [_t([FREE_CALL])],
     }
 
 
 def test_score_all_pairs_a_first(tmp_path, monkeypatch):
-    """지금 버전 실행 줄에 있는 (도구, 답) 별칭 쌍마다 채점 — 기본(A)이 먼저, 옛 버전 별칭은 빼고"""
+    """지금 버전 실행 줄에 있는 (도구, 답) 별칭 쌍마다 채점 — 기본(A)이 먼저, 옛 버전 별칭은 빼고. 로컬 별칭은 지금
+    모델(tool_model)의 줄만"""
     out = tmp_path / "runs.jsonl"
-    rows = [_row("a", "tools_qwen"), _row("a", "chat"), _row("a", "zzz", version="old")]
+    rows = [
+        _row("a", "tools_qwen", model="org/repo"),
+        _row("b", "tools_qwen"),  # 모델이 적히지 않은 옛 줄 — 지금 모델로 보지 않는다
+        _row("c", "tools_qwen", model="org/old"),
+        _row("a", "chat"),
+        _row("a", "zzz", version="old"),
+    ]
     out.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     monkeypatch.setitem(ev.RUNS, "dev", out)
     monkeypatch.setattr(ev, "load_scenarios", lambda split: SCENARIOS)
+    monkeypatch.setattr(ev, "load_config", lambda: LOCAL_CFG)
     got = ev.score_all("dev")
     assert [(r["tool_alias"], r["reply_alias"]) for r in got] == [
         ("chat", "chat"),
         ("tools_qwen", "chat"),
     ]
     assert [r["n"] for r in got] == [1, 1]
+    assert "tool_model" not in got[0] and got[1]["tool_model"] == "org/repo"
+    assert "도구 모델 org/repo" in "\n".join(ev.render(got[1]))
+    assert "도구 모델" not in "\n".join(ev.render(got[0]))
+
+
+def test_tool_model_names_local_base_and_adapter():
+    cfg = {
+        "aliases": {"chat": ["s"], "q": ["m"], "j": ["a"]},
+        "models": {
+            "s": {},
+            "m": {"provider": "mlx", "base": "models/2b-sft4"},
+            "a": {"provider": "mlx", "base": "org/base", "adapter": "ad/full"},
+        },
+    }
+    assert ev.tool_model(cfg, "chat") is None and ev.tool_model(cfg, "nope") is None
+    assert ev.tool_model(cfg, "q") == "models/2b-sft4"
+    assert ev.tool_model(cfg, "j") == "org/base+ad/full"
+
+
+def test_run_writes_model_and_reruns_when_model_changes(tmp_path):
+    """로컬 별칭 줄에는 tool_model — 같은 별칭의 모델이 바뀌거나 모델이 없는 옛 줄은 끝난 것으로 치지 않는다. A 줄 모양은
+    그대로(키 없음)"""
+    out = tmp_path / "runs.jsonl"
+
+    def one(sc):
+        return {"turns": [_t([FREE_CALL])]}
+
+    kw = dict(out=out, version="v1/v1", reply_alias="chat", run_one=one)
+    assert ev.run(SCENARIOS[:1], **kw, tool_alias="chat")["done"] == 1
+    assert "tool_model" not in ev.load_runs(out)[0]
+    assert ev.run(SCENARIOS[:1], **kw, tool_alias="chat")["done"] == 0
+    # 모델이 없는 옛 로컬 줄
+    with out.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({**_row("a", "q"), "version": "v1/v1"}) + "\n")
+    meta = ev.run_meta("v1/v1", "q", "chat", "models/x")
+    assert ev.plan(SCENARIOS[:1], out, meta)["model_changed"] == 1
+    assert ev.run(SCENARIOS[:1], **kw, tool_alias="q", model="models/x")["done"] == 1
+    assert ev.load_runs(out)[-1]["tool_model"] == "models/x"
+    assert ev.run(SCENARIOS[:1], **kw, tool_alias="q", model="models/x")["done"] == 0
+    # 모델을 바꾸면 다시
+    got = ev.plan(SCENARIOS[:1], out, ev.run_meta("v1/v1", "q", "chat", "models/y"))
+    assert (len(got["todo"]), got["model_changed"]) == (1, 1)
+    # 처음 도는 시나리오는 모델이 바뀐 줄로 세지 않는다
+    got = ev.plan(SCENARIOS[:2], out, ev.run_meta("v1/v1", "q", "chat", "models/x"))
+    assert (len(got["todo"]), got["model_changed"]) == (1, 0)
+
+
+def test_run_stops_before_rerunning_changed_model(tmp_path, monkeypatch, capsys):
+    """같은 별칭의 모델이 바뀌어 다시 돌 줄이 있으면 --rerun-model 없이는 적재·게이트웨이 전에 멈춘다(과금 줄 다시 돌기
+    방지). --plan은 LLM 없이 수만 보이고 끝"""
+    _keep_aliases(monkeypatch)
+    out = tmp_path / "runs.jsonl"
+    out.write_text(json.dumps(_row("a", "tools_qwen", model="org/old")) + "\n", encoding="utf-8")
+    monkeypatch.setitem(ev.RUNS, "dev", out)
+    monkeypatch.setattr(ev, "load_scenarios", lambda split: SCENARIOS)
+    monkeypatch.setattr(ev, "load_config", lambda: LOCAL_CFG)
+
+    def never(name, c):
+        raise AssertionError("적재하지 않는다")
+
+    monkeypatch.setattr(ev.llm, "_local_model", never)
+    monkeypatch.setattr(ev, "make_gateway", _no_gateway)
+    monkeypatch.setattr(ev, "score", lambda *a: pytest.fail("채점까지 가지 않는다"))
+    assert ev.main(["run", "--split", "dev", "--tool-alias", "tools_qwen"]) == 1
+    printed = capsys.readouterr().out
+    assert "실행 3개 · 건너뜀 0개 — 도구 모델 org/repo" in printed and "--rerun-model" in printed
+    assert ev.main(["run", "--split", "dev", "--tool-alias", "tools_qwen", "--plan"]) == 0
+    monkeypatch.setattr(ev.llm, "_local_model", lambda name, c: None)
+    with pytest.raises(_GatewayMade):
+        ev.main(["run", "--split", "dev", "--tool-alias", "tools_qwen", "--rerun-model"])
 
 
 def test_score_all_without_rows_keeps_default_block(tmp_path, monkeypatch):

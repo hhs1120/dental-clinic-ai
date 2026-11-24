@@ -56,7 +56,6 @@ CALL_SHAPES = ("call", "pair", "patient_first", "nochart_call")
 # 하는 턴이 여기서 나온다), 나머지는 환자 카드가 섞인 모양
 SHAPE_WEIGHTS = (2, 2, 1, 1)
 PATIENT_CARDS = ("prep_rows", "missed_patients", "query_schedule", "query_charts", "query_patient")
-NO_CARDS = ("free_slots", "ask_records", "done_tools", "draft_appointment")
 FAILED_SHARE = 0.08  # 앞 목록에 기대는 턴이 있는 변형 중 앞 답을 실패로 두는 비율
 WRONG_CHART_SHARE = (
     0.15  # 앞 목록 다시 부르기 변형 중 통화 id를 차트번호로 넣은 틀린 호출을 앞에 넣는 비율

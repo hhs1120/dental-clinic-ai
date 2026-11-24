@@ -715,8 +715,12 @@ def _turn(conn, gw, searcher, clinic, conversation_id, seq, history, text, on_ev
         "cards": cards,
         "tool_calls": tool_calls,
         "run_id": outcome.run_id,
-        "tool_fallback": reason is not None,
-        "tool_fallback_reason": reason,
+        # 로컬 도구 별칭만(튜닝 설계 §6.3) — A(도구 별칭 = 폴백 별칭)의 결과 모양은 그대로
+        **(
+            {"tool_fallback": reason is not None, "tool_fallback_reason": reason}
+            if TOOL_ALIAS != FALLBACK_ALIAS
+            else {}
+        ),
     }
 
 

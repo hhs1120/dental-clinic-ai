@@ -198,3 +198,14 @@ def test_reply_cards_reach_next_turn_history(conn, tmp_path):
     assert [(c["type"], c["id"]) for c in got["turns"][0]["cards"]] == [("patient", "C-00001")]
     second = got["examples"][2]["messages"][0]["content"]
     assert 'AI 비서: 김철수 환자입니다.\n카드: [{"type": "patient", "id": "C-00001"}]' in second
+
+
+def test_capture_mismatch_is_not_a_turn_error(monkeypatch):
+    """대본과 실제 실행이 어긋나면(코드 버그) 턴 예외(RuntimeError — 변형을 버림)가 아닌 CaptureMismatch로 멈춘다 —
+    -O에서도 사라지지 않게 assert가 아니다"""
+    from evaluation.finetune.tools import capture as cp
+
+    monkeypatch.setattr(cp, "run_scenario", lambda sc, **kw: {"turns": []})
+    with pytest.raises(cp.CaptureMismatch) as e:
+        capture({"id": "x", "turns": []}, [[]], app_db=None, source_db=None, clinic=CLINIC)
+    assert not isinstance(e.value, RuntimeError)

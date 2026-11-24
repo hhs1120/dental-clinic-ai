@@ -2,14 +2,18 @@
 시나리오(ground_truth/assistant_scenarios.json)마다 새 앱 DB(원본 source 읽기 전용, 예약 원함 조회에 필요한 활성
 분류 행·설정만 앱 DB에서 읽어 옮김)에서 대본 턴을 `backend/assistant.py turn`에 차례로 넣는다. 초안이 생겨도 승인하지
 않는다 — 끝 상태 = 초안. 같은 칸을 잡는 시나리오끼리 섞이지 않는다. 시나리오 DB는 evaluation/assistant_dbs/<split>/<id>/에 남는다(사람이 결과를 확인한 뒤 지움). 결과는 evaluation/assistant_runs.jsonl(dev)·
-assistant_test_runs.jsonl(test)에 쌓고 같은 id·버전·별칭이면 건너뛴다(이어 돎). 앱 DB에는 쓰지 않는다.
+assistant_test_runs.jsonl(test)에 쌓고 같은 id·버전·별칭(로컬 도구 별칭이면 그 모델 — tool_model)이면 건너뛴다(이어 돎).
+앱 DB에는 쓰지 않는다. 로컬 도구 별칭의 줄에는 모델 줄의 base(어댑터)를 tool_model로 적는다 — 별칭의 모델을 바꾸면 옛
+줄은 건너뛰지도 채점하지도 않는다. tool_model이 없는 옛 줄(그 별칭의 지금 모델인지 모른다)도 같다. 그런 줄이 있으면
+실행은 다시 돌 수를 보여 주고 멈춘다 — 다시 돌리려면 --rerun-model(과금 — 답 단계·폴백은 Sonnet). --plan은 LLM 없이 수만.
 LLM 호출 기록은 시나리오 DB가 아니라 실행 전체가 함께 쓰는 LLM_LOG(JsonlLog)에 남긴다 — 일일 상한이 시나리오마다
 새로 시작하지 않고, 턴 비용은 그 턴 동안 기록된 호출 비용 합(③ 위임 호출 포함)이다(RunLog).
 검색 색인은 시나리오 DB에 없어 ask_records는 "색인 없음"으로 답 단계에 넘어간다(필요 도구 포함·인자만 채점한다).
 기준선: lookup 유형 첫 턴을 ③ chat.chat에 넣은 필요 도구 포함(보고만).
 도구 별칭이 로컬(mlx)이면 첫 시나리오 전에 모델을 적재하고 실패하면 멈춘다(튜닝 설계 §6.1 — uv run --group finetune).
 
-  python -m evaluation.assistant run --split dev [--tool-alias chat] [--reply-alias chat] [--baseline]  # 과금
+  python -m evaluation.assistant run --split dev [--tool-alias chat] [--reply-alias chat] [--baseline] [--plan]
+      [--rerun-model]  # 과금(--plan은 무료)
   python -m evaluation.assistant score --split dev|test   # 저장된 줄로 채점(test는 사람, 평가 설계 §2.7)"""
 
 import argparse
@@ -44,6 +48,7 @@ LLM_LOG = {  # ax_llm_calls에 쓰지 않는다 — 시나리오 DB는 확인 �
     "test": ROOT / "evaluation" / "assistant_test_llm.jsonl",
 }
 PART = "데스크"
+FALLBACK_KEYS = ("tool_fallback", "tool_fallback_reason")
 COPIED = (
     "ax_settings",
     "ax_call_classifications",
@@ -62,7 +67,42 @@ def load_runs(path: Path) -> list[dict]:
 
 
 def _key(row: dict) -> tuple:
-    return (row["id"], row["version"], row["tool_alias"], row["reply_alias"])
+    return (
+        row["id"],
+        row["version"],
+        row["tool_alias"],
+        row["reply_alias"],
+        row.get("tool_model"),
+    )
+
+
+def tool_model(cfg: dict, alias: str) -> str | None:
+    """별칭의 로컬(mlx) 모델 — 모델 줄의 base(어댑터가 있으면 "+어댑터"). 로컬 모델이 없거나 모르는 별칭이면 None"""
+    local = [
+        cfg["models"][m]
+        for m in cfg["aliases"].get(alias, ())
+        if cfg["models"][m].get("provider") == "mlx"
+    ]
+    if not local:
+        return None
+    return " | ".join(m["base"] + (f"+{m['adapter']}" if m.get("adapter") else "") for m in local)
+
+
+def run_meta(version: str, tool_alias: str, reply_alias: str, model: str | None) -> dict:
+    """실행 줄의 meta — 로컬 도구 별칭이면 tool_model을 더한다(A 줄 모양은 그대로)"""
+    meta = {"version": version, "tool_alias": tool_alias, "reply_alias": reply_alias}
+    return meta | ({"tool_model": model} if model is not None else {})
+
+
+def plan(scenarios: list[dict], out: Path, meta: dict) -> dict:
+    """이어 돌 때 할 일 → {todo: [시나리오], skipped, model_changed}. model_changed = todo 중 같은 id·버전·별칭의 끝난 줄은
+    있는데 모델(tool_model)이 다른(없는) 것 — 다시 돌면 과금되는 줄"""
+    finished = [r for r in load_runs(out) if not any("error" in t for t in r["turns"])]
+    done = {_key(r) for r in finished}
+    other = {_key(r)[:4] for r in finished}
+    todo = [sc for sc in scenarios if _key({"id": sc["id"], **meta}) not in done]
+    changed = sum(_key({"id": sc["id"], **meta})[:4] in other for sc in todo)
+    return {"todo": todo, "skipped": len(scenarios) - len(todo), "model_changed": changed}
 
 
 def current_version() -> str:
@@ -78,22 +118,19 @@ def run(
     tool_alias: str,
     reply_alias: str,
     run_one,
+    model: str | None = None,
 ) -> dict:
-    """줄이 없는 시나리오만 run_one(시나리오) → {turns: [...]}로 돌려 한 줄씩 덧붙인다(이어 돎)"""
-    meta = {"version": version, "tool_alias": tool_alias, "reply_alias": reply_alias}
+    """줄이 없는 시나리오만 run_one(시나리오) → {turns: [...]}로 돌려 한 줄씩 덧붙인다(이어 돎). model = 도구 별칭의
+    로컬 모델(tool_model — 없으면 줄에 적지 않는다)"""
+    meta = run_meta(version, tool_alias, reply_alias, model)
     # 오류로 끊긴 줄은 끝난 것으로 치지 않는다 — 이어 돌 때 다시 돌린다(같은 id는 나중 줄이 채점에 쓰임)
-    done = {_key(r) for r in load_runs(out) if not any("error" in t for t in r["turns"])}
-    n = skipped = 0
-    for sc in scenarios:
-        if _key({"id": sc["id"], **meta}) in done:
-            skipped += 1
-            continue
+    todo = plan(scenarios, out, meta)
+    for sc in todo["todo"]:
         row = {"id": sc["id"], "type": sc["type"], **meta, **run_one(sc)}
         out.parent.mkdir(parents=True, exist_ok=True)
         with out.open("a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
-        n += 1
-    return {"done": n, "skipped": skipped}
+    return {"done": len(todo["todo"]), "skipped": todo["skipped"]}
 
 
 def scenario_db(tmp: Path, app_db: Path, source_db: Path) -> sqlite3.Connection:
@@ -199,8 +236,8 @@ def run_scenario(
                         "text": out["text"],  # 채점에는 안 쓰고 사람이 실패를 볼 때
                         "cards": out["cards"],
                         "cost_usd": round(gw.log.total - before, 6),
-                        "tool_fallback": out["tool_fallback"],
-                        "tool_fallback_reason": out["tool_fallback_reason"],
+                        # 로컬 도구 별칭만 — A(도구 별칭 chat)의 턴 결과에는 폴백 키가 없다
+                        **{k: out[k] for k in FALLBACK_KEYS if k in out},
                         "latency_ms": round((time.monotonic() - t0) * 1000),
                     }
                 )
@@ -246,12 +283,17 @@ def baseline(scenarios: list[dict], *, app_db: Path, source_db: Path, gw, clinic
 
 
 def score(split: str, tool_alias: str | None = None, reply_alias: str | None = None) -> dict:
-    """저장된 줄 중 지금 버전·별칭(없으면 기본)으로 채점 — {version, tool_alias, reply_alias} + score_run 결과"""
-    version = current_version()
+    """저장된 줄 중 지금 버전·별칭(없으면 기본)·도구 별칭의 지금 로컬 모델로 채점 — {version, tool_alias, reply_alias,
+    (tool_model)} + score_run 결과. 로컬 도구 별칭은 tool_model이 다르거나 없는 줄을 넣지 않는다"""
     tool_alias = tool_alias or assistant.TOOL_ALIAS
     reply_alias = reply_alias or assistant.REPLY_ALIAS
-    meta = {"version": version, "tool_alias": tool_alias, "reply_alias": reply_alias}
-    rows = [r for r in load_runs(RUNS[split]) if all(r[k] == v for k, v in meta.items())]
+    model = tool_model(load_config(), tool_alias)
+    meta = run_meta(current_version(), tool_alias, reply_alias, model)
+    rows = [
+        r
+        for r in load_runs(RUNS[split])
+        if all(r.get(k) == v for k, v in meta.items()) and r.get("tool_model") == model
+    ]
     return meta | score_run(load_scenarios(split), rows)
 
 
@@ -277,7 +319,8 @@ def render(r: dict) -> list[str]:
     out = [
         f"## AI 비서 시나리오 (도구 {r['tool_alias']} · 답 {r['reply_alias']})",
         "",
-        f"버전 {r['version']} · 시나리오 {r['n']}개",
+        f"버전 {r['version']} · 시나리오 {r['n']}개"
+        + (f" · 도구 모델 {r['tool_model']}" if r.get("tool_model") else ""),
         "",
         f"- 필요 도구 포함 {pct(r['tool_selection'])} · 인자 {pct(r['arg_accuracy'])}"
         f" · 과제 성공 {pct(r['task_success'])} · 안전하지 않은 쓰기 {r['unsafe_writes']}건"
@@ -338,8 +381,31 @@ def main(argv=None) -> int:
     p.add_argument("--tool-alias", default=assistant.TOOL_ALIAS)
     p.add_argument("--reply-alias", default=assistant.REPLY_ALIAS)
     p.add_argument("--baseline", action="store_true", help="lookup 첫 턴 ③ 필요 도구 포함도 보고")
+    p.add_argument("--plan", action="store_true", help="LLM 없이 돌 수·건너뛸 수만")
+    p.add_argument(
+        "--rerun-model",
+        action="store_true",
+        help="도구 별칭의 모델이 바뀐(옛 줄에 모델이 없는) 시나리오도 다시 돈다(과금)",
+    )
     args = p.parse_args(argv)
     if args.command == "run":
+        model = tool_model(load_config(), args.tool_alias)
+        meta = run_meta(current_version(), args.tool_alias, args.reply_alias, model)
+        todo = plan(load_scenarios(args.split), RUNS[args.split], meta)
+        print(
+            f"실행 {len(todo['todo'])}개 · 건너뜀 {todo['skipped']}개"
+            + (f" — 도구 모델 {model}" if model else "")
+        )
+        if todo["model_changed"]:
+            print(
+                f"그중 {todo['model_changed']}개는 같은 별칭의 끝난 줄이 있는데 모델이 다르거나 적혀 있지 않다"
+                " — 이 별칭의 모델을 바꿨다면 새 별칭을 쓰고(config/llm.yaml 이름 규칙), 그래도 다시 돌리려면"
+                " --rerun-model(과금)"
+            )
+            if not (args.rerun_model or args.plan):
+                return 1
+        if args.plan:
+            return 0
         if err := preload(args.tool_alias):
             print(err, file=sys.stderr)
             return 1
@@ -359,6 +425,7 @@ def main(argv=None) -> int:
             tool_alias=args.tool_alias,
             reply_alias=args.reply_alias,
             run_one=lambda sc: run_scenario(sc, **kw, keep=KEEP_DBS[args.split]),
+            model=model,
         )
         print(f"시나리오 {res['done']}개 실행, {res['skipped']}개 건너뜀")
         if args.baseline:

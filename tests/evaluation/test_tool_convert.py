@@ -108,3 +108,46 @@ def test_main_fails_when_no_row_to_compare(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cv, "convert", never)
     assert cv.main([str(merged), "2b-sft"]) == 1
     assert "0건" in capsys.readouterr().out
+
+
+def _main_setup(tmp_path, monkeypatch, local_text):
+    """노트북 예측 한 줄(CALL)·valid 한 줄, 생성은 local_text를 돌려주는 가짜"""
+    merged = _merged(tmp_path)
+    (merged.parent / "valid_pred.jsonl").write_text(json.dumps({"id": "v1", "text": CALL}) + "\n")
+    valid = tmp_path / "grpo_valid.jsonl"
+    valid.write_text(json.dumps({"id": "v1", "prompt": [], "tools": []}) + "\n")
+    monkeypatch.setattr(cv, "VALID", valid)
+    monkeypatch.setattr(cv, "MODELS", tmp_path / "models")
+    seen = []
+    monkeypatch.setattr(
+        cv, "local_generate", lambda name, out: lambda r: seen.append(out) or local_text
+    )
+    return merged, seen
+
+
+def test_main_exit_1_when_first_call_differs(tmp_path, monkeypatch, capsys):
+    """변환 뒤 첫 호출이 노트북과 다르면 exit 1 — 변환한 모델은 남는다"""
+    merged, seen = _main_setup(tmp_path, monkeypatch, OTHER)
+    made = []
+    monkeypatch.setattr(
+        cv, "convert", lambda m, name: made.append(name) or tmp_path / "models" / name
+    )
+    assert cv.main([str(merged), "2b-sft4"]) == 1
+    assert made == ["2b-sft4"] and seen == [tmp_path / "models" / "2b-sft4"]
+    assert "1건 중 첫 호출 같음 0" in capsys.readouterr().out
+
+
+def test_main_compare_only_skips_convert(tmp_path, monkeypatch, capsys):
+    """--compare-only는 이미 있는 models/<name>으로 맞춰 보기만 — 없으면 실패"""
+    merged, seen = _main_setup(tmp_path, monkeypatch, CALL)
+
+    def never(*a, **kw):
+        raise AssertionError("변환하지 않는다")
+
+    monkeypatch.setattr(cv, "convert", never)
+    assert cv.main([str(merged), "2b-sft4", "--compare-only"]) == 1
+    assert "없음" in capsys.readouterr().out
+    (tmp_path / "models" / "2b-sft4").mkdir(parents=True)
+    (tmp_path / "models" / "2b-sft4" / "config.json").write_text("{}")
+    assert cv.main([str(merged), "2b-sft4", "--compare-only"]) == 0
+    assert seen == [tmp_path / "models" / "2b-sft4"]
