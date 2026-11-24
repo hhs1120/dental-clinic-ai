@@ -512,7 +512,7 @@ MODULE_LABELS = {
 PROMPT_PART_MAX = 80  # 확인 창의 "걸린 부분" 글자 수
 PAID_THEN = "LLM 호출 비용이 나간다"
 _PYTHON = re.compile(r"python[\d.]*")
-_SCRIPT = re.compile(r"(?:\./)?(backend|evaluation)/(\w+)\.py")
+_SCRIPT = re.compile(r"(?:\./)?((?:backend|evaluation)(?:/\w+)*)/(\w+)\.py")  # 깊은 경로도
 _UV_VALUE_OPTS = {
     "--env-file", "--group", "--only-group", "--no-group", "--extra", "--with",
     "--with-requirements", "--python", "-p", "--package", "--directory", "--project", "--index",
@@ -877,8 +877,13 @@ def _push_risk(args: list[str], cwd: Path) -> tuple[str, str, str] | None:
     return None
 
 
+def _script_module(m: re.Match) -> str:
+    """backend/x.py·evaluation/finetune/tools/x.py → 점으로 이은 모듈 이름"""
+    return f"{m.group(1).replace('/', '.')}.{m.group(2)}"
+
+
 def _module(tokens: list[str]) -> tuple[str, list[str]]:
-    """python이 실행하는 -m 모듈 또는 backend/x.py·evaluation/x.py 스크립트 → (모듈 이름, 그 뒤 인자).
+    """python이 실행하는 -m 모듈 또는 backend/…/x.py·evaluation/…/x.py 스크립트 → (모듈 이름, 그 뒤 인자).
     경로를 읽기만 하는 명령(grep·sed·cat·git diff·ruff·pytest)은 실행이 아니라 ("", [])"""
     if tokens[:2] == ["uv", "run"]:  # uv run 옵션(--env-file .env 등)을 건너뛴 첫 프로그램
         i = 2
@@ -886,7 +891,7 @@ def _module(tokens: list[str]) -> tuple[str, list[str]]:
             i += 2 if tokens[i] in _UV_VALUE_OPTS else 1
         tokens = tokens[i:]
     if tokens and (m := _SCRIPT.fullmatch(tokens[0])):
-        return f"{m.group(1)}.{m.group(2)}", tokens[1:]
+        return _script_module(m), tokens[1:]
     if not tokens or not _PYTHON.fullmatch(Path(tokens[0]).name):
         return "", []
     for i, t in enumerate(tokens[1:], 1):
@@ -894,8 +899,12 @@ def _module(tokens: list[str]) -> tuple[str, list[str]]:
             return (tokens[i + 1], tokens[i + 2 :]) if i + 1 < len(tokens) else ("", [])
         if not t.startswith("-"):  # 첫 위치 인자가 스크립트(-c 코드는 경로가 아니다)
             m = _SCRIPT.fullmatch(t)
-            return (f"{m.group(1)}.{m.group(2)}", tokens[i + 1 :]) if m else ("", [])
+            return (_script_module(m), tokens[i + 1 :]) if m else ("", [])
     return "", []
+
+
+# PLAN=1이면 LLM 없이 건수만 세는 과금 make 목표(무료)
+PLAN_FREE_MAKE = {"nightly", "assistant-eval"}
 
 
 def _module_args(args: list[str]) -> list[str]:
@@ -908,8 +917,11 @@ def _ask_more(tokens: list[str], sub, cwd: Path) -> tuple[str, str, str] | None:
     prog = Path(tokens[0]).name
     if prog == "make":
         paid = [t for t in _make_targets(tokens[1:]) if t in PAID_MAKE]
-        if paid and not (paid == ["nightly"] and any(t.startswith("PLAN=") for t in tokens)):
-            free = " — 건수만 보려면 PLAN=1" if paid[0] == "nightly" else ""
+        if paid and not (
+            set(paid) <= PLAN_FREE_MAKE
+            and any(t.startswith("PLAN=") and t != "PLAN=" for t in tokens)
+        ):
+            free = " — 건수만 보려면 PLAN=1" if paid[0] in PLAN_FREE_MAKE else ""
             return ("과금", f"make {paid[0]}", PAID_THEN + free)
     module, args = _module(tokens)
     margs = _module_args(args)

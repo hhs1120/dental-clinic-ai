@@ -580,6 +580,8 @@ def test_more_commands_ask(command):
     "command",
     [
         "make nightly PLAN=1",
+        "make assistant-eval PLAN=1",
+        "make assistant-eval TOOL_ALIAS=tools_qwen_sft4_2b PLAN=1",
         "uv run python -m backend.nightly run --plan",
         "uv run --group finetune python -m evaluation.input_trust run --split dev --plan",
         "uv run --group finetune python -m evaluation.input_trust check-judge --split dev",
@@ -814,12 +816,15 @@ def test_review_lookalikes_pass(command, monkeypatch):
         "uv run --group langgraph python -m evaluation.langgraph_recon run",
         "make trust-eval",
         "make assistant-eval",
+        "make assistant-eval PLAN=",  # 빈 값이면 Makefile이 --plan을 붙이지 않는다
         "uv run python -m evaluation.assistant run --split dev",
         "make improve TASK=classify ITEM=has_todo",
         "uv run python -m evaluation.improve run --task classify --item has_todo",
         "uv run python -m evaluation.improve hard-check --a v2 --b v2-imp1",
         "uv run --env-file .env python -m evaluation.finetune.tools.phrasing fill-api",
         "uv run python -m evaluation.finetune.tools.stage_eval --alias chat --yes-paid",
+        "uv run python evaluation/finetune/tools/phrasing.py fill-api",  # 깊은 경로 스크립트
+        "python ./evaluation/finetune/tools/stage_eval.py --alias chat --yes-paid",
         "uv run python backend/prep.py run",
         "python3 evaluation/prompt_gate.py --a v2 --b v3 --item purpose",
         "./backend/report.py",
@@ -841,6 +846,7 @@ def test_review_more_asks(command):
         "uv run python -m evaluation.recon score --split dev",
         "uv run python -m evaluation.finetune.tools.phrasing export",
         "uv run python -m evaluation.finetune.tools.stage_eval --alias qwen-tools",
+        "uv run python evaluation/finetune/tools/phrasing.py export",
     ],
 )
 def test_review_free_evaluation_do_not_ask(command):
