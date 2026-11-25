@@ -1123,3 +1123,191 @@ def test_rg_exclude_glob_is_not_secret_read(command):
 @pytest.mark.parametrize("command", ['rg -n x -g "*" .', "rg -n x --glob '.env*' ."])
 def test_rg_include_glob_matching_env_still_blocked(command):
     assert guard.check_bash(command, ROOT)
+
+
+# ── 8. 오탐 줄이기 — 통과해야 할 것과 바로 옆의 여전히 막을 것 ──────────
+
+
+def test_glob_read_passes_when_expansion_has_no_env(tmp_path, monkeypatch):
+    """글롭은 펼친 결과에 .env·.env.*가 있을 때만 비밀 읽기다"""
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "a.jsonl").touch()
+    (tmp_path / "d" / ".env.example").touch()
+    assert guard.check_bash("cp d/* /private/tmp/x/", tmp_path) is None
+    assert guard.check_bash("cat d/*.jsonl", tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["cp d/* /private/tmp/x/", "cat d/.e*", "cat d/*", "head d/*.local", "base64 < d/.env*"],
+)
+def test_glob_read_blocked_when_expansion_has_env(command, tmp_path, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / ".env").touch()
+    (tmp_path / "d" / ".env.local").touch()
+    assert guard.check_bash(command, tmp_path)
+
+
+def test_glob_read_with_unknown_variable_still_blocked(monkeypatch):
+    """펼칠 수 없는 변수가 든 글롭은 예전처럼 이름으로 판단한다"""
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash("cat $NOPE_DIR/*", ROOT)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd ~/.cache/huggingface/hub; find -L m/snapshots -type f -exec du -k {} + 2>/dev/null",
+        "find /private/tmp/x -type f -exec wc -l {} +",
+        "find ~/x -name '*.json' -execdir cat {} \\;",
+        "rm -f /private/tmp/claude-501/x/a 2>/dev/null",  # 2>/dev/null은 지울 대상이 아니다
+        "rm -rf /private/tmp/claude-501/x/old >/dev/null 2>&1",
+    ],
+)
+def test_find_without_delete_passes(command, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(command, ROOT) is None
+    assert guard.check_ask(command, ROOT) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find ~/.cache -delete",
+        "find ~/x -type f -exec rm {} +",
+        "find /Users/x -exec rm -f {} \\;",
+        "find data -exec shred -u {} +",
+        "find ~/x -execdir rm {} +",
+        "find ~/x -ok rm {} \\;",
+        "find ~/x -exec /bin/rm {} +",
+        "find ~/x -exec sh -c 'rm \"$1\"' _ {} \\;",  # 감싼 셸은 무엇을 할지 모른다
+        "find ~/x -type f -exec du -k {} + -exec rm {} +",
+        "rm -rf data 2>/dev/null",
+        "rm -rf ~ >/dev/null 2>&1",
+    ],
+)
+def test_find_delete_still_blocked(command, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(command, ROOT)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "env -u ANTHROPIC_API_KEY uv run python -V",
+        "env -i PATH=/usr/bin ls",
+        "env -u A -u B python3 -V",
+        "env --unset=A uv run pytest -q",
+        "env -- ls",
+    ],
+)
+def test_env_with_command_passes(command, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(command, ROOT) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "env",
+        "env -u ANTHROPIC_API_KEY",
+        "env -0",
+        "env -i",
+        "env FOO=1",
+        "env -u X cat .env",
+        "env -u X rm -rf data",
+        "env -S 'cat .env'",
+        "env -iS 'rm -rf data'",
+        "env -u X echo $ANTHROPIC_API_KEY",
+    ],
+)
+def test_env_without_command_still_blocked(command, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(command, ROOT)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -rn foo --include=*.py .",
+        "grep -rn foo --include='*.py' --include='*.md' .",
+        "grep -rln foo --include '*.ts' frontend",
+    ],
+)
+def test_grep_include_without_env_passes(command, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(command, ROOT) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -rn foo --include=* .",
+        "grep -rn foo --include=.env* .",
+        "grep -rn foo --include=*.py --include=*.local .",
+        "grep -rn foo .",
+    ],
+)
+def test_grep_include_matching_env_still_blocked(command, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(command, ROOT)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"S={SCRATCH}; echo hi > $S/probe1.py",
+        f"S={SCRATCH}; mkdir -p $S/tmp",
+        f"export S={SCRATCH} && mkdir -p ${{S}}/tmp",
+        f"S={SCRATCH}\nT=/private/tmp/y; cp a.py $S/a.py; touch $T/b",
+    ],
+)
+def test_readonly_resolves_leading_path_variable(command):
+    assert guard.check_readonly(command, ROOT) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo hi > $X/probe.py",  # 풀 수 없는 변수
+        "S=$PWD/foo; echo x > $S/a",
+        f"S={SCRATCH}; S=docs; echo x > $S/a",  # 다시 묶으면 풀지 않는다
+        f"S={SCRATCH}; read S; mkdir -p $S/x",
+        f"(S={SCRATCH}); echo x > $S/a",  # 서브셸 대입은 밖에 남지 않는다
+        f"echo x > $S/a; S={SCRATCH}",  # 정하기 전에 쓴다
+        f"S={ROOT}/docs; mkdir -p $S/x",
+        f"S={ROOT}; echo x > $S/a.md",
+    ],
+)
+def test_readonly_unresolved_or_repo_variable_still_blocked(command):
+    assert guard.check_readonly(command, ROOT)
+
+
+def test_delete_resolves_leading_path_variable(monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    cmd = "S=/private/tmp/claude-501/x; rm -rf $S/old"
+    assert guard.check_bash(cmd, ROOT) is None
+    assert guard.check_ask(cmd, ROOT) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "S=$PWD/foo; rm -rf $S",
+        f"S={ROOT}/data; rm -rf $S",
+        f"S={ROOT}; rm -rf $S/docs",
+        "S=/private/tmp/claude-501/x; read S; rm -rf $S",
+        "S=/private/tmp/claude-501/x | rm -rf $S/docs",
+    ],
+)
+def test_delete_with_variable_still_guarded(command, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(command, ROOT) or guard.check_ask(command, ROOT)
+
+
+def test_delete_variable_to_protected_path_blocks(monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(f"S={ROOT}/data; rm -rf $S", ROOT)
+    assert guard.check_bash(f"export S={ROOT}/ground_truth && rm -rf ${{S}}/x.json", ROOT)
