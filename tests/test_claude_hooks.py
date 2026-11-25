@@ -366,6 +366,7 @@ def test_main_readonly_flag():
         ("backend/x.py", "from generator import master"),
         ("evaluation/improve.py", "rows = q(\"WHERE split = 'test'\")"),
         ("evaluation/improve_gate.py", 'load(split="test")'),
+        ("evaluation/improve_gate.py", 'load(split="test2")'),
     ],
 )
 def test_content_check_blocks(path, text):
@@ -547,6 +548,8 @@ def test_main_blocks_read_of_env():
         "uv run python -m evaluation.input_trust run --split test",
         "uv run python -m evaluation.recon score --split test",
         "uv run python -m evaluation.expense score --split test",
+        "uv run python -m evaluation.assistant run --split test2",
+        "uv run python -m evaluation.assistant score --split=test2",
         "make classify V=v3",
         "make prep",
         "make claim-check SCOPE=all",

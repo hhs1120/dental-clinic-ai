@@ -18,7 +18,7 @@ PreToolUse
 - Bash 확인 창: 과금·되돌리기 어려운 명령은 사용자 승인 — main으로(HEAD·@는 현재 브랜치)·강제·--mirror·--all push
   (feat 브랜치 push와 PR 만들기는 그냥), PR 머지, CLAUDE.md "(과금)" 명령(make 대상·backend·evaluation 일괄 모듈과 그
   스크립트 경로, 무료 모드 PLAN=·--plan·--stats·--help·-h는 제외 — 모듈 인자에서만. 기본이 무료인 stage_eval은
-  --yes-paid가 있을 때만), 모든 --split test 평가, 저장소 안 지우기(보호 경로 밖·worktree
+  --yes-paid가 있을 때만), 모든 --split test·test2 평가, 저장소 안 지우기(보호 경로 밖·worktree
   폴더 자체·필터로 거르는 find), xargs rm, git branch -D·stash drop·clear. 명령을 해석하지 못했는데 위험 단어가 있거나,
   검사 중 예외가 나거나, 훅 입력을 읽지 못하면 확인 창(Bash가 조용히 통과하지 않게)
 - Read·Grep 막기: .env(비밀) — Grep은 glob 인자도 본다. 값이 대화에 남지 않게
@@ -95,7 +95,7 @@ ROOT = Path(__file__).resolve().parents[2]
 _HEREDOC = re.compile(r"(<<-?\s*['\"]?(\w+)['\"]?[^\n]*)\n.*?\n\2[ \t]*(?=\n|$)", re.S)
 _SEPARATORS = {"&&", "||", ";", "|", "&", "\n", "(", ")"}
 _BACKEND_IMPORT = re.compile(r"^\s*(?:from|import)\s+(?:ground_truth|generator)\b", re.M)
-_TEST_SPLIT = re.compile(r"split\s*={1,2}\s*['\"]test['\"]")
+_TEST_SPLIT = re.compile(r"split\s*={1,2}\s*['\"]test2?['\"]")
 
 
 def _segments(command: str) -> list[list[str]]:
@@ -280,10 +280,10 @@ def _ask_why(tokens: list[str], sub, here: Path, text: str) -> tuple[str, str, s
             "LLM API 채우기(배치)",
             "하루 상한 밖으로 비용이 나간다 — 건수는 make data가 알려 준다(기능 정의 §7)",
         )
-    if "evaluation" in text and re.search(r"--split[ =]test\b", text):
+    if "evaluation" in text and re.search(r"--split[ =]test2?\b", text):
         return (
             "test 평가",
-            "--split test 평가",
+            "--split test·test2 평가",
             "묶음마다 한 번뿐인 test를 쓴다(평가 설계 §1 원칙 2)",
         )
     return None
