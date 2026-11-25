@@ -62,6 +62,19 @@ def with_recovery(script: list[dict], wrong_procedure: str) -> list[dict]:
     raise ValueError("회복 예를 넣을 호출(draft_appointment·free_slots)이 없음")
 
 
+def _used_up(script: list[dict], pos: int) -> bool:
+    """턴 대본을 다 썼나 — 초안 뒤 done_tools 하나만 남았으면 다 쓴 것으로 본다: 초안이 고쳐 부를 수 없는 오류를 돌려주면
+    하네스가 그 호출 뒤 도구 단계를 끝낸다(assistant.DRAFT_STOP, 튜닝 설계 §6.3) — 그 끝 줄은 실행에서 나오지 않는다"""
+    if pos == len(script):
+        return True
+    return (
+        pos == len(script) - 1
+        and pos > 0
+        and script[-1]["name"] == assistant.DONE
+        and script[pos - 1]["name"] == assistant.DRAFT
+    )
+
+
 class _Log:
     total = 0.0  # run_scenario가 턴 비용을 읽는다 — 과금 없음
 
@@ -89,7 +102,9 @@ class ScriptedGateway:
 
     def _tool(self, messages, system, tools) -> LLMResult:
         if len(messages) == 1:
-            assert self.turn < 0 or self.pos == len(self.scripts[self.turn]), "앞 턴 대본이 남음"
+            assert self.turn < 0 or _used_up(self.scripts[self.turn], self.pos), (
+                "앞 턴 대본이 남음"
+            )
             self.turn, self.pos = self.turn + 1, 0
         script = self.scripts[self.turn]
         assert self.pos < len(script), f"대본 밖 호출: 턴 {self.turn}"
@@ -141,7 +156,7 @@ def capture(
         assistant.DATE_TABLE = table
     if errors := [t["error"] for t in turns if "error" in t]:
         raise RuntimeError(f"{sc.get('id')}: {errors[0]}")
-    if not (len(turns) == len(scripts) == gw.turn + 1 and gw.pos == len(scripts[-1])):
+    if not (len(turns) == len(scripts) == gw.turn + 1 and _used_up(scripts[-1], gw.pos)):
         raise CaptureMismatch(
             f"{sc.get('id')}: 대본을 다 쓰지 않았다(턴 {len(turns)}/{len(scripts)})"
         )

@@ -486,7 +486,8 @@ def test_tool_log_marks_error_result_failed(conn):
     closed = ("tool", DRAFT[1], {**DRAFT[2], "date": "2026-12-03"})  # 목요일 휴진
     gw = Turns(conn, [[closed, DONE]], [reply("그날은 휴진이에요")])
     out = turn(conn, gw, "이영희 목요일 레진")
-    assert [c["ok"] for c in out["tool_calls"]] == [False, True]
+    # 휴진 오류는 코드가 그 호출 뒤 도구 단계를 끝내 done_tools가 없다(튜닝 설계 §6.3)
+    assert [c["ok"] for c in out["tool_calls"]] == [False]
 
 
 THU = "2026-12-03"  # 목요일 휴진
@@ -658,3 +659,108 @@ def test_no_fallback_after_successful_draft(conn, monkeypatch):
     assert out["tool_fallback"] is False and len(_runs(conn)) == 1
     assert out["tool_fallback_reason"] is None
     assert conn.execute("SELECT count(*) FROM ax_emr_writes").fetchone()[0] == 1
+
+
+# --- 초안 끝내는 오류·폴백 조건 둘(튜닝 설계 §6.3) ---
+
+CLOSED_DRAFT = ("tool", DRAFT[1], {**DRAFT[2], "date": THU})  # 목요일 휴진 → closed_day
+BAD_CHART = ("tool", DRAFT[1], {**DRAFT[2], "chart_no": "C-09998"})  # unknown_patient
+BAD_CHART2 = ("tool", DRAFT[1], {**DRAFT[2], "chart_no": "C-09999"})
+
+
+def _same_name(conn, n, name="박민수"):
+    """source에 같은 이름 환자 n명을 더한다(읽기 전용으로 붙어 있어 따로 연다)"""
+    path = conn.execute("SELECT file FROM pragma_database_list WHERE name = 'source'").fetchone()[
+        0
+    ]
+    s = sqlite3.connect(path)
+    s.executemany(
+        "INSERT INTO emr_patients (id, chart_no, name, birth_date, sex, phone, registered_at,"
+        " recall_cycle_months) VALUES (?, ?, ?, '1990-01-01', 'M', '010-9', '2020-01-01', 6)",
+        [(900 + i, f"C-0090{i}", name) for i in range(n)],
+    )
+    s.commit()
+    s.close()
+
+
+@pytest.mark.parametrize("alias", ["chat", "local"])
+def test_draft_stop_error_ends_tool_stage(conn, monkeypatch, alias):
+    """고쳐 부를 수 없는 초안 오류(휴진)면 A·로컬 모두 그 호출 뒤 코드가 도구 단계를 끝낸다 — 다음 호출 없음"""
+    monkeypatch.setattr(assistant, "TOOL_ALIAS", alias)
+    gw = Turns(conn, [[CLOSED_DRAFT, PATIENT, DONE]], [reply("그날은 휴진이에요")])
+    out = turn(conn, gw, "이영희 목요일 레진 잡아 줘")
+    assert [c["name"] for c in out["tool_calls"]] == ["draft_appointment"]
+    [run] = _runs(conn)
+    assert run["status"] == "done" and run["reason"] == assistant.DRAFT_STOP
+    assert out.get("tool_fallback", False) is False
+
+
+@pytest.mark.parametrize("code", ["staff_busy", "ambiguous_procedure", "no_slot"])
+def test_draft_stop_codes(code):
+    assert assistant._draft_stop({"error": [code]}) == assistant.DRAFT_STOP
+    assert assistant._draft_stop({"error": ["unknown_patient", code]}) == assistant.DRAFT_STOP
+
+
+@pytest.mark.parametrize("code", sorted(assistant.DRAFT_RETRY_CODES))
+def test_draft_retry_codes_do_not_stop(code):
+    assert assistant._draft_stop({"error": [code]}) is None
+    assert assistant._draft_stop({"id": 1}) is None
+
+
+def test_retry_error_lets_model_call_again(conn):
+    """고쳐 부르는 오류(unknown_patient)는 끝내지 않는다 — 모델이 고쳐 다시 불러 초안이 생긴다"""
+    gw = Turns(conn, [[BAD_CHART, DRAFT, DONE]], [reply("초안을 만들었습니다 승인해 주세요")])
+    out = turn(conn, gw, "이영희 수요일 10시 레진")
+    assert [c["name"] for c in out["tool_calls"]] == [
+        "draft_appointment",
+        "draft_appointment",
+        "done_tools",
+    ]
+    assert conn.execute("SELECT count(*) FROM ax_emr_writes").fetchone()[0] == 1
+
+
+def test_fallback_on_two_draft_retry_errors(conn, monkeypatch):
+    monkeypatch.setattr(assistant, "TOOL_ALIAS", "local")
+    gw = Turns(conn, [[BAD_CHART, BAD_CHART2, DONE], [PATIENT, DONE]], [reply()])
+    out = turn(conn, gw, "이영희 수요일 10시 레진")
+    assert out["tool_fallback"] is True and len(_runs(conn)) == 2
+    assert out["tool_fallback_reason"] == "draft_retry"
+
+
+def test_no_fallback_on_one_draft_retry_error(conn, monkeypatch):
+    monkeypatch.setattr(assistant, "TOOL_ALIAS", "local")
+    gw = Turns(conn, [[BAD_CHART, DONE]], [reply()])
+    out = turn(conn, gw, "이영희 수요일 10시 레진")
+    assert out["tool_fallback"] is False and len(_runs(conn)) == 1
+
+
+def test_no_fallback_when_draft_succeeds_after_retries(conn, monkeypatch):
+    """고쳐 부르는 오류가 두 번이어도 초안이 성공했으면 다시 돌지 않는다(기존 규칙)"""
+    monkeypatch.setattr(assistant, "TOOL_ALIAS", "local")
+    gw = Turns(
+        conn,
+        [[BAD_CHART, BAD_CHART2, DRAFT, DONE]],
+        [reply("초안을 만들었습니다 승인해 주세요")],
+    )
+    out = turn(conn, gw, "이영희 수요일 10시 레진")
+    assert out["tool_fallback"] is False and len(_runs(conn)) == 1
+
+
+@pytest.mark.parametrize(("n", "want"), [(5, "many_patients"), (4, None)])
+def test_fallback_on_many_same_name_patients(conn, monkeypatch, n, want):
+    monkeypatch.setattr(assistant, "TOOL_ALIAS", "local")
+    _same_name(conn, n)
+    by_name = ("tool", "query_patient", {"name": "박민수"})
+    gw = Turns(conn, [[by_name, DONE], [by_name, DONE]], [reply()])
+    out = turn(conn, gw, "박민수 환자 봐 줘")
+    assert out["tool_fallback_reason"] == want
+    assert len(_runs(conn)) == (2 if want else 1)
+
+
+def test_new_conditions_not_used_on_a_path(conn):
+    """A(TOOL_ALIAS == FALLBACK_ALIAS)는 두 조건에 걸려도 다시 돌지 않고 폴백 키도 없다"""
+    _same_name(conn, 5)
+    by_name = ("tool", "query_patient", {"name": "박민수"})
+    gw = Turns(conn, [[by_name, BAD_CHART, BAD_CHART2, DONE]], [reply()])
+    out = turn(conn, gw, "박민수 수요일 10시 레진")
+    assert len(_runs(conn)) == 1 and "tool_fallback" not in out

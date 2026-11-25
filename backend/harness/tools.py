@@ -16,6 +16,8 @@ class Tool:
     fn: Callable
     writes: bool = False  # ax_ 테이블에 쓰는 도구. False인데 쓰면 롤백하고 막는다
     ends_run: Callable | None = None  # 인자 → 종료 사유. 있으면 호출하고 바로 실행을 끝낸다
+    # 결과 → 종료 사유(없으면 None). 그 결과면 호출 뒤 바로 실행을 끝낸다 — 모델에 다음 호출을 맡기지 않을 결과
+    ends_on: Callable | None = None
 
     def schema(self) -> dict:
         return {

@@ -84,10 +84,21 @@ def test_prior_turn_uses_a_reply_text_and_cards(conn, tmp_path):
     assert (
         "앞 대화" not in first and "휴진 요일" not in first
     )  # 도구 단계는 기준일만(_turn과 같게)
-    assert [t["end_state"] for t in turns] == [
-        None,
-        {"draft": {"chart_no": "C-00002", "date": WED, "start": "14:00", "staff_role": "doctor"}},
-    ]
+    assert (
+        [t["end_state"] for t in turns]
+        == [
+            None,
+            {
+                "draft": {
+                    "chart_no": "C-00002",
+                    "date": WED,
+                    "start": "14:00",
+                    "staff_role": "doctor",
+                    "procedure_code": "U0005",  # 확장 평가셋 시술 확인용(evaluation/assistant.py end_state)
+                }
+            },
+        ]
+    )
 
 
 def test_turn_row_format(conn, tmp_path):
@@ -121,6 +132,17 @@ def test_repeat_call_counts_as_fallback_condition(conn, tmp_path):
     gw = ScriptedGateway([[PATIENT, PATIENT, DONE]])
     [t] = se.stage_scenario(one, A_ROW, gw=gw, alias="tools_base", **_kw(conn, tmp_path))
     assert t["fallback_cond"] is True and t["tools_ok"]
+
+
+def test_draft_stop_error_ends_stage(conn, tmp_path):
+    """초안이 고쳐 부를 수 없는 오류(휴진)면 도구 단계 채점에서도 코드가 그 호출 뒤 끝낸다(assistant.registry, 튜닝
+    설계 §6.3) — 대본의 다음 호출은 불리지 않는다"""
+    one = {**SC, "turns": SC["turns"][:1]}
+    closed = {**DRAFT, "args": {**DRAFT["args"], "date": "2026-12-03"}}  # 목요일 휴진
+    gw = ScriptedGateway([[closed, PATIENT, DONE]])
+    [t] = se.stage_scenario(one, A_ROW, gw=gw, alias="tools_base", **_kw(conn, tmp_path))
+    assert [c["name"] for c in t["tool_calls"]] == ["draft_appointment"]
+    assert t["status"] == "done" and t["fallback_cond"] is False
 
 
 def test_run_skips_and_counts_scenarios_without_a_row(tmp_path):

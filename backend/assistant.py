@@ -7,7 +7,9 @@
 (CONFIRM_CLAIM_RE) 같은 방식으로 다시 부른다. 카드는 이번 턴 결과에 나온
 대상만 남기고 내용은 코드가 채우며, 성공한 초안 카드는 답이 빠뜨려도·답 단계가 실패해도 코드가 붙인다.
 대화·메시지(그 턴의 도구 호출 포함)는 ax_assistant_* 에 저장한다(§6). 도구 단계 별칭이 FALLBACK_ALIAS가 아니면(로컬
-모델) 실행 실패·도구 오류·같은 호출 반복일 때 그 턴의 도구 단계만 FALLBACK_ALIAS로 다시 돈다(§7.1, 초안이 성공했으면 안 함).
+모델) 실행 실패·도구 오류·같은 호출 반복·초안 고쳐 부르기 오류 여러 번·이름 조회 후보가 많을 때 그 턴의 도구 단계만
+FALLBACK_ALIAS로 다시 돈다(§7.1, 초안이 성공했으면 안 함). 초안이 고쳐 부를 수 없는 오류(휴진·빈 시각 등)를 돌려주면
+별칭과 무관하게 코드가 그 호출 뒤 도구 단계를 끝낸다(튜닝 설계 §6.3).
 로컬 도구 단계 입력만 기준일 아래 날짜 표(date_table, 튜닝 설계 §6.4)를 더 받는다 — 폴백·A 입력은 그대로."""
 
 import json
@@ -44,6 +46,13 @@ WEEKDAYS = "월화수목금토일"
 DATE_TABLE = False
 TABLE_MONTHS = (10, 1)  # 날짜 표의 달 → 연도 범위: 기준일 달 앞 10달 ~ 뒤 1달
 DONE, ASK, DRAFT = "done_tools", "ask_records", "draft_appointment"
+# 초안 오류 중 고쳐 한 번 더 부르는 코드(지침 v5 — 시술 이름·차트번호·통화 번호를 잘못 넣은 것, backend/assistant_tools
+# _draft). 이 밖의 초안 오류(휴진·빈 시각·지난 날짜·담당·모호한 시술·create_draft 검사 코드)는 다른 날·담당을 찾지
+# 않으므로 코드가 그 호출 뒤 도구 단계를 끝낸다(DRAFT_STOP, 튜닝 설계 §6.3)
+DRAFT_RETRY_CODES = frozenset({"unknown_procedure", "unknown_patient", "unknown_call"})
+DRAFT_STOP = "draft_error"  # 위 오류로 끝낸 도구 단계의 종료 사유
+FALLBACK_DRAFT_RETRIES = 2  # 이번 턴 초안의 고쳐 부르는 오류가 이 수 이상이면 폴백(§6.3)
+FALLBACK_PATIENTS = 5  # 이번 턴 이름 조회(query_patient) 후보가 이 수 이상이면 폴백(§6.3)
 TITLE_LEN = 40  # 대화 제목 = 첫 말 앞부분(LLM 없음, §6)
 SUMMARY_LEN = 300  # 메시지에 남기는 도구 결과 요약 글자 수(§5.3 "재생성 때" 학습 재료)
 CARD_TYPES = ("patient", "call", "draft", "claim", "recon_day", "source")
@@ -124,7 +133,16 @@ def _with_event(tool: Tool, on_event) -> Tool:
         on_event({"type": "step", "tool": tool.name, "args": args})
         return tool.fn(ctx, args)
 
-    return Tool(tool.name, tool.description, tool.args, run, tool.writes, tool.ends_run)
+    return replace(tool, fn=run)
+
+
+def _draft_codes(result) -> list:
+    return result["error"] if isinstance(result, dict) and "error" in result else []
+
+
+def _draft_stop(result) -> str | None:
+    """초안 결과가 고쳐 부르는 코드 밖의 오류면 도구 단계를 끝낸다 — A·로컬 모두(튜닝 설계 §6.3)"""
+    return DRAFT_STOP if set(_draft_codes(result)) - DRAFT_RETRY_CODES else None
 
 
 def registry(
@@ -133,6 +151,8 @@ def registry(
     reg = ToolRegistry()
     tools = make_tools(clinic, searcher, ctx_turn)
     for t in tools:
+        if t.name == DRAFT:
+            t = replace(t, ends_on=_draft_stop)
         reg.register(_with_event(t, on_event) if on_event and t.name != DONE else t)
     return reg, tuple(t.name for t in tools)
 
@@ -618,7 +638,9 @@ def turn(
 
 def _fallback_reason(outcome, steps: list[dict]) -> str | None:
     """로컬 도구 단계의 어긋남 이유 — "failed"(실행 실패) · "tool_error"(도구 오류, 인자 검증 등) · "repeat"(같은
-    (이름, 인자) 호출 반복), 어긋남이 없으면 None. 단 초안이 성공했으면 쓰기가 이미 일어났으니 다시 돌지 않는다(§7.1)"""
+    (이름, 인자) 호출 반복) · "draft_retry"(초안의 고쳐 부르는 오류 FALLBACK_DRAFT_RETRIES번 이상) ·
+    "many_patients"(이름 조회 후보 FALLBACK_PATIENTS명 이상), 어긋남이 없으면 None. 단 초안이 성공했으면 쓰기가 이미
+    일어났으니 다시 돌지 않는다(§7.1, 튜닝 설계 §6.3)"""
     if any(s["tool"] == DRAFT and "error" not in s["result"] for s in _ok_steps(steps)):
         return None
     calls = [
@@ -630,6 +652,21 @@ def _fallback_reason(outcome, steps: list[dict]) -> str | None:
         return "tool_error"
     if len(calls) != len(set(calls)):
         return "repeat"
+    tools = [s for s in steps if s["kind"] == "tool" and not s["is_error"]]
+    retries = [
+        s
+        for s in tools
+        if s["tool"] == DRAFT and set(_draft_codes(s["result"])) & DRAFT_RETRY_CODES
+    ]
+    if len(retries) >= FALLBACK_DRAFT_RETRIES:
+        return "draft_retry"
+    if any(
+        s["tool"] == "query_patient"
+        and isinstance(s["result"], dict)
+        and len(s["result"].get("matches", [])) >= FALLBACK_PATIENTS
+        for s in tools
+    ):
+        return "many_patients"
     return None
 
 
