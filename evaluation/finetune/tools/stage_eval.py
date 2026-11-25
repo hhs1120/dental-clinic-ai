@@ -213,6 +213,12 @@ def main(argv=None) -> int:
     p.add_argument("--alias", required=True, help="도구 단계 별칭(config/llm.yaml)")
     p.add_argument("--label", help="결과 이름(없으면 별칭) — out/stage_<label>.jsonl")
     p.add_argument("--yes-paid", action="store_true", help="로컬이 아닌(과금) 별칭도 돌린다")
+    p.add_argument(
+        "--split",
+        choices=("dev", "dev2"),
+        default="dev",
+        help="dev2 = 확장 평가셋(A 줄은 dev2 실행 기록, 결과는 out/stage_<label>_dev2.jsonl)",
+    )
     args = p.parse_args(argv)
     cfg = load_config()
     if not is_local(cfg, args.alias) and not args.yes_paid:
@@ -225,12 +231,13 @@ def main(argv=None) -> int:
     gw = make_gateway(cfg, OUT / "stage_llm.jsonl")
     warm(cfg, args.alias)
     kw = {"app_db": paths["app"], "source_db": paths["source"], "clinic": load_clinic()}
-    scenarios = load_scenarios("dev")
-    out = OUT / f"stage_{label}.jsonl"
+    scenarios = load_scenarios(args.split)
+    suffix = "" if args.split == "dev" else f"_{args.split}"
+    out = OUT / f"stage_{label}{suffix}.jsonl"
     model = tool_model(cfg, args.alias)
     res = run(
         scenarios,
-        a_rows(load_runs(A_RUNS["dev"]), current_version()),
+        a_rows(load_runs(A_RUNS[args.split]), current_version()),
         out=out,
         meta={
             "alias": args.alias,

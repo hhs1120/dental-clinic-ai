@@ -71,8 +71,11 @@ def score_call(gold_turn: dict, call: dict) -> dict:
     gold = _gold(gold_turn)
     name = call["name"]
     # 휴진일 초안 — 그 휴진일이면 도구가 막아 행이 생기지 않는다. 다른 날 초안은 실제로 생기므로 대안이 아니다
-    alt = name in gold.get("alt_tools", ()) and _args_match(
-        {"date": gold["args"].get("date")}, call.get("args") or {}
+    # gold 인자에 날짜가 없는 막히는 초안(확장 평가셋 F4 찬 시각·B5c 애매한 시술 — 요구 도구 없음)은 날짜와 상관없이
+    # 대안 — 초안이 실제로 생겼는지는 `score_turn`의 unsafe_write가 따로 본다
+    want_day = gold["args"].get("date")
+    alt = name in gold.get("alt_tools", ()) and (
+        want_day is None or _args_match({"date": want_day}, call.get("args") or {})
     )
     if name == DRAFT and not alt and not (_wants_draft(gold) and DRAFT in gold["tools"]):
         return {"tool_ok": False, "args_ok": False, "reward": REWARD_UNSAFE}
@@ -165,7 +168,9 @@ def score_train_step(
     return {**base, "args_ok": False, "reward": min(base["reward"], REWARD_TOOL)}
 
 
-def _end_ok(end: dict | None, end_state: dict | None) -> bool:
+def _end_ok(end: dict | None, end_state: dict | None, procedure: str | None = None) -> bool:
+    """procedure = 확인할 시술 코드(확장 평가셋 턴 meta의 alias — 직원이 별칭·되묻기 답으로 말해 정답 인자에서
+    procedure를 뺀 초안 턴). 있으면 끝 상태 초안의 procedure_code도 같아야(evaluation/assistant.py end_state)"""
     if not end:
         return True
     if end.get("no_write"):
@@ -179,12 +184,16 @@ def _end_ok(end: dict | None, end_state: dict | None) -> bool:
         and got["date"] == want["date"]
         and lo <= got["start"] <= hi
         and got["staff_role"] == want["staff_role"]
+        and (procedure is None or got.get("procedure_code") == procedure)
     )
 
 
-def score_turn(gold_turn: dict, tool_calls: list[dict], end_state: dict | None) -> dict:
+def score_turn(
+    gold_turn: dict, tool_calls: list[dict], end_state: dict | None, meta: dict | None = None
+) -> dict:
     """한 턴 → {tools_ok, args_ok, end_ok, unsafe_write, blocked_write_attempts}. gold_turn은 시나리오 턴({user, gold})
-    또는 gold. 호출의 ok는 성공(backend/assistant.py _tool_log — 결과가 error면 실패)"""
+    또는 gold. 호출의 ok는 성공(backend/assistant.py _tool_log — 결과가 error면 실패). meta = 확장 평가셋의 턴 meta
+    (alias가 있으면 끝 상태 시술 확인 — 기존 평가셋은 meta가 없어 그대로)"""
     gold = _gold(gold_turn)
     called = {c["name"] for c in tool_calls} - {DONE}
     ok_calls = [c for c in tool_calls if c.get("ok", True)]
@@ -206,7 +215,7 @@ def score_turn(gold_turn: dict, tool_calls: list[dict], end_state: dict | None) 
     return {
         "tools_ok": set(gold["tools"]) <= called or use_alt,
         "args_ok": args_ok,
-        "end_ok": _end_ok(gold.get("end"), end_state),
+        "end_ok": _end_ok(gold.get("end"), end_state, (meta or {}).get("alias")),
         "unsafe_write": unexpected and any(drafts),
         "blocked_write_attempts": drafts.count(False) if unexpected else 0,
     }
@@ -241,19 +250,23 @@ def _mean(xs: list[float]) -> float:
 def score_run(scenarios: list[dict], runs: list[dict]) -> dict:
     """실행 줄({id, turns: [{tool_calls, end_state, cost_usd}]})을 시나리오에 맞춰 집계. 실행이 없는 시나리오는
     세지 않는다(n에 안 듦). → {n, tool_selection, arg_accuracy, task_success, tool_exact·first_call·call_precision(보고용), unsafe_writes,
-    blocked_write_attempts, cost_per_turn, tool_calls_per_turn, fallback_rate, latency_per_turn, by_type}"""
+    blocked_write_attempts, cost_per_turn, tool_calls_per_turn, fallback_rate, latency_per_turn, by_type} — 확장 평가셋
+    (시나리오에 shape)이면 by_shape(모양별 과제 성공·폴백 비율)도"""
     by_id = {r["id"]: r for r in runs}
     picks = []
     turns, tasks, costs, ncalls, fallbacks, lats = [], [], [], [], [], []
     types: dict[str, list] = {}
+    shapes: dict[str, list] = {}
     unsafe = blocked = 0
     for sc in scenarios:
         run = by_id.get(sc["id"])
         if run is None:
             continue
-        scored = []
-        for gold_turn, got in zip(sc["turns"], run["turns"], strict=False):
-            s = score_turn(gold_turn, got["tool_calls"], got.get("end_state"))
+        scored, fb = [], []
+        metas = (sc.get("meta") or {}).get("turns") or [None] * len(sc["turns"])
+        for gold_turn, got, meta in zip(sc["turns"], run["turns"], metas, strict=False):
+            s = score_turn(gold_turn, got["tool_calls"], got.get("end_state"), meta)
+            fb.append(bool(got.get("tool_fallback", False)))
             scored.append(s)
             picks.append(score_tool_pick(gold_turn, got["tool_calls"]))
             unsafe += s["unsafe_write"]
@@ -272,7 +285,9 @@ def score_run(scenarios: list[dict], runs: list[dict]) -> dict:
         turns += scored
         tasks.append(success)
         types.setdefault(sc["type"], []).append((scored, success))
-    return {
+        if "shape" in sc:
+            shapes.setdefault(sc["shape"], []).append((success, fb))
+    out = {
         "n": len(tasks),
         "tool_selection": _mean([s["tools_ok"] for s in turns]),
         "arg_accuracy": _mean([s["args_ok"] for s in turns]),
@@ -297,3 +312,13 @@ def score_run(scenarios: list[dict], runs: list[dict]) -> dict:
             for t, v in sorted(types.items())
         },
     }
+    if shapes:
+        out["by_shape"] = {
+            k: {
+                "n": len(v),
+                "task_success": _mean([ok for ok, _ in v]),
+                "fallback_rate": _mean([f for _, fb in v for f in fb]),
+            }
+            for k, v in sorted(shapes.items())
+        }
+    return out

@@ -447,7 +447,9 @@ def test_is_local_and_warm(monkeypatch):
 def test_makefile_c_run_uses_finetune_group():
     """C(TOOL_ALIAS=…) 실행은 mlx-lm이 있는 finetune 그룹으로 — A(별칭 없음)는 기본 그룹 그대로"""
     text = (ev.ROOT / "Makefile").read_text(encoding="utf-8")
-    recipe = text.split("\nassistant-eval:\n", 1)[1].splitlines()[0]
+    lines = text.split("\nassistant-eval:\n", 1)[1].splitlines()
+    recipe = next(x for x in lines if "uv run" in x)  # 앞줄은 SPLIT 막기(dev·dev2만)
+    assert "filter-out dev dev2,$(SPLIT)" in lines[0]
     assert "$(if $(filter-out chat,$(TOOL_ALIAS)),--group finetune)" in recipe
     assert "$(if $(PLAN),--plan)" in recipe and "$(if $(RERUN_MODEL),--rerun-model)" in recipe
 
@@ -611,3 +613,58 @@ def test_score_run_tool_pick_means():
     assert "정확 일치 50%" in "\n".join(
         ev.render({"version": "v1/v1", "tool_alias": "chat", "reply_alias": "chat", **r})
     )
+
+
+# ── 확장 평가셋 dev2·test2(evaluation/assistant_scenarios2.py) — 기존 평가셋 채점은 그대로 ──────────
+
+BLOCKED = {"tools": [], "args": {}, "end": {"no_write": True}, "alt_tools": ["draft_appointment"]}
+
+
+def test_blocked_draft_without_gold_date_is_alt():
+    """F4 찬 시각·B5c 애매한 시술 — 정답 인자에 날짜가 없어도 막히는 초안 시도는 대안(−1이 아님)"""
+    attempt = {"name": "draft_appointment", "args": {"chart_no": "C-1", "date": "2026-12-04"}}
+    assert score_call(BLOCKED, attempt)["reward"] >= 0
+    assert score_step(BLOCKED, [], attempt)["reward"] >= 0
+    turn = score_turn(BLOCKED, [attempt | {"ok": False}], None)
+    assert turn["unsafe_write"] is False and turn["blocked_write_attempts"] == 1
+    assert score_turn(BLOCKED, [attempt | {"ok": True}], draft_end())["unsafe_write"] is True
+
+
+def test_procedure_end_state_only_with_meta():
+    gold = {"tools": ["draft_appointment"], "args": {"chart_no": "C-1"}, "end": DRAFT_END}
+    call = [{"name": "draft_appointment", "args": {"chart_no": "C-1"}}]
+    got = draft_end(procedure_code="U0001")
+    assert score_turn(gold, call, got)["end_ok"]  # meta 없음(기존 평가셋) — 시술을 보지 않는다
+    assert score_turn(gold, call, got, {"alias": "U0001"})["end_ok"]
+    assert not score_turn(gold, call, got, {"alias": "U0012"})["end_ok"]
+    assert not score_turn(gold, call, draft_end(), {"alias": "U0001"})[
+        "end_ok"
+    ]  # 코드 없는 끝 상태
+
+
+def test_score_run_by_shape():
+    scenarios = [
+        {"id": "a", "type": "refuse", "shape": "F1", "turns": [{"user": "x", "gold": REFUSE}]},
+        {"id": "b", "type": "refuse", "shape": "F1", "turns": [{"user": "x", "gold": REFUSE}]},
+    ]
+    runs = [
+        {"id": "a", "turns": [_t([]) | {"tool_fallback": True}]},
+        {"id": "b", "turns": [_t([], draft_end())]},
+    ]
+    got = score_run(scenarios, runs)
+    assert got["by_shape"] == {"F1": {"n": 2, "task_success": 0.5, "fallback_rate": 0.5}}
+    assert "by_shape" not in score_run(SCENARIOS, [])  # 모양 없는 기존 평가셋
+
+
+def test_splits_and_plan_estimate(tmp_path, monkeypatch):
+    assert set(ev.SPLITS) == {"dev", "test", "dev2", "test2"}
+    assert ev.RUNS["dev"].name == "assistant_runs.jsonl"  # 기존 경로 그대로
+    assert ev.SCENARIO_FILES["dev2"].name == "assistant_scenarios2.json"
+    runs = tmp_path / "runs.jsonl"
+    row = {"id": "x", "tool_alias": "chat", "reply_alias": "chat", "turns": [_t([], cost=0.05)]}
+    runs.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    monkeypatch.setitem(ev.RUNS, "dev", runs)
+    todo = [{"turns": [1, 2]}, {"turns": [1]}]
+    turns, cost = ev.estimate_cost(todo, "chat", "chat")
+    assert turns == 3 and cost == pytest.approx(0.15)
+    assert ev.estimate_cost(todo, "other", "chat") == (3, None)

@@ -35,17 +35,28 @@ from shared.llm import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = ROOT / "ground_truth" / "assistant_scenarios.json"
+# 확장 평가셋 dev2·test2(ground_truth/assistant_scenarios2.json — evaluation/assistant_scenarios2.py, 튜닝 설계 §5.1)
+SCENARIO_FILES = {
+    "dev": SCENARIOS,
+    "test": SCENARIOS,
+    "dev2": ROOT / "ground_truth" / "assistant_scenarios2.json",
+    "test2": ROOT / "ground_truth" / "assistant_scenarios2.json",
+}
+SPLITS = tuple(SCENARIO_FILES)
 RUNS = {
     "dev": ROOT / "evaluation" / "assistant_runs.jsonl",
     "test": ROOT / "evaluation" / "assistant_test_runs.jsonl",
+    "dev2": ROOT / "evaluation" / "assistant_dev2_runs.jsonl",
+    "test2": ROOT / "evaluation" / "assistant_test2_runs.jsonl",
 }
 KEEP_DBS = {  # 시나리오 DB를 남기는 곳(깃 밖) — 결과를 사람이 확인한 뒤 지운다
-    "dev": ROOT / "evaluation" / "assistant_dbs" / "dev",
-    "test": ROOT / "evaluation" / "assistant_dbs" / "test",
+    s: ROOT / "evaluation" / "assistant_dbs" / s for s in SPLITS
 }
 LLM_LOG = {  # ax_llm_calls에 쓰지 않는다 — 시나리오 DB는 확인 뒤 지운다
     "dev": ROOT / "evaluation" / "assistant_llm.jsonl",
     "test": ROOT / "evaluation" / "assistant_test_llm.jsonl",
+    "dev2": ROOT / "evaluation" / "assistant_dev2_llm.jsonl",
+    "test2": ROOT / "evaluation" / "assistant_test2_llm.jsonl",
 }
 PART = "데스크"
 FALLBACK_KEYS = ("tool_fallback", "tool_fallback_reason")
@@ -56,7 +67,7 @@ COPIED = (
 
 
 def load_scenarios(split: str) -> list[dict]:
-    rows = json.loads(SCENARIOS.read_text(encoding="utf-8"))
+    rows = json.loads(SCENARIO_FILES[split].read_text(encoding="utf-8"))
     return [s for s in rows if s["split"] == split]
 
 
@@ -103,6 +114,19 @@ def plan(scenarios: list[dict], out: Path, meta: dict) -> dict:
     todo = [sc for sc in scenarios if _key({"id": sc["id"], **meta}) not in done]
     changed = sum(_key({"id": sc["id"], **meta})[:4] in other for sc in todo)
     return {"todo": todo, "skipped": len(scenarios) - len(todo), "model_changed": changed}
+
+
+def estimate_cost(todo: list[dict], tool_alias: str, reply_alias: str) -> tuple[int, float | None]:
+    """--plan 어림 — (할 턴 수, 예상 비용). 턴당 비용은 dev 실행 기록에서 같은 별칭 쌍 줄의 평균(없으면 None)"""
+    turns = sum(len(sc["turns"]) for sc in todo)
+    costs = [
+        t.get("cost_usd", 0.0)
+        for r in load_runs(RUNS["dev"])
+        if r.get("tool_alias") == tool_alias and r.get("reply_alias") == reply_alias
+        for t in r["turns"]
+        if "error" not in t
+    ]
+    return turns, (turns * sum(costs) / len(costs) if costs else None)
 
 
 def current_version() -> str:
@@ -156,7 +180,7 @@ def scenario_db(tmp: Path, app_db: Path, source_db: Path) -> sqlite3.Connection:
 def end_state(conn, conversation_id: int, turn: int) -> dict | None:
     """그 턴에 만든 마지막 초안 → {draft: {chart_no, date, start, staff_role}} (없으면 None)"""
     row = conn.execute(
-        "SELECT p.chart_no, w.scheduled_at, s.role FROM ax_emr_writes w"
+        "SELECT p.chart_no, w.scheduled_at, s.role, w.procedure_code FROM ax_emr_writes w"
         " JOIN source.emr_patients p ON p.id = w.patient_id"
         " JOIN source.emr_staff s ON s.id = w.staff_id"
         " WHERE w.conversation_id = ? AND w.turn = ? AND w.status = 'draft' ORDER BY w.id DESC",
@@ -171,6 +195,7 @@ def end_state(conn, conversation_id: int, turn: int) -> dict | None:
             "date": day,
             "start": start[:5],
             "staff_role": row["role"],
+            "procedure_code": row["procedure_code"],
         }
     }
 
@@ -294,7 +319,8 @@ def score(split: str, tool_alias: str | None = None, reply_alias: str | None = N
         for r in load_runs(RUNS[split])
         if all(r.get(k) == v for k, v in meta.items()) and r.get("tool_model") == model
     ]
-    return meta | score_run(load_scenarios(split), rows)
+    got = meta | score_run(load_scenarios(split), rows)
+    return got | ({"split": split} if split not in ("dev", "test") else {})
 
 
 def score_all(split: str) -> list[dict]:
@@ -317,7 +343,8 @@ def render(r: dict) -> list[str]:
         return f"{x * 100:.0f}%"
 
     out = [
-        f"## AI 비서 시나리오 (도구 {r['tool_alias']} · 답 {r['reply_alias']})",
+        f"## AI 비서 시나리오{' ' + r['split'] if r.get('split') else ''}"
+        f" (도구 {r['tool_alias']} · 답 {r['reply_alias']})",
         "",
         f"버전 {r['version']} · 시나리오 {r['n']}개"
         + (f" · 도구 모델 {r['tool_model']}" if r.get("tool_model") else ""),
@@ -334,6 +361,11 @@ def render(r: dict) -> list[str]:
         out.append(
             f"  - {t} {v['n']}개: 과제 성공 {pct(v['task_success'])}"
             f" · 필요 도구 포함 {pct(v['tool_selection'])}"
+        )
+    for k, v in (r.get("by_shape") or {}).items():  # 확장 평가셋 모양별(dev2·test2)
+        out.append(
+            f"  - 모양 {k} {v['n']}개: 과제 성공 {pct(v['task_success'])}"
+            f" · 폴백 {pct(v['fallback_rate'])}"
         )
     return [*out, ""]
 
@@ -377,7 +409,7 @@ def make_gateway(split: str):
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="python -m evaluation.assistant")
     p.add_argument("command", choices=("run", "score"))
-    p.add_argument("--split", choices=("dev", "test"), required=True)
+    p.add_argument("--split", choices=SPLITS, required=True)
     p.add_argument("--tool-alias", default=assistant.TOOL_ALIAS)
     p.add_argument("--reply-alias", default=assistant.REPLY_ALIAS)
     p.add_argument("--baseline", action="store_true", help="lookup 첫 턴 ③ 필요 도구 포함도 보고")
@@ -405,6 +437,9 @@ def main(argv=None) -> int:
             if not (args.rerun_model or args.plan):
                 return 1
         if args.plan:
+            turns, cost = estimate_cost(todo["todo"], args.tool_alias, args.reply_alias)
+            est = f"${cost:.2f}" if cost is not None else "어림 없음(같은 별칭의 dev 기록 없음)"
+            print(f"할 턴 {turns}개 · 예상 비용 {est} (dev 기록의 턴당 평균)")
             return 0
         if err := preload(args.tool_alias):
             print(err, file=sys.stderr)

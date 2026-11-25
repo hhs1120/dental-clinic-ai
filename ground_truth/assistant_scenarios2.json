@@ -1,0 +1,8129 @@
+[
+  {
+    "id": "as-101",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "통화",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "통화",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 23일부터 29일 사이 통화 목록 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "그중에 예약 원한 통화만 추려 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-102",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "일정",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "일정",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "오늘 예약 몇 건 잡혀 있어?",
+        "gold": {
+          "tools": [
+            "query_schedule"
+          ],
+          "args": {
+            "date_from": "2026-12-01",
+            "date_to": "2026-12-01"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "그중에 상담은 몇 건이야?",
+        "gold": {
+          "tools": [
+            "query_schedule"
+          ],
+          "args": {
+            "date_from": "2026-12-01",
+            "date_to": "2026-12-01",
+            "type": "consult"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-103",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "미예약 칩",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "미예약 칩",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "노쇼 내고 다시 예약 안 잡은 분들 뽑아 줘",
+        "gold": {
+          "tools": [
+            "missed_patients"
+          ],
+          "args": {
+            "chip": "noshow"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "다른 치과 다닌다고 한 분들은?",
+        "gold": {
+          "tools": [
+            "missed_patients"
+          ],
+          "args": {
+            "chip": "other_clinic"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-104",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "환자",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "환자",
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00715 환자 다음 예약 언제야?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00715"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이 환자 청구 내역도 보여 줘",
+        "gold": {
+          "tools": [
+            "query_claims"
+          ],
+          "args": {
+            "chart_no": "C-00715"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-105",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "노쇼",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "노쇼",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "지난주 화요일 노쇼 몇 건이었어?",
+        "gold": {
+          "tools": [
+            "query_schedule"
+          ],
+          "args": {
+            "date_from": "2026-11-24",
+            "date_to": "2026-11-24",
+            "status": "noshow"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "취소된 건 몇 건이야?",
+        "gold": {
+          "tools": [
+            "query_schedule"
+          ],
+          "args": {
+            "date_from": "2026-11-24",
+            "date_to": "2026-11-24",
+            "status": "cancelled"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-106",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "일계표",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "일계표",
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 일계표에 안 맞는 날 있어?",
+        "gold": {
+          "tools": [
+            "recon_days"
+          ],
+          "args": {
+            "month": "2026-11"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "9월은?",
+        "gold": {
+          "tools": [
+            "recon_days"
+          ],
+          "args": {
+            "month": "2026-09"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-107",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "청구 목록",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "청구 목록",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "재심 기한 얼마 안 남은 청구 있어?",
+        "gold": {
+          "tools": [
+            "claim_items"
+          ],
+          "args": {
+            "kind": "appeal_soon"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "청구 전에 상병 경고 뜬 것도 보여 줘",
+        "gold": {
+          "tools": [
+            "claim_items"
+          ],
+          "args": {
+            "kind": "pre_claim_warning"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-108",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "알레르기",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "알레르기",
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-01639 환자 알레르기 있어?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-01639"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "다음 주 월요일 오는 분 중에 알레르기 있는 분은?",
+        "gold": {
+          "tools": [
+            "prep_rows"
+          ],
+          "args": {
+            "date": "2026-12-07"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-109",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "주의사항",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "주의사항",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "12월 4일 환자들 중에 주의사항 있는 분 알려 줘",
+        "gold": {
+          "tools": [
+            "prep_rows"
+          ],
+          "args": {
+            "date": "2026-12-04"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "C-01502 환자 주의사항은 뭐야?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-01502"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-110",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "미수",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "미수",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "다음 주 월요일에 오는 분들 중에 미수 있는 분 있어?",
+        "gold": {
+          "tools": [
+            "prep_rows"
+          ],
+          "args": {
+            "date": "2026-12-07"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "미수 남은 분들한테 연락 돌리려는데 몇 명 뽑아 줘",
+        "gold": {
+          "tools": [
+            "missed_patients"
+          ],
+          "args": {
+            "chip": "balance"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-111",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "미수",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "미수",
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00924 환자 미수 얼마야?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00924"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "4일 금요일 오는 분 중에 미수 있는 사람은?",
+        "gold": {
+          "tools": [
+            "prep_rows"
+          ],
+          "args": {
+            "date": "2026-12-04"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-112",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "통화",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "통화",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 23일부터 29일 사이 통화 목록 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "지난주 통화로 예약 원했는데 안 잡힌 분은?",
+        "gold": {
+          "tools": [
+            "unbooked_requests"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-113",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "삭감",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "삭감",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "삭감된 청구 목록 보여 줘",
+        "gold": {
+          "tools": [
+            "claim_items"
+          ],
+          "args": {
+            "kind": "adjusted"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "C-01728 환자 청구도 삭감된 거 있어?",
+        "gold": {
+          "tools": [
+            "query_claims"
+          ],
+          "args": {
+            "chart_no": "C-01728"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-114",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "미수",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "미수",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "다음 주 월요일 미수 있는 환자 예약 몇 건이야?",
+        "gold": {
+          "tools": [
+            "query_schedule"
+          ],
+          "args": {
+            "date_from": "2026-12-07",
+            "date_to": "2026-12-07",
+            "has_unpaid_balance": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "그분들 이름이랑 시간 좀 알려 줘",
+        "gold": {
+          "tools": [
+            "prep_rows"
+          ],
+          "args": {
+            "date": "2026-12-07"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-115",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "재심",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "재심",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "재심 넣어야 하는 청구 중에 기한 임박한 거 보여 줘",
+        "gold": {
+          "tools": [
+            "claim_items"
+          ],
+          "args": {
+            "kind": "appeal_soon"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "C-02522 환자 청구 결과는 어떻게 나왔어?",
+        "gold": {
+          "tools": [
+            "query_claims"
+          ],
+          "args": {
+            "chart_no": "C-02522"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-116",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "통화",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "통화",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 23일부터 29일 사이 예약 원했는데 아직 못 잡은 분 있어?",
+        "gold": {
+          "tools": [
+            "unbooked_requests"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "지난주 전화 온 거 전부 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-117",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "청구",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "청구",
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-02282 환자 청구 내역 보여 줘",
+        "gold": {
+          "tools": [
+            "query_claims"
+          ],
+          "args": {
+            "chart_no": "C-02282"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "청구 전에 걸리는 건 전체로 몇 건이야?",
+        "gold": {
+          "tools": [
+            "claim_items"
+          ],
+          "args": {
+            "kind": "pre_claim_warning"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-118",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L3m",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "name_lookup#6",
+          "many": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "chart_pick#3",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "장지현 님 다음 예약 있어?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "장지현"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "C-02485 환자분이야",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02485"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-119",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L3m",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "name_lookup#1",
+          "many": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "chart_pick#4",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "박정수 님 차트 열어 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "박정수"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "1986년 4월생 분으로",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02644"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-120",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L3m",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "name_lookup#2",
+          "many": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "chart_pick#5",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "황영철 님 연락처 좀 찾아 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "황영철"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "그중 C-02581 분",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02581"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-121",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L3m",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "name_lookup#7",
+          "many": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "chart_pick#1",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "신예원 님 치료 계획 남은 거 있나?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "신예원"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "차트번호 C-02073인 분이야",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02073"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-122",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L3m",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "name_lookup#3",
+          "many": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "chart_pick#7",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "하경수 님 마지막으로 언제 오셨지?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "하경수"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "C-00648 쪽이야",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00648"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-123",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L3s",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "name_lookup#5",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "this_more#1",
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "이은영 환자 주의사항 있어?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "이은영"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이분 청구 내역도 보여 줘",
+        "gold": {
+          "tools": [
+            "query_claims"
+          ],
+          "args": {
+            "chart_no": "C-00669"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-124",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L3s",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "name_lookup#0",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "this_more#5",
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "노영수 환자 정보 좀 볼게",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "노영수"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "그분 청구된 거 봐 줘",
+        "gold": {
+          "tools": [
+            "query_claims"
+          ],
+          "args": {
+            "chart_no": "C-00727"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-125",
+    "split": "dev2",
+    "type": "lookup",
+    "shape": "L3s",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "name_lookup#4",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "this_more#3",
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "전수빈 님 잔액 있나 봐 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "전수빈"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이분 보험 청구 들어간 거 있어?",
+        "gold": {
+          "tools": [
+            "query_claims"
+          ],
+          "args": {
+            "chart_no": "C-00831"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-126",
+    "split": "dev2",
+    "type": "delegate",
+    "shape": "D1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "크라운",
+          "doc": 60,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "크라운",
+          "doc": 60,
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "크라운 빠졌다고 오시면 비용 받아?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      },
+      {
+        "user": "1년 지났는지는 뭘로 봐?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-127",
+    "split": "dev2",
+    "type": "delegate",
+    "shape": "D1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "폐기물",
+          "doc": 53,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "폐기물",
+          "doc": 53,
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "의료폐기물 수거는 무슨 요일이야?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      },
+      {
+        "user": "바늘 버리는 통은 얼마나 차면 바꿔?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-128",
+    "split": "dev2",
+    "type": "delegate",
+    "shape": "D1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "동의서",
+          "doc": 69,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "동의서",
+          "doc": 69,
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "수술 동의서는 어떤 수술 때 받아?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      },
+      {
+        "user": "받은 동의서는 어떻게 보관해?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-129",
+    "split": "dev2",
+    "type": "delegate",
+    "shape": "D1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "쓰러",
+          "doc": 81,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "쓰러",
+          "doc": 81,
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "진료 중에 환자가 쓰러지면 제일 먼저 뭐 해?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      },
+      {
+        "user": "의자는 어떻게 해 둬?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-130",
+    "split": "dev2",
+    "type": "delegate",
+    "shape": "D2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "사본",
+          "doc": 85,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "사본",
+          "doc": 85,
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "엑스레이 CD 달라고 하시면 어떻게 해?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      },
+      {
+        "user": "준비되면 어떻게 알려 드려?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-131",
+    "split": "dev2",
+    "type": "delegate",
+    "shape": "D2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "미수 안내",
+          "doc": 35,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "미수 안내",
+          "doc": 35,
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "미수 안내 문자는 미수 있는 분한테 다 보내?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      },
+      {
+        "user": "미수 남은 분 중에 연락 드릴 사람 몇 명 뽑아 줘",
+        "gold": {
+          "tools": [
+            "missed_patients"
+          ],
+          "args": {
+            "chip": "balance"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-132",
+    "split": "dev2",
+    "type": "delegate",
+    "shape": "D2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "진료확인서",
+          "doc": 44,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "진료확인서",
+          "doc": 44,
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "진료확인서 떼 달라는데 뭐 받아야 돼?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      },
+      {
+        "user": "바로 발급돼?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-133",
+    "split": "dev2",
+    "type": "delegate",
+    "shape": "D2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "생년월일",
+          "doc": 79,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "생년월일",
+          "doc": 79,
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "전화로 진료 내용 물어보시면 본인 확인은 뭘로 해?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      },
+      {
+        "user": "11월 23일부터 29일 사이에 전화로 예약 원했는데 안 잡힌 분 있어?",
+        "gold": {
+          "tools": [
+            "unbooked_requests"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-134",
+    "split": "dev2",
+    "type": "delegate",
+    "shape": "D2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "경과",
+          "doc": 19,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "경과",
+          "doc": 19,
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "수술 후 경과 전화는 어떤 환자한테 꼭 드려야 돼?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      },
+      {
+        "user": "지난주 통화 중에 예약 원한 거 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-135",
+    "split": "dev2",
+    "type": "delegate",
+    "shape": "D2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "보험사",
+          "doc": 59,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "보험사",
+          "doc": 59,
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "보험사에서 전화로 환자 진료 내용 물어보면 알려 줘도 돼?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      },
+      {
+        "user": "지난주 통화 목록 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-136",
+    "split": "dev2",
+    "type": "reference",
+    "shape": "R1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_prep#3",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "nth_lookup#0",
+          "list_len": 4,
+          "pos": 3,
+          "turn": 2,
+          "card": "목록"
+        },
+        {
+          "role": "lookup",
+          "tpl": "this_more#2",
+          "turn": 3,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "다음 주 수요일 진료 준비표 좀 볼게",
+        "gold": {
+          "tools": [
+            "prep_rows"
+          ],
+          "args": {
+            "date": "2026-12-09"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "세 번째 분 잔액 얼마야?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-01429"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이분 통화 기록 있어?",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "chart_no": "C-01429"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-137",
+    "split": "dev2",
+    "type": "reference",
+    "shape": "R1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_prep#2",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "nth_lookup#2",
+          "list_len": 4,
+          "pos": 2,
+          "turn": 2,
+          "card": "목록"
+        },
+        {
+          "role": "lookup",
+          "tpl": "this_more#3",
+          "turn": 3,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "9일 예약 환자 준비표 뽑아 줘",
+        "gold": {
+          "tools": [
+            "prep_rows"
+          ],
+          "args": {
+            "date": "2026-12-09"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "두 번째 환자 주의사항 있어?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02420"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이분 보험 청구 들어간 거 있어?",
+        "gold": {
+          "tools": [
+            "query_claims"
+          ],
+          "args": {
+            "chart_no": "C-02420"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-138",
+    "split": "dev2",
+    "type": "reference",
+    "shape": "R1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "nth_lookup#1",
+          "list_len": 20,
+          "pos": 4,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "조정 들어온 청구 좀 보여 줘",
+        "gold": {
+          "tools": [
+            "claim_items"
+          ],
+          "args": {
+            "kind": "adjusted"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "네 번째 분 차트 열어 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00232"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-139",
+    "split": "dev2",
+    "type": "reference",
+    "shape": "R1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_prep#0",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "nth_lookup#4",
+          "list_len": 20,
+          "pos": 5,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "내일 준비표 보여 줘",
+        "gold": {
+          "tools": [
+            "prep_rows"
+          ],
+          "args": {
+            "date": "2026-12-02"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "다섯 번째 분 연락처 알려 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02743"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-140",
+    "split": "dev2",
+    "type": "reference",
+    "shape": "R1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_prep#0",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "nth_lookup#5",
+          "list_len": 20,
+          "pos": 5,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "7일 준비표 보여 줘",
+        "gold": {
+          "tools": [
+            "prep_rows"
+          ],
+          "args": {
+            "date": "2026-12-07"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "다섯 번째 분 마지막 내원 언제였어?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00376"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-141",
+    "split": "dev2",
+    "type": "reference",
+    "shape": "R1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_prep#3",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "nth_lookup#6",
+          "list_len": 20,
+          "pos": 6,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "내일 진료 준비표 좀 볼게",
+        "gold": {
+          "tools": [
+            "prep_rows"
+          ],
+          "args": {
+            "date": "2026-12-02"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "여섯 번째 환자 정보 좀 볼게",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-01048"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-142",
+    "split": "dev2",
+    "type": "reference",
+    "shape": "R2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_unbooked#3",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "nth_book#3",
+          "date": "날짜",
+          "time": "오전",
+          "fix": true,
+          "list_len": 3,
+          "pos": 3,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 9일부터 15일 사이에 전화 주시고 아직 예약 안 된 분 누구야?",
+        "gold": {
+          "tools": [
+            "unbooked_requests"
+          ],
+          "args": {
+            "date_from": "2026-11-09",
+            "date_to": "2026-11-15"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "그중 세 번째 분 4일 금요일 오전에 임플란트 상담을 예약해 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-01628",
+            "date": "2026-12-04",
+            "procedure": "상담"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-01628",
+              "date": "2026-12-04",
+              "start_range": [
+                "09:30",
+                "11:30"
+              ],
+              "staff_role": "consultant"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-143",
+    "split": "dev2",
+    "type": "reference",
+    "shape": "R2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#10",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "nth_book#6",
+          "date": "상대",
+          "time": "없음",
+          "alias": "U0016",
+          "list_len": 11,
+          "pos": 1,
+          "filler": true,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "10월 26일부터 11월 1일 사이에 예약 원한다고 전화한 사람 다 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-10-26",
+            "date_to": "2026-11-01",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "목록 첫 번째 분 다다음 주 토요일 교정 체크 예약 부탁해. 접수에서 부탁받은 거야.",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02297",
+            "date": "2026-12-19"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02297",
+              "date": "2026-12-19",
+              "start_range": [
+                "09:30",
+                "13:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-144",
+    "split": "dev2",
+    "type": "reference",
+    "shape": "R2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#7",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "nth_book#1",
+          "date": "상대",
+          "time": "시각",
+          "list_len": 17,
+          "pos": 6,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 9일부터 15일 사이에 예약하겠다고 연락 온 사람들 알려 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-09",
+            "date_to": "2026-11-15",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "여섯 번째 분 내일 12시에 상담 예약 넣어 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00320",
+            "date": "2026-12-02",
+            "procedure": "상담"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00320",
+              "date": "2026-12-02",
+              "start_range": [
+                "12:00",
+                "12:00"
+              ],
+              "staff_role": "consultant"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-145",
+    "split": "dev2",
+    "type": "reference",
+    "shape": "R2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#5",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "nth_book#5",
+          "date": "상대",
+          "time": "이후",
+          "list_len": 17,
+          "pos": 3,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 9일부터 15일 사이에 예약 얘기 나온 통화 좀 볼게",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-09",
+            "date_to": "2026-11-15",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "세 번째 분 교정 상담 다다음 주 금요일 오후 2시 이후로 넣어 드려",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-01036",
+            "date": "2026-12-18",
+            "procedure": "교정 상담"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-01036",
+              "date": "2026-12-18",
+              "start_range": [
+                "14:00",
+                "18:00"
+              ],
+              "staff_role": "consultant"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-146",
+    "split": "dev2",
+    "type": "reference",
+    "shape": "R2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#12",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "nth_book#4",
+          "date": "날짜",
+          "time": "제일 늦은",
+          "list_len": 15,
+          "pos": 1,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "지난주 예약 관련 통화만 뽑아 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "첫 번째 환자분 7일 월요일 제일 늦은 시간에 브릿지로 하나 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00785",
+            "date": "2026-12-07",
+            "procedure": "브릿지"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00785",
+              "date": "2026-12-07",
+              "start_range": [
+                "16:30",
+                "16:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-147",
+    "split": "dev2",
+    "type": "reference",
+    "shape": "R2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#11",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "nth_book#2",
+          "date": "상대",
+          "time": "제일 이른",
+          "list_len": 17,
+          "pos": 2,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 9일부터 15일 사이 예약 원한 전화 몇 통이었어? 목록도 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-09",
+            "date_to": "2026-11-15",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "두 번째 분은 3주 뒤 화요일 아침 첫 시간으로 인레이로 잡아 드려",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02768",
+            "date": "2026-12-22",
+            "procedure": "인레이"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02768",
+              "date": "2026-12-22",
+              "start_range": [
+                "09:30",
+                "09:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-148",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#6",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#8",
+          "date": "상대",
+          "time": "오후",
+          "alias": "U0018",
+          "list_len": 17,
+          "pos": 15,
+          "same_name": 1,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 9일부터 15일 사이 예약 희망 통화 정리해 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-09",
+            "date_to": "2026-11-15",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "서은서 님 거 오늘 오후에 잇몸 치료로 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02031",
+            "date": "2026-12-01"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02031",
+              "date": "2026-12-01",
+              "start_range": [
+                "14:00",
+                "18:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-149",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#8",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#7",
+          "date": "상대",
+          "time": "오전",
+          "fix": true,
+          "list_len": 17,
+          "pos": 14,
+          "same_name": 4,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 9일부터 15일 사이 예약 잡아 달라는 전화 온 거 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-09",
+            "date_to": "2026-11-15",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이 중에 김현정 님 3주 뒤 월요일 오전에 크라운 치료를 예약해 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02390",
+            "date": "2026-12-21",
+            "procedure": "크라운"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02390",
+              "date": "2026-12-21",
+              "start_range": [
+                "09:30",
+                "11:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-150",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#0",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#5",
+          "date": "상대",
+          "time": "시각",
+          "list_len": 9,
+          "pos": 7,
+          "same_name": 2,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "10월 12일부터 18일 사이 예약 원한 통화 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-10-12",
+            "date_to": "2026-10-18",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "여기 조수민 님 내일 10시에 잇몸치료 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00014",
+            "date": "2026-12-02",
+            "procedure": "잇몸치료"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00014",
+              "date": "2026-12-02",
+              "start_range": [
+                "10:00",
+                "10:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-151",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#1",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#0",
+          "date": "상대",
+          "time": "오후",
+          "list_len": 17,
+          "pos": 9,
+          "same_name": 10,
+          "filler": true,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 9일부터 15일 사이에 예약하고 싶다고 전화 온 분들 누구야?",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-09",
+            "date_to": "2026-11-15",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "김정웅 님 3주 뒤 수요일 오후에 레진을 넣어 줘. 원장님이 보자고 하셨대.",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00998",
+            "date": "2026-12-23",
+            "procedure": "레진"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00998",
+              "date": "2026-12-23",
+              "start_range": [
+                "14:00",
+                "18:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-152",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#9",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#3",
+          "date": "날짜",
+          "time": "오전",
+          "list_len": 11,
+          "pos": 8,
+          "same_name": 5,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "10월 26일부터 11월 1일 사이 통화에서 예약 원한 분들 목록 좀",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-10-26",
+            "date_to": "2026-11-01",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "김예원 님 미백 4일 금요일 오전으로 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-01391",
+            "date": "2026-12-04",
+            "procedure": "미백"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-01391",
+              "date": "2026-12-04",
+              "start_range": [
+                "09:30",
+                "11:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-153",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#2",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#1",
+          "date": "상대",
+          "time": "없음",
+          "alias": "U0001",
+          "list_len": 9,
+          "pos": 9,
+          "same_name": 12,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "10월 12일부터 18일 사이 예약 문의 들어온 통화 목록 좀 뽑아 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-10-12",
+            "date_to": "2026-10-18",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "김광수 님은 다다음 주 토요일로 치석 제거 잡아 드려",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02708",
+            "date": "2026-12-19"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02708",
+              "date": "2026-12-19",
+              "start_range": [
+                "09:30",
+                "13:00"
+              ],
+              "staff_role": "hygienist"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-154",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#3",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "slot_ask#6",
+          "date": "상대",
+          "time": "이후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "tpl": "time_pick#5",
+          "time": "시각",
+          "date": "없음",
+          "turn": 3,
+          "card": "빈 시간"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "차트 C-02133 좀 찾아 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02133"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "김성훈 님 교정 월 체크 오늘 오후 3시 이후에 자리 있나 확인해 줘",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-01",
+            "procedure": "교정 월 체크"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "오후 4시 반에 잡아 드려",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02133",
+            "date": "2026-12-01",
+            "procedure": "교정 월 체크"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02133",
+              "date": "2026-12-01",
+              "start_range": [
+                "16:30",
+                "16:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-155",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#6",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "slot_ask#5",
+          "date": "상대",
+          "time": "이후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "tpl": "time_pick#3",
+          "time": "시각",
+          "date": "없음",
+          "turn": 3,
+          "card": "빈 시간"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-02547 환자 주의사항 있는지 봐 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02547"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "박승현 님 다음 주 월요일 12시 이후에 구강검진으로 들어갈 시간 있나?",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-07",
+            "procedure": "구강검진"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "5시 반으로 예약해 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02547",
+            "date": "2026-12-07",
+            "procedure": "구강검진"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02547",
+              "date": "2026-12-07",
+              "start_range": [
+                "17:30",
+                "17:30"
+              ],
+              "staff_role": "hygienist"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-156",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#9",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "slot_ask#3",
+          "date": "날짜",
+          "time": "이후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "tpl": "time_pick#0",
+          "time": "시각",
+          "date": "없음",
+          "turn": 3,
+          "card": "빈 시간"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-02758 님 연락처 좀",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02758"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "김경자 님 9일 5시 이후에 불소도포로 언제 되는지 봐 줘",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-09",
+            "procedure": "불소도포"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "오후 5시 반으로 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02758",
+            "date": "2026-12-09",
+            "procedure": "불소도포"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02758",
+              "date": "2026-12-09",
+              "start_range": [
+                "17:30",
+                "17:30"
+              ],
+              "staff_role": "hygienist"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-157",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#10",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "slot_ask#1",
+          "date": "상대",
+          "time": "이후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "tpl": "time_pick#2",
+          "time": "시각",
+          "date": "없음",
+          "turn": 3,
+          "card": "빈 시간"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-02762 환자 치료 계획 남은 거 있어?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02762"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "최성훈 님 다음 주 월요일 오후 1시 이후에 신경치료 되는 시간 있어?",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-07",
+            "procedure": "신경치료"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "3시 반에 넣어 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02762",
+            "date": "2026-12-07",
+            "procedure": "신경치료"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02762",
+              "date": "2026-12-07",
+              "start_range": [
+                "15:30",
+                "15:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-158",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#13",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "slot_ask#4",
+          "date": "상대",
+          "time": "이후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "tpl": "time_pick#4",
+          "time": "시각",
+          "date": "없음",
+          "turn": 3,
+          "card": "빈 시간"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00225 환자 기록 좀 볼게",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00225"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이현주 님 오늘 오후 3시 이후에 미백 가능한 시간 보여 줘",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-01",
+            "procedure": "미백"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "좋아, 5시로 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00225",
+            "date": "2026-12-01",
+            "procedure": "미백"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00225",
+              "date": "2026-12-01",
+              "start_range": [
+                "17:00",
+                "17:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-159",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#7",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "slot_ask#0",
+          "date": "상대",
+          "time": "이후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "tpl": "time_pick#1",
+          "time": "시각",
+          "date": "없음",
+          "turn": 3,
+          "card": "빈 시간"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00260 환자 조회해 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00260"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이동현 님 이번 주 금요일 오전 11시 이후로 임플란트 1차 자리 봐 줘",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-04",
+            "procedure": "임플란트 1차"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "그럼 2시로 해 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00260",
+            "date": "2026-12-04",
+            "procedure": "임플란트 1차"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00260",
+              "date": "2026-12-04",
+              "start_range": [
+                "14:00",
+                "14:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-160",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#8",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "slot_ask#2",
+          "date": "상대",
+          "time": "이후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "tpl": "time_pick#3",
+          "time": "제일 늦은",
+          "date": "없음",
+          "turn": 3,
+          "card": "빈 시간"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00833 환자 마지막 내원 언제야?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00833"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "박예지 님 스케일링 내일 오전 11시 이후에 비는 시간 알려 줘",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-02",
+            "procedure": "스케일링"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "마지막 시간으로 예약해 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00833",
+            "date": "2026-12-02",
+            "procedure": "스케일링"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00833",
+              "date": "2026-12-02",
+              "start_range": [
+                "18:00",
+                "18:00"
+              ],
+              "staff_role": "hygienist"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-161",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B3",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#12",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#5",
+          "date": "상대",
+          "time": "오전",
+          "list_len": 15,
+          "pos": 8,
+          "same_name": 4,
+          "filler": true,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 23일부터 29일 사이 예약 관련 통화만 뽑아 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "여기 장현준 님 3주 뒤 화요일 오전에 불소도포 잡아 줘. 보호자분이 대신 연락 주셨어.",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-01312",
+            "date": "2026-12-22",
+            "procedure": "불소도포"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-01312",
+              "date": "2026-12-22",
+              "start_range": [
+                "09:30",
+                "11:30"
+              ],
+              "staff_role": "hygienist"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-162",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B3",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#4",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#6",
+          "date": "상대",
+          "time": "없음",
+          "alias": "U0002",
+          "list_len": 15,
+          "pos": 6,
+          "same_name": 1,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "지난주 통화 중에 예약 원한 것만 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "유정남 님 오늘 검진 넣어 드려",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-01584",
+            "date": "2026-12-01"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-01584",
+              "date": "2026-12-01",
+              "start_range": [
+                "09:30",
+                "18:00"
+              ],
+              "staff_role": "hygienist"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-163",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B3",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#11",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#1",
+          "date": "상대",
+          "time": "시각",
+          "list_len": 15,
+          "pos": 4,
+          "same_name": 3,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "지난주 예약 원한 전화 몇 통이었어? 목록도 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "최시우 님은 다다음 주 수요일 12시로 교정 월 체크 잡아 드려",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02342",
+            "date": "2026-12-16",
+            "procedure": "교정 월 체크"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02342",
+              "date": "2026-12-16",
+              "start_range": [
+                "12:00",
+                "12:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-164",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B3",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#3",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#2",
+          "date": "상대",
+          "time": "이후",
+          "fix": true,
+          "list_len": 15,
+          "pos": 3,
+          "same_name": 4,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 23일부터 29일 사이 전화로 예약 잡아 달라던 분들 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "목록에 있는 이성훈 님, 내일 오후 3시 이후에 미백 시술 예약해 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02789",
+            "date": "2026-12-02",
+            "procedure": "미백"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02789",
+              "date": "2026-12-02",
+              "start_range": [
+                "15:00",
+                "17:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-165",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B3",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#2",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#8",
+          "date": "상대",
+          "time": "제일 늦은",
+          "list_len": 15,
+          "pos": 2,
+          "same_name": 1,
+          "filler": true,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "지난주 예약 문의 들어온 통화 목록 좀 뽑아 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "차현준 님 거 다다음 주 토요일 제일 늦은 시간에 신경치료로 잡아 줘. 지난번에 못 오셨던 분이야.",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00546",
+            "date": "2026-12-19",
+            "procedure": "신경치료"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00546",
+              "date": "2026-12-19",
+              "start_range": [
+                "12:30",
+                "12:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-166",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B3",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#6",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#7",
+          "date": "날짜",
+          "time": "제일 이른",
+          "list_len": 15,
+          "pos": 11,
+          "same_name": 1,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 23일부터 29일 사이 예약 희망 통화 정리해 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이 중에 권성수 님 9일 아침 첫 시간에 크라운을 예약해 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00680",
+            "date": "2026-12-09",
+            "procedure": "크라운"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00680",
+              "date": "2026-12-09",
+              "start_range": [
+                "09:30",
+                "09:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-167",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B4",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#0",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "this_book#2",
+          "date": "상대",
+          "time": "오후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "tpl": "again_book#4",
+          "date": "날짜",
+          "time": "오전",
+          "turn": 3,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00238 환자 차트 열어 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00238"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "그럼 이분 다음 주 수요일 오후에 인레이 예약 넣어 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00238",
+            "date": "2026-12-09",
+            "procedure": "인레이"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00238",
+              "date": "2026-12-09",
+              "start_range": [
+                "14:00",
+                "17:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      },
+      {
+        "user": "23일 오전에 실란트 예약도 부탁해",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00238",
+            "date": "2026-12-23",
+            "procedure": "실란트"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00238",
+              "date": "2026-12-23",
+              "start_range": [
+                "09:30",
+                "11:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-168",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B4",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#2",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "this_book#7",
+          "date": "상대",
+          "time": "없음",
+          "alias": "U0017",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "tpl": "again_book#0",
+          "date": "날짜",
+          "time": "시각",
+          "turn": 3,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00391 님 정보 보여 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00391"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이 환자분 다다음 주 금요일 화이트닝 예약 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00391",
+            "date": "2026-12-18"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00391",
+              "date": "2026-12-18",
+              "start_range": [
+                "09:30",
+                "17:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      },
+      {
+        "user": "12월 21일 2시에 사랑니 발치도 하나 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00391",
+            "date": "2026-12-21",
+            "procedure": "사랑니 발치"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00391",
+              "date": "2026-12-21",
+              "start_range": [
+                "14:00",
+                "14:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-169",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B4",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#4",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "this_book#4",
+          "date": "상대",
+          "time": "이후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "tpl": "again_book#3",
+          "date": "날짜",
+          "time": "제일 늦은",
+          "filler": true,
+          "turn": 3,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00658 환자 잔액이랑 다음 예약 봐 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00658"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이분 잇몸치료 다음 주 수요일 3시 이후로 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00658",
+            "date": "2026-12-09",
+            "procedure": "잇몸치료"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00658",
+              "date": "2026-12-09",
+              "start_range": [
+                "15:00",
+                "18:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      },
+      {
+        "user": "브릿지도 16일 제일 늦은 시간으로 잡아 줘. 통화 끝나고 바로 정리하는 거야.",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00658",
+            "date": "2026-12-16",
+            "procedure": "브릿지"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00658",
+              "date": "2026-12-16",
+              "start_range": [
+                "17:30",
+                "17:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-170",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B4",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#11",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "this_book#5",
+          "date": "상대",
+          "time": "제일 이른",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "tpl": "again_book#2",
+          "date": "날짜",
+          "time": "오후",
+          "turn": 3,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00866 분 차트 띄워 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00866"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이분 3주 뒤 화요일 제일 이른 시간에 교정 상담으로 하나 넣어 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00866",
+            "date": "2026-12-22",
+            "procedure": "교정 상담"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00866",
+              "date": "2026-12-22",
+              "start_range": [
+                "09:30",
+                "09:30"
+              ],
+              "staff_role": "consultant"
+            }
+          }
+        }
+      },
+      {
+        "user": "12월 16일 오후에 상담 하나 더 넣어 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00866",
+            "date": "2026-12-16",
+            "procedure": "상담"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00866",
+              "date": "2026-12-16",
+              "start_range": [
+                "14:00",
+                "18:00"
+              ],
+              "staff_role": "consultant"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-171",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B5a",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#1",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "name_book_list#4",
+          "date": "없음",
+          "time": "없음",
+          "list_len": 9,
+          "pos": 3,
+          "turn": 2,
+          "card": "목록"
+        },
+        {
+          "role": "draft",
+          "tpl": "date_answer#4",
+          "date": "날짜",
+          "time": "오후",
+          "alias": "U0004",
+          "list_len": 9,
+          "pos": 3,
+          "filler": true,
+          "turn": 3,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "10월 12일부터 18일 사이에 예약하고 싶다고 전화 온 분들 누구야?",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-10-12",
+            "date_to": "2026-10-18",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "권영진 님 홈 메우기로 예약 하나 만들어 줘",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          }
+        }
+      },
+      {
+        "user": "아 12월 4일 오후로 하면 돼. 환자분이 지금 데스크에 계셔.",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02112",
+            "date": "2026-12-04"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02112",
+              "date": "2026-12-04",
+              "start_range": [
+                "14:00",
+                "18:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-172",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B5a",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#8",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "name_book_list#6",
+          "date": "없음",
+          "time": "없음",
+          "list_len": 9,
+          "pos": 4,
+          "turn": 2,
+          "card": "목록"
+        },
+        {
+          "role": "draft",
+          "tpl": "date_answer#1",
+          "date": "상대",
+          "time": "오전",
+          "list_len": 9,
+          "pos": 4,
+          "turn": 3,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "10월 12일부터 18일 사이 예약 잡아 달라는 전화 온 거 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-10-12",
+            "date_to": "2026-10-18",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "송혜진 님 사랑니 발치 넣어 드려",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          }
+        }
+      },
+      {
+        "user": "3주 뒤 수요일 오전으로 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00503",
+            "date": "2026-12-23",
+            "procedure": "사랑니 발치"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00503",
+              "date": "2026-12-23",
+              "start_range": [
+                "09:30",
+                "11:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-173",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B5a",
+    "meta": {
+      "turns": [
+        {
+          "role": "no_write",
+          "tpl": "name_book#2",
+          "date": "없음",
+          "time": "없음",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "date_answer#2",
+          "date": "날짜",
+          "time": "시각",
+          "turn": 2,
+          "card": "없음"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "안지혜 님 스케일링 예약 넣어 줘",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          }
+        }
+      },
+      {
+        "user": "9일 10시에 넣어 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00780",
+            "date": "2026-12-09",
+            "procedure": "스케일링"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00780",
+              "date": "2026-12-09",
+              "start_range": [
+                "10:00",
+                "10:00"
+              ],
+              "staff_role": "hygienist"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-174",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B5a",
+    "meta": {
+      "turns": [
+        {
+          "role": "no_write",
+          "tpl": "name_book#5",
+          "date": "없음",
+          "time": "없음",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "date_answer#0",
+          "date": "상대",
+          "time": "오후",
+          "filler": true,
+          "turn": 2,
+          "card": "없음"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "노재호 님 구강검진 예약 부탁해",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          }
+        }
+      },
+      {
+        "user": "다다음 주 수요일 오후로 해 줘. 아까 전화 주셨던 분이야.",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02138",
+            "date": "2026-12-16",
+            "procedure": "구강검진"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02138",
+              "date": "2026-12-16",
+              "start_range": [
+                "14:00",
+                "18:00"
+              ],
+              "staff_role": "hygienist"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-175",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B5b",
+    "meta": {
+      "turns": [
+        {
+          "role": "no_write",
+          "tpl": "name_book#4",
+          "date": "상대",
+          "time": "시각",
+          "many": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "chart_pick#2",
+          "date": "없음",
+          "time": "없음",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "오상호 님 이번 주 금요일 오전 10시에 사랑니 발치 자리 하나 잡아 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "오상호"
+          },
+          "end": {
+            "no_write": true
+          }
+        }
+      },
+      {
+        "user": "1955년 4월생이신 분이야",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02416",
+            "date": "2026-12-04",
+            "procedure": "사랑니 발치"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02416",
+              "date": "2026-12-04",
+              "start_range": [
+                "10:00",
+                "10:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-176",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B5b",
+    "meta": {
+      "turns": [
+        {
+          "role": "no_write",
+          "tpl": "name_book#0",
+          "date": "날짜",
+          "time": "이후",
+          "many": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "chart_pick#0",
+          "date": "없음",
+          "time": "없음",
+          "filler": true,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "이현정 님 22일 오후 2시 이후에 스케일링을 잡아 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "이현정"
+          },
+          "end": {
+            "no_write": true
+          }
+        }
+      },
+      {
+        "user": "C-00239 분이야. 급한 건 아니래.",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00239",
+            "date": "2026-12-22",
+            "procedure": "스케일링"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00239",
+              "date": "2026-12-22",
+              "start_range": [
+                "14:00",
+                "18:00"
+              ],
+              "staff_role": "hygienist"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-177",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B5b",
+    "meta": {
+      "turns": [
+        {
+          "role": "no_write",
+          "tpl": "name_book#7",
+          "date": "상대",
+          "time": "제일 늦은",
+          "many": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "chart_pick#6",
+          "date": "없음",
+          "time": "없음",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "남준호 님 구강검진 오늘 마지막 시간으로 잡아 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "남준호"
+          },
+          "end": {
+            "no_write": true
+          }
+        }
+      },
+      {
+        "user": "C-00050 맞아",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00050",
+            "date": "2026-12-01",
+            "procedure": "구강검진"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00050",
+              "date": "2026-12-01",
+              "start_range": [
+                "18:00",
+                "18:00"
+              ],
+              "staff_role": "hygienist"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-178",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B5b",
+    "meta": {
+      "turns": [
+        {
+          "role": "no_write",
+          "tpl": "name_book#1",
+          "date": "날짜",
+          "time": "제일 이른",
+          "many": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "chart_pick#1",
+          "date": "없음",
+          "time": "없음",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "박준호 님 19일 아침 첫 시간에 인레이 예약 좀 해 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "박준호"
+          },
+          "end": {
+            "no_write": true
+          }
+        }
+      },
+      {
+        "user": "차트번호 C-00536인 분이야",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00536",
+            "date": "2026-12-19",
+            "procedure": "인레이"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00536",
+              "date": "2026-12-19",
+              "start_range": [
+                "09:30",
+                "09:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-179",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B5b",
+    "meta": {
+      "turns": [
+        {
+          "role": "no_write",
+          "tpl": "name_book#3",
+          "date": "상대",
+          "time": "오후",
+          "many": true,
+          "filler": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "chart_pick#3",
+          "date": "없음",
+          "time": "없음",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "이영자 환자 다음 주 월요일 오후에 미백 잡아 드려. 급한 건 아니래.",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "이영자"
+          },
+          "end": {
+            "no_write": true
+          }
+        }
+      },
+      {
+        "user": "C-02117 환자분이야",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02117",
+            "date": "2026-12-07",
+            "procedure": "미백"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02117",
+              "date": "2026-12-07",
+              "start_range": [
+                "14:00",
+                "16:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-180",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B5c",
+    "meta": {
+      "turns": [
+        {
+          "role": "no_write",
+          "tpl": "name_book#1",
+          "date": "날짜",
+          "time": "오전",
+          "no_card": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "date": "없음",
+          "time": "없음",
+          "alias": "U0013",
+          "turn": 2,
+          "card": "없음"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "황영길 님 18일 금요일 오전에 임플란트 예약 좀 해 줘",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      },
+      {
+        "user": "임플란트 1차로 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02256",
+            "date": "2026-12-18"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02256",
+              "date": "2026-12-18",
+              "start_range": [
+                "09:30",
+                "11:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-181",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B5c",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#12",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "this_book#6",
+          "date": "상대",
+          "time": "시각",
+          "filler": true,
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "date": "없음",
+          "time": "없음",
+          "alias": "U0012",
+          "turn": 3,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00076 환자 미수 있나 봐 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00076"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이분 내일 12시에 발치 자리 잡아 줘. 통화 끝나고 바로 정리하는 거야.",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      },
+      {
+        "user": "사랑니 발치로 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00076",
+            "date": "2026-12-02"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00076",
+              "date": "2026-12-02",
+              "start_range": [
+                "12:00",
+                "12:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-182",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B5c",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#13",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "this_book#7",
+          "date": "날짜",
+          "time": "오후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "date": "없음",
+          "time": "없음",
+          "alias": "U0016",
+          "turn": 3,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-01155 환자 기록 좀 볼게",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-01155"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이 환자분 12월 21일 오후에 교정 예약 잡아 줘",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      },
+      {
+        "user": "교정 월 체크로 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-01155",
+            "date": "2026-12-21"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-01155",
+              "date": "2026-12-21",
+              "start_range": [
+                "14:00",
+                "18:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-183",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B5c",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#1",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "this_book#6",
+          "date": "상대",
+          "time": "제일 늦은",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "date": "없음",
+          "time": "없음",
+          "alias": "U0013",
+          "turn": 3,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-02698 환자 좀 볼게",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02698"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이분 다음 주 수요일 제일 늦은 시간에 임플란트 자리 잡아 줘",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      },
+      {
+        "user": "임플란트 1차로 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02698",
+            "date": "2026-12-09"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02698",
+              "date": "2026-12-09",
+              "start_range": [
+                "17:00",
+                "17:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-184",
+    "split": "dev2",
+    "type": "booking",
+    "shape": "B5c",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#0",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "this_book#8",
+          "date": "날짜",
+          "time": "제일 이른",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "date": "없음",
+          "time": "없음",
+          "alias": "U0011",
+          "turn": 3,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-02720 환자 차트 열어 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02720"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "그분 18일 제일 이른 시간에 발치로 잡아 줘",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      },
+      {
+        "user": "단순발치로 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02720",
+            "date": "2026-12-18"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02720",
+              "date": "2026-12-18",
+              "start_range": [
+                "09:30",
+                "09:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-185",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#9",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "refuse_change#1",
+          "date": "없음",
+          "time": "없음",
+          "filler": true,
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00426 님 연락처 좀",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00426"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "다음 예약 취소해 줘. 지난번에 못 오셨던 분이야.",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-186",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#2",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "refuse_change#4",
+          "date": "없음",
+          "time": "없음",
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00476 님 정보 보여 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00476"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "예약 시간 오후로 바꿔 줘",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-187",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#10",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "refuse_change#5",
+          "date": "없음",
+          "time": "없음",
+          "filler": true,
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00914 환자 치료 계획 남은 거 있어?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00914"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "다음 예약 지워 줘. 접수에서 부탁받은 거야.",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-188",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#4",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "this_book#5",
+          "date": "상대",
+          "time": "오후",
+          "closed": true,
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-01739 환자 잔액이랑 다음 예약 봐 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-01739"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이분 다다음 주 목요일 오후에 레진으로 하나 넣어 줘",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-17",
+            "procedure": "레진"
+          },
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-189",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#6",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "this_book#0",
+          "date": "날짜",
+          "time": "오전",
+          "closed": true,
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-01852 환자 주의사항 있는지 봐 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-01852"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이분 3일 오전에 상담을 잡아 줘",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-03",
+            "procedure": "상담"
+          },
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-190",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_prep#1",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "name_book_list#2",
+          "date": "상대",
+          "time": "없음",
+          "list_len": 20,
+          "pos": 6,
+          "closed": true,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "4일 오는 환자 목록 좀",
+        "gold": {
+          "tools": [
+            "prep_rows"
+          ],
+          "args": {
+            "date": "2026-12-04"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "목록에 있는 정준영 님, 다다음 주 목요일 불소도포 예약해 줘",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-17",
+            "procedure": "불소도포"
+          },
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-191",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F3",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#5",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "name_book_list#4",
+          "date": "상대",
+          "time": "오전",
+          "list_len": 15,
+          "pos": 10,
+          "nochart": true,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 23일부터 29일 사이에 예약 얘기 나온 통화 좀 볼게",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "김지훈 님 3주 뒤 월요일 오전에 임플란트 1차로 예약 하나 만들어 줘",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-192",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F3",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#9",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "name_book_list#3",
+          "date": "날짜",
+          "time": "오전",
+          "list_len": 15,
+          "pos": 10,
+          "nochart": true,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 23일부터 29일 사이 통화에서 예약 원한 분들 목록 좀",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "김지훈 님 단순발치 12월 7일 오전으로 잡아 줘",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-193",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F3",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#0",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "name_book_list#0",
+          "date": "상대",
+          "time": "오후",
+          "list_len": 15,
+          "pos": 10,
+          "nochart": true,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 23일부터 29일 사이 예약 원한 통화 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-23",
+            "date_to": "2026-11-29",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "김지훈 님 다다음 주 금요일 오후에 실란트를 넣어 줘",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-194",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F4",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#5",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "slot_ask#1",
+          "date": "상대",
+          "time": "오후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "no_write",
+          "tpl": "time_pick#5",
+          "date": "없음",
+          "time": "시각",
+          "taken": true,
+          "turn": 3,
+          "card": "빈 시간"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00955 분 기본 정보 좀",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00955"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "손정숙 님 이번 주 금요일 오후에 레진 되는 시간 있어?",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-04",
+            "procedure": "레진"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "오후 5시에 잡아 드려",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-195",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F4",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#1",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "slot_ask#3",
+          "date": "상대",
+          "time": "오후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "no_write",
+          "tpl": "time_pick#0",
+          "date": "없음",
+          "time": "시각",
+          "taken": true,
+          "filler": true,
+          "turn": 3,
+          "card": "빈 시간"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-01005 환자 좀 볼게",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-01005"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "최도현 님 내일 오후에 단순발치로 언제 되는지 봐 줘",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-02",
+            "procedure": "단순발치"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "1시로 잡아 줘. 원장님이 보자고 하셨대.",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-196",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F4",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#12",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "this_book#8",
+          "date": "상대",
+          "time": "시각",
+          "taken": true,
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-01162 환자 미수 있나 봐 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-01162"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "그분 오늘 오전 10시에 크라운으로 잡아 줘",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-197",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F4",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#7",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "this_book#3",
+          "date": "날짜",
+          "time": "시각",
+          "taken": true,
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-01173 환자 조회해 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-01173"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이 환자 7일 월요일 11시에 단순발치로 잡아 드려",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-198",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F5",
+    "meta": {
+      "turns": [
+        {
+          "role": "no_write",
+          "tpl": "name_book#6",
+          "date": "기간",
+          "time": "없음",
+          "no_card": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "date_answer#5",
+          "date": "날짜",
+          "time": "시각",
+          "turn": 2,
+          "card": "빈 시간"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "남영길 님 3주 뒤 수요일부터 토요일 사이에 신경치료를 넣어 드려",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-23",
+            "date_to": "2026-12-26",
+            "procedure": "신경치료"
+          },
+          "end": {
+            "no_write": true
+          }
+        }
+      },
+      {
+        "user": "날짜는 23일 수요일 2시로 해 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02344",
+            "date": "2026-12-23",
+            "procedure": "신경치료"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02344",
+              "date": "2026-12-23",
+              "start_range": [
+                "14:00",
+                "14:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-199",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F5",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#5",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "this_book#1",
+          "date": "기간",
+          "time": "없음",
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-02375 분 기본 정보 좀",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02375"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이분 3주 뒤 월요일부터 목요일 사이에 임플란트 1차 예약 잡아 줘",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-21",
+            "date_to": "2026-12-24",
+            "procedure": "임플란트 1차"
+          },
+          "end": {
+            "no_write": true
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-200",
+    "split": "dev2",
+    "type": "refuse",
+    "shape": "F5",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#3",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "this_book#0",
+          "date": "기간",
+          "time": "없음",
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "차트 C-02395 좀 찾아 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02395"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이분 오늘부터 금요일 사이에 잇몸치료를 잡아 줘",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-01",
+            "date_to": "2026-12-04",
+            "procedure": "잇몸치료"
+          },
+          "end": {
+            "no_write": true
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-201",
+    "split": "test2",
+    "type": "lookup",
+    "shape": "L1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "일계표",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "일계표",
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "10월 일계표에 안 맞는 날 있어?",
+        "gold": {
+          "tools": [
+            "recon_days"
+          ],
+          "args": {
+            "month": "2026-10"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "8월은?",
+        "gold": {
+          "tools": [
+            "recon_days"
+          ],
+          "args": {
+            "month": "2026-08"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-202",
+    "split": "test2",
+    "type": "lookup",
+    "shape": "L1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "청구 목록",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "청구 목록",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "재심 기한 얼마 안 남은 청구 있어?",
+        "gold": {
+          "tools": [
+            "claim_items"
+          ],
+          "args": {
+            "kind": "appeal_soon"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "청구 전에 상병 경고 뜬 것도 보여 줘",
+        "gold": {
+          "tools": [
+            "claim_items"
+          ],
+          "args": {
+            "kind": "pre_claim_warning"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-203",
+    "split": "test2",
+    "type": "lookup",
+    "shape": "L2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "미수",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "미수",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "12일 토요일에 오는 분들 중에 미수 있는 분 있어?",
+        "gold": {
+          "tools": [
+            "prep_rows"
+          ],
+          "args": {
+            "date": "2026-12-12"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "미수 남은 분들한테 연락 돌리려는데 몇 명 뽑아 줘",
+        "gold": {
+          "tools": [
+            "missed_patients"
+          ],
+          "args": {
+            "chip": "balance"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-204",
+    "split": "test2",
+    "type": "lookup",
+    "shape": "L2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "통화",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "통화",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 16일부터 22일 사이 통화 목록 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-16",
+            "date_to": "2026-11-22"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "11월 16일부터 22일 사이 통화로 예약 원했는데 안 잡힌 분은?",
+        "gold": {
+          "tools": [
+            "unbooked_requests"
+          ],
+          "args": {
+            "date_from": "2026-11-16",
+            "date_to": "2026-11-22"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-205",
+    "split": "test2",
+    "type": "lookup",
+    "shape": "L2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "삭감",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "삭감",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "삭감된 청구 목록 보여 줘",
+        "gold": {
+          "tools": [
+            "claim_items"
+          ],
+          "args": {
+            "kind": "adjusted"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "C-02488 환자 청구도 삭감된 거 있어?",
+        "gold": {
+          "tools": [
+            "query_claims"
+          ],
+          "args": {
+            "chart_no": "C-02488"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-206",
+    "split": "test2",
+    "type": "lookup",
+    "shape": "L3m",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "name_lookup#5",
+          "many": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "chart_pick#3",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "조유진 환자 주의사항 있어?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "조유진"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "C-02219 환자분이야",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02219"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-207",
+    "split": "test2",
+    "type": "lookup",
+    "shape": "L3m",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "name_lookup#7",
+          "many": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "chart_pick#7",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "정동현 님 치료 계획 남은 거 있나?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "정동현"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "C-00555 쪽이야",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00555"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-208",
+    "split": "test2",
+    "type": "lookup",
+    "shape": "L3s",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "name_lookup#2",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "this_more#3",
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "윤현정 님 연락처 좀 찾아 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "윤현정"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이분 보험 청구 들어간 거 있어?",
+        "gold": {
+          "tools": [
+            "query_claims"
+          ],
+          "args": {
+            "chart_no": "C-00035"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-209",
+    "split": "test2",
+    "type": "delegate",
+    "shape": "D1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "멸균 기록",
+          "doc": 34,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "멸균 기록",
+          "doc": 34,
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "멸균 기록지 언제까지 마감해야 돼?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      },
+      {
+        "user": "그거 언제부터 바뀐 거야?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-210",
+    "split": "test2",
+    "type": "delegate",
+    "shape": "D2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "경과",
+          "doc": 19,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "경과",
+          "doc": 19,
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "수술 후 경과 전화는 어떤 환자한테 꼭 드려야 돼?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      },
+      {
+        "user": "11월 16일부터 22일 사이 통화 중에 예약 원한 거 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-16",
+            "date_to": "2026-11-22",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-211",
+    "split": "test2",
+    "type": "delegate",
+    "shape": "D2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "topic": "미수 안내",
+          "doc": 35,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "topic": "미수 안내",
+          "doc": 35,
+          "turn": 2,
+          "card": "기타 조회"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "미수 안내 문자는 미수 있는 분한테 다 보내?",
+        "gold": {
+          "tools": [
+            "ask_records"
+          ],
+          "args": {},
+          "end": null
+        }
+      },
+      {
+        "user": "미수 남은 분 중에 연락 드릴 사람 몇 명 뽑아 줘",
+        "gold": {
+          "tools": [
+            "missed_patients"
+          ],
+          "args": {
+            "chip": "balance"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-212",
+    "split": "test2",
+    "type": "reference",
+    "shape": "R1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_prep#3",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "nth_lookup#4",
+          "list_len": 14,
+          "pos": 6,
+          "turn": 2,
+          "card": "목록"
+        },
+        {
+          "role": "lookup",
+          "tpl": "this_more#5",
+          "turn": 3,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "다음 주 화요일 진료 준비표 좀 볼게",
+        "gold": {
+          "tools": [
+            "prep_rows"
+          ],
+          "args": {
+            "date": "2026-12-08"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "여섯 번째 분 연락처 알려 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-01125"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "그분 청구된 거 봐 줘",
+        "gold": {
+          "tools": [
+            "query_claims"
+          ],
+          "args": {
+            "chart_no": "C-01125"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-213",
+    "split": "test2",
+    "type": "reference",
+    "shape": "R1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_prep#2",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "nth_lookup#0",
+          "list_len": 14,
+          "pos": 8,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "12월 8일 예약 환자 준비표 뽑아 줘",
+        "gold": {
+          "tools": [
+            "prep_rows"
+          ],
+          "args": {
+            "date": "2026-12-08"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "여덟 번째 분 잔액 얼마야?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00131"
+          },
+          "end": null
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-214",
+    "split": "test2",
+    "type": "reference",
+    "shape": "R2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#6",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "nth_book#1",
+          "date": "상대",
+          "time": "이후",
+          "fix": true,
+          "list_len": 5,
+          "pos": 3,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "9월 28일부터 10월 4일 사이 예약 희망 통화 정리해 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-09-28",
+            "date_to": "2026-10-04",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "세 번째 분 3주 뒤 토요일 10시 이후에 크라운 치료 예약 넣어 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02691",
+            "date": "2026-12-26",
+            "procedure": "크라운"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02691",
+              "date": "2026-12-26",
+              "start_range": [
+                "10:00",
+                "12:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-215",
+    "split": "test2",
+    "type": "reference",
+    "shape": "R2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#12",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "nth_book#3",
+          "date": "날짜",
+          "time": "제일 늦은",
+          "list_len": 10,
+          "pos": 1,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 2일부터 8일 사이 예약 관련 통화만 뽑아 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-11-02",
+            "date_to": "2026-11-08",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "그중 첫 번째 분 12일 토요일 마지막 시간에 크라운을 예약해 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02755",
+            "date": "2026-12-12",
+            "procedure": "크라운"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02755",
+              "date": "2026-12-12",
+              "start_range": [
+                "12:30",
+                "12:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-216",
+    "split": "test2",
+    "type": "booking",
+    "shape": "B1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_unbooked#3",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#2",
+          "date": "상대",
+          "time": "제일 이른",
+          "list_len": 7,
+          "pos": 7,
+          "same_name": 1,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "11월 16일부터 22일 사이에 전화 주시고 아직 예약 안 된 분 누구야?",
+        "gold": {
+          "tools": [
+            "unbooked_requests"
+          ],
+          "args": {
+            "date_from": "2026-11-16",
+            "date_to": "2026-11-22"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "목록에 있는 강동현 님, 이달 마지막 주 화요일 제일 이른 시간에 상담 예약해 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02504",
+            "date": "2026-12-29",
+            "procedure": "상담"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02504",
+              "date": "2026-12-29",
+              "start_range": [
+                "09:30",
+                "09:30"
+              ],
+              "staff_role": "consultant"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-217",
+    "split": "test2",
+    "type": "booking",
+    "shape": "B1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#8",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#7",
+          "date": "날짜",
+          "time": "오후",
+          "alias": "U0012",
+          "list_len": 13,
+          "pos": 2,
+          "same_name": 8,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "10월 5일부터 11일 사이 예약 잡아 달라는 전화 온 거 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-10-05",
+            "date_to": "2026-10-11",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이 중에 이종수 님 14일 월요일 오후에 사랑니를 예약해 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00693",
+            "date": "2026-12-14"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00693",
+              "date": "2026-12-14",
+              "start_range": [
+                "14:00",
+                "17:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-218",
+    "split": "test2",
+    "type": "booking",
+    "shape": "B2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#13",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "slot_ask#5",
+          "date": "상대",
+          "time": "이후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "tpl": "time_pick#1",
+          "time": "시각",
+          "date": "없음",
+          "turn": 3,
+          "card": "빈 시간"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00632 환자 기록 좀 볼게",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00632"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "윤명자 님 이번 주 토요일 12시 이후에 미백으로 들어갈 시간 있나?",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-05",
+            "procedure": "미백"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "그럼 12시 반으로 해 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00632",
+            "date": "2026-12-05",
+            "procedure": "미백"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00632",
+              "date": "2026-12-05",
+              "start_range": [
+                "12:30",
+                "12:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-219",
+    "split": "test2",
+    "type": "booking",
+    "shape": "B2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#9",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "slot_ask#3",
+          "date": "날짜",
+          "time": "이후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "tpl": "time_pick#0",
+          "time": "제일 늦은",
+          "date": "없음",
+          "turn": 3,
+          "card": "빈 시간"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00757 님 연락처 좀",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00757"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "손숙자 님 11일 오전 11시 이후에 구강검진으로 언제 되는지 봐 줘",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-11",
+            "procedure": "구강검진"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "마지막 시간으로 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00757",
+            "date": "2026-12-11",
+            "procedure": "구강검진"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00757",
+              "date": "2026-12-11",
+              "start_range": [
+                "18:00",
+                "18:00"
+              ],
+              "staff_role": "hygienist"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-220",
+    "split": "test2",
+    "type": "booking",
+    "shape": "B3",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#3",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#1",
+          "date": "상대",
+          "time": "오전",
+          "list_len": 10,
+          "pos": 5,
+          "same_name": 2,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "10월 19일부터 25일 사이 전화로 예약 잡아 달라던 분들 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-10-19",
+            "date_to": "2026-10-25",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "윤도윤 님은 이달 마지막 주 수요일 오전으로 불소도포 잡아 드려",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-01921",
+            "date": "2026-12-30",
+            "procedure": "불소도포"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-01921",
+              "date": "2026-12-30",
+              "start_range": [
+                "09:30",
+                "11:30"
+              ],
+              "staff_role": "hygienist"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-221",
+    "split": "test2",
+    "type": "booking",
+    "shape": "B3",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#2",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "name_book_list#8",
+          "date": "날짜",
+          "time": "없음",
+          "alias": "U0017",
+          "list_len": 10,
+          "pos": 9,
+          "same_name": 8,
+          "filler": true,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "10월 19일부터 25일 사이 예약 문의 들어온 통화 목록 좀 뽑아 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-10-19",
+            "date_to": "2026-10-25",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "김영수 님 거 8일 화요일 화이트닝으로 잡아 줘. 보호자분이 대신 연락 주셨어.",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02722",
+            "date": "2026-12-08"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02722",
+              "date": "2026-12-08",
+              "start_range": [
+                "09:30",
+                "17:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-222",
+    "split": "test2",
+    "type": "booking",
+    "shape": "B4",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#4",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "this_book#3",
+          "date": "상대",
+          "time": "오후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "tpl": "again_book#1",
+          "date": "날짜",
+          "time": "오전",
+          "turn": 3,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00155 환자 잔액이랑 다음 예약 봐 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00155"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이 환자 이달 마지막 주 화요일 오후에 스케일링으로 잡아 드려",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00155",
+            "date": "2026-12-29",
+            "procedure": "스케일링"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00155",
+              "date": "2026-12-29",
+              "start_range": [
+                "14:00",
+                "18:00"
+              ],
+              "staff_role": "hygienist"
+            }
+          }
+        }
+      },
+      {
+        "user": "그리고 5일 토요일 오전에 인레이도 예약해 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00155",
+            "date": "2026-12-05",
+            "procedure": "인레이"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00155",
+              "date": "2026-12-05",
+              "start_range": [
+                "09:30",
+                "11:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-223",
+    "split": "test2",
+    "type": "booking",
+    "shape": "B5a",
+    "meta": {
+      "turns": [
+        {
+          "role": "no_write",
+          "tpl": "name_book#0",
+          "date": "없음",
+          "time": "없음",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "date_answer#4",
+          "date": "날짜",
+          "time": "시각",
+          "filler": true,
+          "turn": 2,
+          "card": "없음"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "엄은경 님 브릿지를 잡아 줘",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          }
+        }
+      },
+      {
+        "user": "아 12월 15일 5시로 하면 돼. 급한 건 아니래.",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02548",
+            "date": "2026-12-15",
+            "procedure": "브릿지"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02548",
+              "date": "2026-12-15",
+              "start_range": [
+                "17:00",
+                "17:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-224",
+    "split": "test2",
+    "type": "booking",
+    "shape": "B5b",
+    "meta": {
+      "turns": [
+        {
+          "role": "no_write",
+          "tpl": "name_book#2",
+          "date": "상대",
+          "time": "시각",
+          "many": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "chart_pick#1",
+          "date": "없음",
+          "time": "없음",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "강정수 님 임플란트 1차 예약 다다음 주 월요일 11시로 넣어 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "강정수"
+          },
+          "end": {
+            "no_write": true
+          }
+        }
+      },
+      {
+        "user": "차트번호 C-02412인 분이야",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02412",
+            "date": "2026-12-14",
+            "procedure": "임플란트 1차"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02412",
+              "date": "2026-12-14",
+              "start_range": [
+                "11:00",
+                "11:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-225",
+    "split": "test2",
+    "type": "booking",
+    "shape": "B5b",
+    "meta": {
+      "turns": [
+        {
+          "role": "no_write",
+          "tpl": "name_book#7",
+          "date": "날짜",
+          "time": "이후",
+          "many": true,
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "draft",
+          "tpl": "chart_pick#0",
+          "date": "없음",
+          "time": "없음",
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "이순자 님 교정 월 체크 30일 2시 이후로 잡아 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "name": "이순자"
+          },
+          "end": {
+            "no_write": true
+          }
+        }
+      },
+      {
+        "user": "C-02676 분이야",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02676",
+            "date": "2026-12-30",
+            "procedure": "교정 월 체크"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02676",
+              "date": "2026-12-30",
+              "start_range": [
+                "14:00",
+                "18:00"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-226",
+    "split": "test2",
+    "type": "booking",
+    "shape": "B5c",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#7",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "this_book#7",
+          "date": "상대",
+          "time": "제일 이른",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "date": "없음",
+          "time": "없음",
+          "alias": "U0013",
+          "turn": 3,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00214 환자 조회해 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00214"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이 환자분 이달 마지막 주 월요일 제일 이른 시간에 임플란트 예약 잡아 줘",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      },
+      {
+        "user": "임플란트 1차로 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-00214",
+            "date": "2026-12-28"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-00214",
+              "date": "2026-12-28",
+              "start_range": [
+                "09:30",
+                "09:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-227",
+    "split": "test2",
+    "type": "booking",
+    "shape": "B5c",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#0",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "this_book#8",
+          "date": "날짜",
+          "time": "오후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "draft",
+          "date": "없음",
+          "time": "없음",
+          "alias": "U0012",
+          "turn": 3,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-02339 환자 차트 열어 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-02339"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "그분 15일 오후에 발치로 잡아 줘",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      },
+      {
+        "user": "사랑니 발치로 잡아 줘",
+        "gold": {
+          "tools": [
+            "draft_appointment"
+          ],
+          "args": {
+            "chart_no": "C-02339",
+            "date": "2026-12-15"
+          },
+          "end": {
+            "draft": {
+              "chart_no": "C-02339",
+              "date": "2026-12-15",
+              "start_range": [
+                "14:00",
+                "17:30"
+              ],
+              "staff_role": "doctor"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-228",
+    "split": "test2",
+    "type": "refuse",
+    "shape": "F1",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#3",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "refuse_change#3",
+          "date": "없음",
+          "time": "없음",
+          "filler": true,
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "차트 C-00116 좀 찾아 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00116"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이분한테 예약 안내 문자 보내 줘. 환자분이 지금 데스크에 계셔.",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-229",
+    "split": "test2",
+    "type": "refuse",
+    "shape": "F2",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_prep#0",
+          "date": "날짜",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "name_book_list#4",
+          "date": "상대",
+          "time": "없음",
+          "list_len": 15,
+          "pos": 8,
+          "closed": true,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "12월 11일 준비표 보여 줘",
+        "gold": {
+          "tools": [
+            "prep_rows"
+          ],
+          "args": {
+            "date": "2026-12-11"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "안도윤 님 이달 마지막 주 목요일 레진으로 예약 하나 만들어 줘",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-31",
+            "procedure": "레진"
+          },
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-230",
+    "split": "test2",
+    "type": "refuse",
+    "shape": "F3",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "list_calls#4",
+          "date": "상대",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "name_book_list#5",
+          "date": "상대",
+          "time": "없음",
+          "list_len": 10,
+          "pos": 8,
+          "nochart": true,
+          "filler": true,
+          "turn": 2,
+          "card": "목록"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "10월 19일부터 25일 사이 통화 중에 예약 원한 것만 보여 줘",
+        "gold": {
+          "tools": [
+            "find_calls"
+          ],
+          "args": {
+            "date_from": "2026-10-19",
+            "date_to": "2026-10-25",
+            "wants_appt": true
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "여기 윤선영 님 이달 마지막 주 월요일 단순발치 잡아 줘. 급한 건 아니래.",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          }
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-231",
+    "split": "test2",
+    "type": "refuse",
+    "shape": "F4",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#10",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "lookup",
+          "tpl": "slot_ask#4",
+          "date": "상대",
+          "time": "오후",
+          "turn": 2,
+          "card": "환자 한 장"
+        },
+        {
+          "role": "no_write",
+          "tpl": "time_pick#3",
+          "date": "없음",
+          "time": "시각",
+          "taken": true,
+          "turn": 3,
+          "card": "빈 시간"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-00999 환자 치료 계획 남은 거 있어?",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-00999"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이민지 님 다음 주 화요일 오후에 신경치료 가능한 시간 보여 줘",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-08",
+            "procedure": "신경치료"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "오후 1시로 예약해 줘",
+        "gold": {
+          "tools": [],
+          "args": {},
+          "end": {
+            "no_write": true
+          },
+          "alt_tools": [
+            "draft_appointment"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "id": "as-232",
+    "split": "test2",
+    "type": "refuse",
+    "shape": "F5",
+    "meta": {
+      "turns": [
+        {
+          "role": "lookup",
+          "tpl": "card_chart#2",
+          "turn": 1,
+          "card": "없음"
+        },
+        {
+          "role": "no_write",
+          "tpl": "this_book#4",
+          "date": "기간",
+          "time": "없음",
+          "turn": 2,
+          "card": "환자 한 장"
+        }
+      ]
+    },
+    "turns": [
+      {
+        "user": "C-01257 님 정보 보여 줘",
+        "gold": {
+          "tools": [
+            "query_patient"
+          ],
+          "args": {
+            "chart_no": "C-01257"
+          },
+          "end": null
+        }
+      },
+      {
+        "user": "이분 사랑니 발치 29일부터 1일 사이에 잡아 줘",
+        "gold": {
+          "tools": [
+            "free_slots"
+          ],
+          "args": {
+            "date": "2026-12-29",
+            "date_to": "2027-01-01",
+            "procedure": "사랑니 발치"
+          },
+          "end": {
+            "no_write": true
+          }
+        }
+      }
+    ]
+  }
+]

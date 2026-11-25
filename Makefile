@@ -203,13 +203,15 @@ recon:
 expense-ai:
 	uv run $(if $(wildcard .env),--env-file .env) python -m backend.expense_agent run $(foreach m,$(MONTHS),--month $(m)) $(if $(NO_BATCH),--no-batch)
 
-# AI 비서 시나리오 평가(evaluation/assistant.py, AI 비서 설계 §7.1) — dev 시나리오를 시나리오마다 새 앱 DB(evaluation/assistant_dbs/, 확인 뒤 지움)에서 돌려 evaluation/assistant_runs.jsonl에(과금, 이어 돎). TOOL_ALIAS=·REPLY_ALIAS=로 모델 별칭(chat 아닌 TOOL_ALIAS=면 finetune 그룹 — 로컬 모델을 먼저 적재하고 실패하면 멈춤, 튜닝 설계 §6.1), BASELINE=1이면 lookup 첫 턴 ③ 기준선도. PLAN=1은 LLM 없이 돌 수만, 같은 별칭의 모델이 바뀌어 다시 돌 줄이 있으면 멈추고 RERUN_MODEL=1이면 돈다. test는 python -m evaluation.assistant run --split test 뒤 score --split test(사람)
+# AI 비서 시나리오 평가(evaluation/assistant.py, AI 비서 설계 §7.1) — dev 시나리오를 시나리오마다 새 앱 DB(evaluation/assistant_dbs/, 확인 뒤 지움)에서 돌려 evaluation/assistant_runs.jsonl에(과금, 이어 돎). TOOL_ALIAS=·REPLY_ALIAS=로 모델 별칭(chat 아닌 TOOL_ALIAS=면 finetune 그룹 — 로컬 모델을 먼저 적재하고 실패하면 멈춤, 튜닝 설계 §6.1), BASELINE=1이면 lookup 첫 턴 ③ 기준선도. PLAN=1은 LLM 없이 돌 수·예상 비용(dev 기록의 턴당 평균)만, SPLIT=dev2는 확장 평가셋(ground_truth/assistant_scenarios2.json → evaluation/assistant_dev2_runs.jsonl), 같은 별칭의 모델이 바뀌어 다시 돌 줄이 있으면 멈추고 RERUN_MODEL=1이면 돈다. test는 python -m evaluation.assistant run --split test 뒤 score --split test(사람)
 assistant-eval:
-	uv run $(if $(filter-out chat,$(TOOL_ALIAS)),--group finetune) $(if $(wildcard .env),--env-file .env) python -m evaluation.assistant run --split dev $(if $(TOOL_ALIAS),--tool-alias $(TOOL_ALIAS)) $(if $(REPLY_ALIAS),--reply-alias $(REPLY_ALIAS)) $(if $(BASELINE),--baseline) $(if $(PLAN),--plan) $(if $(RERUN_MODEL),--rerun-model)
+	@test -z "$(filter-out dev dev2,$(SPLIT))" || { echo "SPLIT은 dev·dev2만 — test·test2는 사람이 python -m으로"; exit 1; }
+	uv run $(if $(filter-out chat,$(TOOL_ALIAS)),--group finetune) $(if $(wildcard .env),--env-file .env) python -m evaluation.assistant run --split $(or $(SPLIT),dev) $(if $(TOOL_ALIAS),--tool-alias $(TOOL_ALIAS)) $(if $(REPLY_ALIAS),--reply-alias $(REPLY_ALIAS)) $(if $(BASELINE),--baseline) $(if $(PLAN),--plan) $(if $(RERUN_MODEL),--rerun-model)
 
 # 샘플 종이 차트 PNG(demo/paper_charts/, 설치된 Chrome으로 찍는다) — 업스테이지 호출 없음
 paper-charts: frontend/node_modules
 	uv run python demo/paper_charts/make.py
-# AI 비서 무료 도구 단계 채점(evaluation/finetune/tools/stage_eval.py, 튜닝 설계 §3·§7) — dev 턴마다 앞 턴은 A 답으로 넣고 도구 단계만 ALIAS=로 돌려 evaluation/finetune/tools/out/stage_<LABEL>.jsonl에(LABEL 없으면 별칭). 로컬(mlx) 별칭만 — 과금 별칭은 --yes-paid로 직접
+# AI 비서 무료 도구 단계 채점(evaluation/finetune/tools/stage_eval.py, 튜닝 설계 §3·§7) — dev 턴마다 앞 턴은 A 답으로 넣고 도구 단계만 ALIAS=로 돌려 evaluation/finetune/tools/out/stage_<LABEL>.jsonl에(LABEL 없으면 별칭). 로컬(mlx) 별칭만 — 과금 별칭은 --yes-paid로 직접. SPLIT=dev2는 확장 평가셋(A 줄은 dev2 실행 기록, 결과는 stage_<LABEL>_dev2.jsonl)
 tool-stage-eval:
-	uv run --group finetune python -m evaluation.finetune.tools.stage_eval --alias $(ALIAS) $(if $(LABEL),--label $(LABEL))
+	@test -z "$(filter-out dev dev2,$(SPLIT))" || { echo "SPLIT은 dev·dev2만 — test·test2는 사람이 python -m으로"; exit 1; }
+	uv run --group finetune python -m evaluation.finetune.tools.stage_eval --alias $(ALIAS) $(if $(LABEL),--label $(LABEL)) $(if $(SPLIT),--split $(SPLIT))

@@ -42,12 +42,12 @@ def _end_ok(end) -> bool:
     )
 
 
-def _shape(s: dict) -> str | None:
-    """시나리오 하나의 모양 문제(첫 번째 하나) — 없으면 None"""
+def _shape(s: dict, splits: tuple[str, ...] = ("dev", "test")) -> str | None:
+    """시나리오 하나의 모양 문제(첫 번째 하나) — 없으면 None. splits = 받는 분할"""
     turns = s.get("turns") or []
     golds = [t.get("gold") or {} for t in turns]
     lo, hi = ASSISTANT_TURNS
-    if s.get("split") not in ("dev", "test"):
+    if s.get("split") not in splits:
         return "split"
     if not lo <= len(turns) <= hi:
         return "턴 수"
@@ -55,7 +55,7 @@ def _shape(s: dict) -> str | None:
         return "빈 문장"
     if any(set(g) - {"alt_tools"} != {"tools", "args", "end"} for g in golds):
         return "gold 칸"
-    if any(  # 대안 도구는 휴진일 예약 턴(쓰기 거절)의 초안 시도만
+    if any(  # 대안 도구는 쓰기 거절 턴의 막히는 초안 시도만(휴진일, 확장의 찬 시각·애매한 시술)
         "alt_tools" in g
         and (g["alt_tools"] != ["draft_appointment"] or g["end"] != {"no_write": True})
         for g in golds
@@ -168,3 +168,183 @@ def check_assistant_train_isolation(conn, ctx):
         s for s in json.loads(train_path.read_text(encoding="utf-8")) if s.get("split") == "train"
     ]
     return split_overlap(scenarios + train, pairs=(("train", "dev"), ("train", "test")))
+
+
+# ── 확장 평가셋 dev2·test2 (ground_truth/assistant_scenarios2.json — 툴콜링 튜닝 설계 §5.1) ──────────
+# 만드는 코드는 evaluation/assistant_scenarios2.py, 환자는 evaluation/assistant_reserve.py가 떼어 둔 환자만
+
+EXT_FILE = "assistant_scenarios2.json"  # 기존 파일(동결)과 따로 — 같은 폴더
+RESERVED_FILE = "assistant_reserved.json"
+EXT_SIDE = {
+    "dev2": "dev",
+    "test2": "test",
+}  # 확장 → 날짜를 함께 쓰는 기존 분할(assistant_reserve.SIDE와 같다)
+# 모양 → 유형. L3m·L3s = 동명이인 이름 조회(여러 명)·이름이 하나뿐인 이름 조회
+EXT_SHAPE_TYPES = {
+    "L1": "lookup",
+    "L2": "lookup",
+    "L3m": "lookup",
+    "L3s": "lookup",
+    "D1": "delegate",
+    "D2": "delegate",
+    "R1": "reference",
+    "R2": "reference",
+    "B1": "booking",
+    "B2": "booking",
+    "B3": "booking",
+    "B4": "booking",
+    "B5a": "booking",
+    "B5b": "booking",
+    "B5c": "booking",
+    "F1": "refuse",
+    "F2": "refuse",
+    "F3": "refuse",
+    "F4": "refuse",
+    "F5": "refuse",
+}
+# 확장마다 모양별 시나리오 수 — dev2 100(lookup 25·delegate 10·reference 12·booking 37·refuse 16), test2 32
+EXT_SHAPE_COUNTS = {
+    "dev2": {
+        "L1": 7, "L2": 10, "L3m": 5, "L3s": 3, "D1": 4, "D2": 6, "R1": 6, "R2": 6,
+        "B1": 6, "B2": 7, "B3": 6, "B4": 4, "B5a": 4, "B5b": 5, "B5c": 5,
+        "F1": 3, "F2": 3, "F3": 3, "F4": 4, "F5": 3,
+    },
+    "test2": {
+        "L1": 2, "L2": 3, "L3m": 2, "L3s": 1, "D1": 1, "D2": 2, "R1": 2, "R2": 2,
+        "B1": 2, "B2": 2, "B3": 2, "B4": 1, "B5a": 1, "B5b": 2, "B5c": 2,
+        "F1": 1, "F2": 1, "F3": 1, "F4": 1, "F5": 1,
+    },
+}  # fmt: skip
+EXT_ID_START = {"dev2": 101, "test2": 201}  # id as-NNN — 확장마다 이 번호부터 차례로
+# 데이터 기간(config/generator.yaml range.end 12/15) 뒤 날짜 — 예약이 없어 칸이 다 빈 날. 확장끼리 나눠 쓴다
+EXT_LATE = {"dev2": ("2026-12-16", "2026-12-23"), "test2": ("2026-12-24", "2026-12-31")}
+EXT_BANNED = {
+    "C-02076": "김춘자"
+}  # 확장에 쓰지 않는 환자 chart_no → 이름(사용자 결정 — 정답·문장 어디에도)
+# 환자·날짜·달을 모두 겹치지 않는 분할 쌍, 환자만 겹치지 않는 쌍(날짜는 함께 쓴다 — EXT_SIDE)
+EXT_FULL_PAIRS = (
+    ("dev2", "test"),
+    ("dev2", "test2"),
+    ("dev", "test2"),
+    ("train", "dev2"),
+    ("train", "test2"),
+)
+EXT_PATIENT_PAIRS = (("dev", "dev2"), ("test", "test2"))
+
+
+def ext_type_counts(split: str) -> dict[str, int]:
+    """확장 분할의 유형별 시나리오 수(EXT_SHAPE_COUNTS를 유형으로 합침)"""
+    out = Counter()
+    for shape, n in EXT_SHAPE_COUNTS[split].items():
+        out[EXT_SHAPE_TYPES[shape]] += n
+    return dict(out)
+
+
+def _load_ext(ctx) -> list[dict] | None:
+    base = getattr(ctx, "assistant_scenarios", None)
+    path = base.with_name(EXT_FILE) if base is not None else None
+    if path is None or not path.exists():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def check_assistant_ext_scenarios(conn, ctx):
+    """AI 비서 확장 평가셋 구성(ground_truth/assistant_scenarios2.json) — 분할은 dev2·test2, 모양별 수가
+    EXT_SHAPE_COUNTS(유형은 EXT_SHAPE_TYPES로 정해짐), id는 분할마다 EXT_ID_START부터 차례로(as-NNN, 유일),
+    턴 모양·gold 칸·끝 상태는 기존 평가셋과 같은 규칙(_shape). 파일이 없으면 검사 없음"""
+    scenarios = _load_ext(ctx)
+    if scenarios is None:
+        return []
+    bad = []
+    n = Counter((s.get("split"), s.get("shape")) for s in scenarios)
+    for split, want in EXT_SHAPE_COUNTS.items():
+        for shape, k in want.items():
+            if n[split, shape] != k:
+                bad.append({"split": split, "shape": shape, "got": n[split, shape], "expected": k})
+    other = sorted({str(s.get("shape")) for s in scenarios} - EXT_SHAPE_TYPES.keys())
+    if other:
+        bad.append({"problem": "모르는 모양", "shapes": other})
+    ids = Counter(s.get("id") for s in scenarios)
+    seq = Counter()
+    for s in scenarios:
+        sid, split = s.get("id"), s.get("split")
+        want_id = None
+        if split in EXT_ID_START:
+            want_id = f"as-{EXT_ID_START[split] + seq[split]:03d}"
+            seq[split] += 1
+        problem = (
+            "id 형식"
+            if not (isinstance(sid, str) and ASSISTANT_ID.fullmatch(sid))
+            else "id 중복"
+            if ids[sid] > 1
+            else "id 차례"
+            if want_id is not None and sid != want_id
+            else "유형"
+            if EXT_SHAPE_TYPES.get(s.get("shape"), s.get("type")) != s.get("type")
+            else _shape(s, tuple(EXT_SIDE))
+        )
+        if problem:
+            bad.append({"id": sid, "problem": problem})
+    return bad
+
+
+def _reserved(ctx) -> dict[str, set[str]]:
+    """확장 → 떼어 둔 환자 chart_no(유형별 + 모양별 추가분) — 파일이 없으면 빈 집합"""
+    path = ctx.assistant_scenarios.with_name(RESERVED_FILE)
+    if not path.exists():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    out = defaultdict(set)
+    for section in ("patients", "extra"):
+        for split, by in data.get(section, {}).items():
+            out[split] |= {p["chart_no"] for ps in by.values() for p in ps}
+    return out
+
+
+def check_assistant_ext_isolation(conn, ctx):
+    """AI 비서 확장 평가셋 격리(툴콜링 튜닝 설계 §5.1). 비교 단위는 scenario_keys(환자·날짜·달):
+    (1) 환자·날짜·달 모두 겹치지 않음 — dev2↔test, dev2↔test2, dev↔test2, train↔dev2, train↔test2
+    (2) 환자만 겹치지 않음(날짜는 함께 씀) — dev↔dev2, test↔test2
+    (3) 기간 조회의 끝 날은 예외 — free_slots 기간 조회(date~date_to)는 시작 날(date)만 센다("다음 주 중에"는 어느
+        쪽이든 다른 분할의 날을 품는다. 빈 시간 수를 읽을 뿐 정답 환자·초안이 없다). scenario_keys가 date_from~date_to만
+        펼치는 것이 이 규칙이다
+    (4) 데이터 기간 뒤 날짜(EXT_LATE 창들의 첫날부터)는 그 분할의 창 안에서만
+    (5) 확장의 정답 환자는 그 분할에 떼어 둔 환자뿐(ground_truth/assistant_reserved.json)
+    (6) EXT_BANNED 환자는 정답에도 문장에도(차트번호·이름) 없음.
+    확장 파일이 없으면 검사 없음"""
+    ext = _load_ext(ctx)
+    if not ext:
+        return []
+    base = _load(ctx) or []
+    train_path = ctx.assistant_scenarios.with_name("assistant_train.json")
+    train = (
+        [
+            s
+            for s in json.loads(train_path.read_text(encoding="utf-8"))
+            if s.get("split") == "train"
+        ]
+        if train_path.exists()
+        else []
+    )
+    everything = base + ext + train
+    bad = split_overlap(everything, pairs=EXT_FULL_PAIRS)
+    bad += [
+        o for o in split_overlap(everything, pairs=EXT_PATIENT_PAIRS) if o["kind"] == "patient"
+    ]
+    first_late = min(lo for lo, _ in EXT_LATE.values())
+    reserved = _reserved(ctx)
+    for s in ext:
+        keys, split = scenario_keys(s), s.get("split")
+        lo, hi = EXT_LATE.get(split, (first_late, first_late))
+        for d in sorted(keys["day"]):
+            if d >= first_late and not lo <= d <= hi:
+                bad.append(
+                    {"id": s["id"], "problem": "데이터 기간 뒤 날짜가 다른 분할 창", "day": d}
+                )
+        for c in sorted(keys["patient"] - reserved.get(split, set())):
+            bad.append({"id": s["id"], "problem": "떼어 두지 않은 환자", "chart_no": c})
+        text = " ".join(str(t.get("user", "")) for t in s["turns"])
+        for c, name in sorted(EXT_BANNED.items()):
+            if c in keys["patient"] or c in text or name in text:
+                bad.append({"id": s["id"], "problem": "쓰지 않는 환자", "chart_no": c})
+    return bad

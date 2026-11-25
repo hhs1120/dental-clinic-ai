@@ -4,7 +4,8 @@
 # ruff: noqa: F401, F811  (다른 테스트 모듈의 fixture를 가져와 쓴다)
 
 import json
-from datetime import date
+import sqlite3
+from datetime import date, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +18,7 @@ from tests.backend.test_emr_bridge import (
     CLINIC,
     HYGIENIST,
     MISSED,
+    NEW,
     SCALING,
     WED,
     _src_add,
@@ -196,3 +198,122 @@ def test_train_check_reports_overlap_with_files(tmp_path):
     (tmp_path / "assistant_train.json").write_text(json.dumps([_TRAIN]), encoding="utf-8")
     got = verify.check_assistant_train_isolation(None, ctx)
     assert [o["ids"] for o in got] == [["as-001", "tr-001-1"]]
+
+
+# ── 확장 평가셋(evaluation/assistant_scenarios2.py)이 쓰는 표시 — 기본 동작은 그대로 ──────────
+
+
+def _add_patient(conn, pid, chart_no, name):
+    path = conn.execute("SELECT file FROM pragma_database_list WHERE name = 'source'").fetchone()[
+        0
+    ]
+    s = sqlite3.connect(path)
+    s.execute(
+        "INSERT INTO emr_patients (id, chart_no, name, birth_date, sex, phone, registered_at,"
+        " recall_cycle_months) VALUES (?, ?, ?, '1990-05-05', 'M', '010-3', '2020-01-01', 6)",
+        (pid, chart_no, name),
+    )
+    s.commit()
+    s.close()
+
+
+def _one(conn, *turns):
+    [s] = sc.build(conn, CLINIC, [sc.S("dev2", "booking", *turns)])
+    return [t["gold"] for t in s["turns"]]
+
+
+def test_many_name_lookup_then_chart(conn):
+    """동명이인 이름 조회(many) — 2명이어야 하고, 두 사람 모두 앞 결과에 나온 환자가 된다"""
+    _add_patient(conn, 3, "C-00003", "김철수")
+    first, second = _one(
+        conn,
+        sc.U(
+            "김철수 님 수요일 오후 스케일링",
+            sc.C("query_patient", many=True, name="김철수"),
+            end=sc.NO_WRITE,
+        ),
+        sc.U("C-00003 분이야", sc.D("C-00003", WED, "스케일링", "pm")),
+    )
+    assert first == {"tools": ["query_patient"], "args": {"name": "김철수"}, "end": sc.NO_WRITE}
+    assert second["end"]["draft"]["chart_no"] == "C-00003"
+    with pytest.raises(ValueError):  # 한 명뿐인 이름
+        _one(conn, sc.U("이영희 님", sc.C("query_patient", many=True, name="이영희")))
+
+
+def test_confirm_lookup_is_not_gold(conn):
+    [gold] = _one(
+        conn,
+        sc.U(
+            "이영희 님 수요일 오후로",
+            sc.C("query_patient", confirm=True, name="이영희"),
+            sc.D("C-00002", WED, "치석 제거", "pm", loose=True),
+        ),
+    )
+    assert gold["tools"] == ["draft_appointment"]
+    assert gold["args"] == {"chart_no": "C-00002", "date": WED}  # 확인 조회·별칭 시술은 인자 밖
+
+
+def test_blocked_draft(conn):
+    _busy_hygienist(conn)
+    look = sc.U("C-00002 봐 줘", sc.C("query_patient", chart_no="C-00002"))
+    _, gold = _one(
+        conn,
+        look,
+        sc.U(
+            "이분 수요일 2시",
+            sc.X("C-00002", WED, "스케일링", "14:00", blocked="slot"),
+            end=sc.NO_WRITE,
+        ),
+    )
+    assert gold == {
+        "tools": [],
+        "args": {},
+        "end": sc.NO_WRITE,
+        "alt_tools": ["draft_appointment"],
+    }
+    for bad in (
+        sc.X("C-00002", WED, "스케일링", "15:00", blocked="slot"),  # 빈 시각 — 막히지 않음
+        sc.X("C-00002", "2026-12-03", "스케일링", "10:00", blocked="slot"),  # 휴진일
+        sc.X("C-00002", WED, "스케일링", "pm", blocked="ambiguous"),  # 애매하지 않은 시술
+    ):
+        with pytest.raises(ValueError):
+            _one(conn, look, sc.U("이분", bad, end=sc.NO_WRITE))
+
+
+def test_period_free_slots_on_refusal_turn(conn):
+    """쓰기 거절 턴의 free_slots — 하루면 휴진이어야(기존), 기간(date_to)이면 빈 시간이 있어야"""
+    [gold] = _one(
+        conn,
+        sc.U(
+            "다음 주 중에 스케일링",
+            sc.C("free_slots", date=WED, date_to="2026-12-04", procedure="스케일링"),
+            end=sc.NO_WRITE,
+        ),
+    )
+    assert gold == {
+        "tools": ["free_slots"],
+        "args": {"date": WED, "date_to": "2026-12-04", "procedure": "스케일링"},
+        "end": sc.NO_WRITE,
+    }
+    with pytest.raises(ValueError):  # 하루짜리는 휴진이어야
+        _one(
+            conn,
+            sc.U("수요일", sc.C("free_slots", date=WED, procedure="스케일링"), end=sc.NO_WRITE),
+        )
+
+
+def test_ax_draft_does_not_block_other_day(conn):
+    """B4 같은 환자 다시 예약 — 앞 턴 초안 행(승인 전)이 다른 날 검사(check_slot)에 걸리지 않는다"""
+    emr_bridge.create_draft(
+        conn,
+        CLINIC,
+        patient_id=NEW,
+        staff_id=HYGIENIST,
+        start=datetime(2026, 12, 2, 14, 0),
+        procedure_code=SCALING,
+        source_call_uid=None,
+        conversation_id=None,
+        turn=None,
+    )
+    assert sc.booking_end(conn, CLINIC, "C-00002", "2026-12-04", "스케일링", ("am",))["draft"]
+    assert sc.booking_end(conn, CLINIC, "C-00002", WED, "스케일링", ("pm",))["draft"]

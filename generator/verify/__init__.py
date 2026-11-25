@@ -25,6 +25,8 @@ from generator.master import ADJUST_REASONS, CHAIRS, DOCTOR_CONCURRENCY
 from generator.paths import output_paths
 from generator.verify.assistant_scenarios import (
     ASSISTANT_TYPE_COUNTS,
+    check_assistant_ext_isolation,
+    check_assistant_ext_scenarios,
     check_assistant_scenarios,
     check_assistant_split_isolation,
     check_assistant_train_isolation,
@@ -250,6 +252,8 @@ __all__ = [
     "check_assistant_scenarios",
     "check_assistant_split_isolation",
     "check_assistant_train_isolation",
+    "check_assistant_ext_scenarios",
+    "check_assistant_ext_isolation",
     "split_overlap",
     "ADJUST_REASONS",
     "APPOINTMENT_TRIGGERS",
@@ -598,6 +602,8 @@ REQUIRED = [
     check_assistant_scenarios,
     check_assistant_split_isolation,
     check_assistant_train_isolation,
+    check_assistant_ext_scenarios,
+    check_assistant_ext_isolation,
 ]
 
 

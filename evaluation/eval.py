@@ -423,6 +423,9 @@ def run(
     if dev and assistant.RUNS["dev"].exists():
         # AI 비서 시나리오(AI 비서 설계 §7.1) — 과금 없음(기록은 make assistant-eval). test는 python -m evaluation.assistant score --split test(사람)
         result["assistant"] = assistant.score_all("dev")  # 별칭 쌍마다(A 먼저) — 튜닝 설계 §7
+    if dev and assistant.RUNS["dev2"].exists():
+        # 확장 평가셋 dev2(튜닝 설계 §5.1) — 과금 없음(기록은 make assistant-eval SPLIT=dev2), 모양별 표 포함
+        result["assistant"] = (result.get("assistant") or []) + assistant.score_all("dev2")
     if dev and _has_expense(conn):
         # ⑧-2 규칙 기준선 vs 증빙 탐색 에이전트(평가 설계 §5) — 과금 없음(실행은 make expense-ai). test는 python -m evaluation.expense score --split test(사람)
         result["expense"] = expense.score_agent(conn, split)
