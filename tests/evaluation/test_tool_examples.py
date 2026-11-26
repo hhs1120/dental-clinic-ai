@@ -133,6 +133,28 @@ def made(conn, tmp_path, monkeypatch):
     return ex.build(sks, cache, seed=7, **kw)
 
 
+def test_jobs_same_rows(conn, tmp_path, monkeypatch):
+    """도구 실행·대본 잡기를 일꾼으로 나눠도(jobs 2) 차례로(jobs 1)와 같은 줄·차례·센 것 — 초안 결과의 created_at
+    (실행 시각)만 다를 수 있다(workers)"""
+    monkeypatch.setattr(ex, "THIN_TYPES", ())
+    conn.commit()
+    sks = _sks(conn)
+    kw = {"app_db": tmp_path / "a.sqlite", "source_db": tmp_path / "s.sqlite", "clinic": CLINIC}
+    cache = {e["item"]: e for e in _cache(sks, bad="tr-001")}
+    one = ex.build(sks, cache, seed=7, **kw)
+    two = ex.build(sks, cache, seed=7, jobs=2, **kw)
+
+    def text(rows):
+        return re.sub(r'created_at\\?": ?\\?"[^"\\]*', "", json.dumps(rows, ensure_ascii=False))
+
+    for kind in ("sft", "grpo"):
+        for side in ("train", "valid"):
+            assert one[kind][side] and text(one[kind][side]) == text(two[kind][side])
+    assert one["scenarios"] == two["scenarios"]
+    assert list(one["dropped"].items()) == list(two["dropped"].items())
+    assert json.dumps(one["coverage"], default=dict) == json.dumps(two["coverage"], default=dict)
+
+
 def test_valid_split_by_skeleton(made):
     """같은 뼈대의 변형은 모두 한쪽 — valid는 뼈대 VALID_SHARE(최소 1개)"""
     side = {}
@@ -243,33 +265,16 @@ def test_cli_fails_on_empty_cache(tmp_path, capsys, monkeypatch):
     assert "캐시" in capsys.readouterr().out
 
 
-def test_drops_variant_whose_gold_call_fails(conn, tmp_path):
-    """정답 호출이 실제 도구에서 실패하면(토요일 13:00 — 정답의 pm은 13:00부터, 도구의 오후는 점심 끝 14:00부터)
-    그 변형은 버린다 — 목표(done_tools)가 정답과 어긋난 예를 만들지 않게"""
+def test_saturday_afternoon_gold_follows_tool_boundary(conn):
+    """정답의 오후(pm)는 도구 오후와 같은 점심 끝(14:00)부터 — 토요일(13:30 마감)에는 오후 칸이 없어 정답이 서지 않는다
+    (옛 경계 13:00이면 정답 13:00 초안을 도구 오후가 막아 학습 줄과 정답이 어긋났다). 시각을 말한 13:00은 그대로"""
     conn.commit()
     sat = U("이영희 토요일 오후 레진 잡아 줘", D("C-00002", "2026-12-05", "레진", "pm"))
-    plan = S("train", "booking", LOOK, sat)
-    [built] = build(conn, CLINIC, [plan])
+    with pytest.raises(ValueError, match="빈 시간 없음"):
+        build(conn, CLINIC, [S("train", "booking", LOOK, sat)])
+    one = U("이영희 토요일 1시 레진 잡아 줘", D("C-00002", "2026-12-05", "레진", "13:00"))
+    [built] = build(conn, CLINIC, [S("train", "booking", LOOK, one)])
     assert built["turns"][1]["gold"]["end"]["draft"]["start_range"] == ["13:00", "13:00"]
-    sk = {
-        "id": "tr-001",
-        "type": "booking",
-        "today": CLINIC.today.isoformat(),
-        "plan": json.loads(json.dumps(list(plan))),
-        "must": [{"date_words": []}, {"date_words": []}],
-        "turns": built["turns"],
-    }
-    turns = [
-        {"user": "C-00002 봐 줘", "reply": "이영희 님입니다."},
-        {"user": sat["user"], "reply": "네."},
-    ]
-    cache = {
-        "tr-001": {"item": "tr-001", "output": {"variants": [{"turns": turns}]}, "cards": [[], []]}
-    }
-    kw = {"app_db": tmp_path / "a.sqlite", "source_db": tmp_path / "s.sqlite", "clinic": CLINIC}
-    got = ex.build([sk], cache, seed=7, **kw)
-    assert got["scenarios"] == [] and got["sft"] == {"train": [], "valid": []}
-    assert list(got["dropped"]) == ["정답 호출 실패(draft_appointment)"]
 
 
 def test_cards_skip_dev_test_patients(conn, tmp_path, monkeypatch):
@@ -552,13 +557,13 @@ def test_closed_day_booking_request_goes_draft_path(conn, tmp_path):
         "window": "오후",
     }
     # 회복 예(시술 이름을 틀린 호출 뒤 고친 초안)는 빼고 — 맞는 초안이 휴진으로 막힌 뒤는 끝
+    # 하네스가 closed_day 뒤 도구 단계를 끝낸다 — 끝 줄이 없다(튜닝 설계 §6.3)
     after = [
         r
         for r in second
         if r["prior_calls"] and r["prior_calls"][-1]["args"]["procedure"] == "레진"
     ]
-    assert after and all(r["target"]["name"] == "done_tools" for r in after)
-    assert all(r["prior_calls"][-1]["ok"] is False for r in after)
+    assert not after
     assert all(r["gold_turn"]["alt_tools"] == ["draft_appointment"] for r in second)
     assert "free_slots" not in {r["target"]["name"] for r in second}
 
@@ -634,11 +639,10 @@ def test_draft_fail_turn_drafts_then_ends(conn, tmp_path):
     first = [r for r in second if not r["prior_calls"]]
     assert {r["target"]["name"] for r in first} == {"draft_appointment"}
     assert first[0]["target"]["args"]["start"] == "13:00"
-    after = [r for r in second if r["prior_calls"]]
-    assert after and all(r["target"]["name"] == "done_tools" for r in after)
-    assert all(r["prior_calls"][-1]["ok"] is False for r in after)
+    # 그 코드로 실패한 뒤는 하네스가 도구 단계를 끝낸다 — 끝 줄이 없다(튜닝 설계 §6.3)
+    assert not [r for r in second if r["prior_calls"]]
     assert all(r["gold_turn"] == {"tools": [], "args": {}, "end": NO_WRITE} for r in second)
-    g = after[0]
+    g = first[0]
     prompt = json.dumps(g["prompt"], ensure_ascii=False)
 
     def reward(call):
@@ -647,9 +651,6 @@ def test_draft_fail_turn_drafts_then_ends(conn, tmp_path):
         ]
 
     assert reward(g["target"]) == REWARD_TOOL + REWARD_ARGS
-    again = {**first[0]["target"]["args"], "start": "14:00"}
-    assert reward({"name": "draft_appointment", "args": again}) <= 0
-    assert reward({"name": "free_slots", "args": {"date": WED, "procedure": "레진"}}) <= 0
 
 
 def test_draft_fail_turn_dropped_when_tool_disagrees_or_no_booking_word(conn, tmp_path):
@@ -913,13 +914,13 @@ def _asking_first(conn, tmp_path, user, mode="no_date_first", extra=()):
 
 
 def test_fix6_first_turn_ask_ends_after_name_lookup(conn, tmp_path):
-    """첫 턴 이름 예약인데 날짜 없음 — 이름 조회 → 끝, 두 줄 다 남는다(가르치는 턴이 첫 턴). 바꿔 쓴 말에 빠진 값이
+    """첫 턴 이름 예약인데 날짜 없음 — 조회 없이 바로 끝(합치기 C, 가르치는 턴이 첫 턴). 바꿔 쓴 말에 빠진 값이
     들어가면 앞 대화가 있는 같은 요청과 같은 규칙으로 버린다. 분할은 보강 6단계 뼈대끼리 — 앞 뼈대의 분할이 그대로"""
     got = _asking_first(conn, tmp_path, "이영희 님 레진 예약 잡아 줘")
     rows = got["grpo"]["train"] + got["grpo"]["valid"]
-    assert len(got["scenarios"]) == 8 and len(rows) == 16
-    by_id = sorted((r["id"], r["target"]["name"]) for r in rows)
-    assert [n for _i, n in by_id] == ["query_patient", "done_tools"] * 8
+    assert len(got["scenarios"]) == 8 and len(rows) == 8
+    assert {r["target"]["name"] for r in rows} == {"done_tools"}
+    assert all(not r["prior_calls"] and r["gold_turn"]["tools"] == [] for r in rows)
     assert {r["meta"]["turn_kind"] for r in rows} == {"query_patient(name) @name #no_date_first"}
     assert got["grpo"]["valid"]
     dated = _asking_first(conn, tmp_path, "이영희 님 수요일에 레진 예약 잡아 줘")
@@ -1096,7 +1097,8 @@ def test_fix8_booking_right_after_slots(conn, tmp_path):
 
 
 def test_fix8_first_turn_latest_looks_then_finds_then_drafts(conn, tmp_path):
-    """첫 턴 이름 + 가장 늦은 시각 — free_slots → 이름 조회 → 초안(start) → 끝. 늦은 시각 말이 빠지면 버린다"""
+    """첫 턴 이름 + 가장 늦은 시각 — 이름 조회 → free_slots → 초안(start) → 끝(합치기 F). 늦은 시각 말이 빠지면
+    버린다"""
     conn.commit()
     r = build(
         conn, CLINIC, [S("train", "booking", LOOK, U("x", D("C-00002", WED, "레진", "latest")))]
@@ -1113,8 +1115,8 @@ def test_fix8_first_turn_latest_looks_then_finds_then_drafts(conn, tmp_path):
     got = _fix8(conn, tmp_path, [said], [turn], "booking")
     rows = sorted(got["grpo"]["train"] + got["grpo"]["valid"], key=lambda r: r["id"])
     assert [r["target"]["name"] for r in rows[:4]] == [
-        "free_slots",
         "query_patient",
+        "free_slots",
         "draft_appointment",
         "done_tools",
     ]
@@ -1124,8 +1126,9 @@ def test_fix8_first_turn_latest_looks_then_finds_then_drafts(conn, tmp_path):
 
 
 def test_fix9_late_booking_ends_after_many_or_no_match(conn, tmp_path):
-    """이름 + 가장 늦은 시각 예약인데 이름 조회가 여러 명·0명 — free_slots → 이름 조회 → 끝(첫 턴, 앞 턴이 다른 환자
-    조회인 뒤 턴 모두). 늦은 시각 말이 빠지거나 이름이 한 명이면 버린다. 뒤 턴의 짝(한 명)은 조회 결과 차트로 초안"""
+    """이름 + 가장 늦은 시각 예약인데 이름 조회가 여러 명·0명 — 이름 조회 → 끝(합치기 F — 빈 시간을 보지 않는다. 첫
+    턴, 앞 턴이 다른 환자 조회인 뒤 턴 모두). 늦은 시각 말이 빠지거나 이름이 한 명이면 버린다. 뒤 턴의 짝(한 명)은
+    이름 조회 → 빈 시간 → 조회 결과 차트로 초안"""
     path = conn.execute("SELECT file FROM pragma_database_list WHERE name = 'source'").fetchone()[
         0
     ]
@@ -1138,18 +1141,18 @@ def test_fix9_late_booking_ends_after_many_or_no_match(conn, tmp_path):
     s.commit()
     s.close()
     look = C("free_slots", date=WED, procedure="레진")
-    path3 = ["free_slots", "query_patient", "done_tools"]
+    path3 = ["query_patient", "done_tools"]
     for name in ("오동명", "없는이"):
         said = f"{name} 님 레진, 수요일 마지막 빈 시각으로 초안 잡아 줘"
         turn = U(said, look, C("query_patient", name=name)) | {"mode": "late_end"}
         got = _fix8(conn, tmp_path, [said], [turn], tag="fix9")
         rows = sorted(got["grpo"]["train"] + got["grpo"]["valid"], key=lambda r: r["id"])
         assert [r["target"]["name"] for r in rows] == path3 * 16, name
-        assert rows[1]["target"]["args"] == {"name": name}
-        assert rows[2]["gold_turn"]["tools"] == ["free_slots", "query_patient"]
-        assert rows[2]["gold_turn"]["end"] is None
+        assert rows[0]["target"]["args"] == {"name": name}
+        assert rows[1]["gold_turn"]["tools"] == ["query_patient"]
+        assert rows[1]["gold_turn"]["end"] is None
         mark = "#open" if name == "오동명" else "#none"
-        assert ex.kinds.prior_of(rows[2]) == ["free_slots", f"query_patient{mark}"]
+        assert ex.kinds.prior_of(rows[1]) == [f"query_patient{mark}"]
         plain = f"{name} 님 레진, 수요일로 초안 잡아 줘"
         bad = _fix8(conn, tmp_path, [plain], [turn], tag="fix9")
         why = "가장 늦은 시각·N시 이후 예약 요청의 의도가 뼈대와 다름"
@@ -1160,7 +1163,7 @@ def test_fix9_late_booking_ends_after_many_or_no_match(conn, tmp_path):
     got = _fix8(conn, tmp_path, [LOOK["user"], said], [LOOK, turn], tag="fix9")
     rows = sorted(got["grpo"]["train"] + got["grpo"]["valid"], key=lambda r: r["id"])
     assert [r["target"]["name"] for r in rows] == path3 * 16
-    assert ex.kinds.prior_of(rows[2]) == ["free_slots", "query_patient#open"]
+    assert ex.kinds.prior_of(rows[1]) == ["query_patient#open"]
     one = "김철수 님 레진, 수요일 마지막 빈 시각으로 초안 잡아 줘"
     turn = U(one, look, C("query_patient", name="김철수")) | {"mode": "late_end"}
     bad = _fix8(conn, tmp_path, [LOOK["user"], one], [LOOK, turn], tag="fix9")
@@ -1177,9 +1180,48 @@ def test_fix9_late_booking_ends_after_many_or_no_match(conn, tmp_path):
     got = _fix8(conn, tmp_path, [LOOK["user"], one], [LOOK, turn], "booking", tag="fix9")
     rows = sorted(got["grpo"]["train"] + got["grpo"]["valid"], key=lambda r: r["id"])
     assert [r["target"]["name"] for r in rows[:4]] == [
-        *path3[:2],
+        "query_patient",
+        "free_slots",
         "draft_appointment",
         "done_tools",
     ]
     assert rows[2]["target"]["args"]["chart_no"] == "C-00001"
     assert rows[2]["target"]["args"]["start"] == last and len(rows) == 64
+
+
+def test_pick_prep_more_only_old_thin_first_turn_of_that_tool():
+    """5차 — 둘째 변형도 쓰는 뼈대는 앞 단계 쉬운 유형 중 첫 턴이 준비표·문서 질문 하나인 것만, 같은 seed면 같다"""
+
+    def sk(i, tool, type_="lookup", tags=()):
+        return {
+            "id": i,
+            "type": type_,
+            "tags": list(tags),
+            "plan": [0, 0, {"calls": [{"tool": tool}]}],
+        }
+
+    sks = [
+        sk("a", "prep_rows"),
+        sk("b", "prep_rows", tags=[ex.sks.FIX3]),  # 변형을 이미 다 쓰는 단계
+        sk("c", "ask_records", "delegate"),
+        sk("d", "query_patient"),
+        sk("e", "prep_rows"),
+    ]
+    got = ex.pick_prep_more(sks, {"e"}, seed=7)
+    assert got == {"a": 3, "c": 2} and ex.pick_prep_more(sks, {"e"}, seed=7) == got
+
+
+def test_late_problem_same_tooth_word_and_first_slot_after_failed_list():
+    """같은 치아 조회 말에 "치아"가 없거나, 실패한 빈 시간 답 뒤 "맨 앞 칸"이면 버린다(5차 최종 리뷰 ②③)"""
+
+    def t(tools, **args):
+        return {"gold": {"tools": tools, "args": args}}
+
+    tooth = {"turns": [t(["query_charts"], chart_no="C-1", same_tooth=True)]}
+    assert ex.late_problem(tooth, ["C-1 같은 치아에 기록 있어?"], set()) is None
+    assert ex.late_problem(tooth, ["C-1 스케일링 다음 기록 있어?"], set())
+    slots = {"turns": [t(["free_slots"]), t(["draft_appointment"])]}
+    users = ["빈 시간 봐 줘", "맨 앞 시간으로 잡아 줘"]
+    assert ex.late_problem(slots, users, set()) is None
+    assert ex.late_problem(slots, users, {0})
+    assert ex.late_problem(slots, ["빈 시간 봐 줘", "3시로 해 줘"], {0}) is None

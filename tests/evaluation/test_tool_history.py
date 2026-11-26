@@ -284,8 +284,8 @@ def test_train_reward_other_patient_draft_negative():
 
 
 def test_name_said_in_earlier_turn_adds_patient_lookup():
-    """앞 턴에서 이름으로 부른 환자를 이번 말이 "그 시간으로"로 받는다 — 앞 답 환자 카드가 여러 장이면 카드 순서로만
-    차트를 알 수 있어 이름 조회를 먼저 한다. 그 환자 카드 한 장뿐이면 그대로"""
+    """앞 턴에서 이름으로 부른 환자를 이번 말이 "그 시간으로"로 받는다 — 카드에는 이름이 없어 카드 수와 무관하게
+    이름 조회를 먼저 한다(합치기 A, 튜닝 설계 §5.2)"""
     kw = {
         "said": "지난주 미예약\n다 님 내일 빈 시간\n그 시간으로 잡아 줘",
         "visible": {"C-00001", "C-00003"},
@@ -294,7 +294,8 @@ def test_name_said_in_earlier_turn_adds_patient_lookup():
     got = _rewrite(_draft("C-00003"), latest=["C-00001", "C-00003"], **kw)
     assert [x["name"] for x in got] == ["query_patient", "draft_appointment", "done_tools"]
     assert got[0]["args"] == {"name": "다"}
-    assert _rewrite(_draft("C-00003"), latest=["C-00003"], **kw) == _draft("C-00003")
+    one = _rewrite(_draft("C-00003"), latest=["C-00003"], **kw)
+    assert [x["name"] for x in one] == ["query_patient", "draft_appointment", "done_tools"]
     # 이름을 말한 적이 없으면(차트번호로 조회한 환자) 그대로
     plain = kw | {"said": "미예약\n그분 내일 빈 시간\n그 시간으로 잡아 줘"}
     assert _rewrite(_draft("C-00003"), latest=["C-00001", "C-00003"], **plain) == _draft("C-00003")

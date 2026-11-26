@@ -56,6 +56,7 @@ from backend.assistant import ASK, DONE, DRAFT
 from backend.verify import numbers
 from evaluation.assistant_scenarios import _people, _registry, _run, gold_conn
 from evaluation.finetune.tools import skeletons as sks
+from evaluation.finetune.tools import workers
 from evaluation.finetune.tools.capture import capture, script_for
 from generator import llm_jobs
 from generator.llm_jobs import MAX_ATTEMPTS, REPORT_KEYS, Cache, _hash, _results, user_message
@@ -479,39 +480,70 @@ def fill_api(root: Path, gateway, sleep=time.sleep, limit: int | None = None) ->
 # ── CLI ─────────────────────────────────────────────────────
 
 
+def facts_job(sk: dict) -> list[dict] | str:
+    """일꾼(workers) 하나의 1차 잡기 — turn_facts, 턴 예외면 그 오류 글"""
+    s = workers.state()
+    if "taken" not in s:
+        s["taken"] = sks.avoid_patients(sks.taken_keys())
+    try:
+        return turn_facts(
+            sk,
+            s["conn"],
+            s["clinic"],
+            app_db=s["app_db"],
+            source_db=s["source_db"],
+            taken=s["taken"],
+        )
+    except RuntimeError as e:
+        return str(e)
+
+
 def job_inputs(
-    rows: list[dict], conn, clinic, *, app_db: Path, source_db: Path
+    rows: list[dict], conn, clinic, *, app_db: Path, source_db: Path, jobs: int = 1
 ) -> tuple[list[dict], list[str]]:
     """뼈대마다 1차 잡기 → ([{item, payload, checks}], 잡기가 실패한 뼈대의 오류). 카드에서 뺄 dev·test 환자와
-    떼어 둔 환자는 skeletons.avoid_patients"""
+    떼어 둔 환자는 skeletons.avoid_patients. jobs > 1이면 1차 잡기만 일꾼이 나눠 돌리고 원래 차례로 모은다(workers)"""
     inputs, errors = [], []
     taken = sks.avoid_patients(sks.taken_keys())
-    for sk in rows:
-        try:
-            facts = turn_facts(sk, conn, clinic, app_db=app_db, source_db=source_db, taken=taken)
-        except RuntimeError as e:
-            errors.append(str(e))
+    pool = workers.pool(jobs, source_db=source_db, app_db=app_db, clinic=clinic)
+    if pool is not None:
+        with pool:
+            got = list(pool.map(facts_job, rows, chunksize=4))
+    for n, sk in enumerate(rows):
+        if pool is not None:
+            facts = got[n]
+        else:
+            try:
+                facts = turn_facts(
+                    sk, conn, clinic, app_db=app_db, source_db=source_db, taken=taken
+                )
+            except RuntimeError as e:
+                facts = str(e)
+        if isinstance(facts, str):
+            errors.append(facts)
             continue
         payload, checks = job_input(sk, facts)
         inputs.append({"item": sk["id"], "payload": payload, "checks": checks})
     return inputs, errors
 
 
-def _all_inputs() -> tuple[list[dict], list[str], int]:
+def _all_inputs(jobs: int = 1) -> tuple[list[dict], list[str], int]:
     """skeletons.json의 뼈대 전부 → 1차 잡기 → (작업 입력, 잡기 오류, 뼈대 수)"""
     p = output_paths()
     rows = json.loads(sks.OUT.read_text(encoding="utf-8"))
     clinic, conn = load_clinic(), gold_conn(p["source"], p["app"])
     try:
-        inputs, errors = job_inputs(rows, conn, clinic, app_db=p["app"], source_db=p["source"])
+        inputs, errors = job_inputs(
+            rows, conn, clinic, app_db=p["app"], source_db=p["source"], jobs=jobs
+        )
     finally:
         conn.close()
     return inputs, errors, len(rows)
 
 
-def export_all(root: Path = LLM_DIR) -> dict:
+def export_all(root: Path = LLM_DIR, jobs: int = 1) -> dict:
     """skeletons.json의 뼈대 전부 → 1차 잡기 → export. 잡기가 실패한 뼈대는 errors에"""
-    inputs, errors, n = _all_inputs()
+    inputs, errors, n = _all_inputs(jobs)
     return export(inputs, root) | {"skeletons": n, "errors": errors}
 
 
@@ -520,7 +552,10 @@ def main(argv=None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("export", help="뼈대 → 작업 파일(과금 없음)")
+    exp = sub.add_parser("export", help="뼈대 → 작업 파일(과금 없음)")
+    exp.add_argument(
+        "--jobs", type=int, default=workers.default_jobs(), help="1차 잡기 일꾼 수(1 = 차례로)"
+    )
     split = sub.add_parser("split", help="남은 작업을 Claude Code용 조각으로")
     split.add_argument("--size", type=int, default=CHUNK_SIZE)
     chk = sub.add_parser("check", help="결과 파일 하나를 검사만")
@@ -531,7 +566,7 @@ def main(argv=None) -> int:
     sub.add_parser("audit", help="캐시 변형 중 의도 검사에 걸린 것(캐시는 그대로)")
     args = parser.parse_args(argv)
     if args.cmd == "export":
-        r = export_all()
+        r = export_all(jobs=args.jobs)
         print(
             f"뼈대 {r['skeletons']}개 → 작업 {r['jobs']}건(캐시 {r['cached']}, 시도 다 씀 "
             f"{len(r['exhausted'])} {r['exhausted'][:5]}, 잡기 실패 {len(r['errors'])} {r['errors'][:3]})"

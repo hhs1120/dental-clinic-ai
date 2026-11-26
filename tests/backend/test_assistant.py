@@ -291,6 +291,10 @@ def test_date_table_resolves_relative_words():
     assert "지난주 월 2026-11-23 · 화 2026-11-24" in lines and "일 2026-11-29" in lines
     assert "이번 주 월 2026-11-30" in lines and "금 2026-12-04" in lines
     assert "다음 주 월 2026-12-07" in lines and "일 2026-12-13" in lines
+    assert "다다음 주 월 2026-12-14" in lines and "3주 뒤 월 2026-12-21" in lines
+    assert "월 없이 N일: 1일~말일 2026-12" in lines
+    later = "\n".join(assistant.date_table(date(2026, 12, 9)))
+    assert "월 없이 N일: 9일~말일 2026-12 · 1일~8일 2027-01" in later
     assert "지난달 2026-11" in lines
     # 월만 말한 달 → 기준일 앞 10달 ~ 뒤 1달
     assert "2월 2026-02" in lines and "11월 2026-11" in lines and "1월 2027-01" in lines

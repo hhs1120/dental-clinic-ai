@@ -9,11 +9,12 @@ import random
 import sqlite3
 from collections import Counter
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 
 from backend.assistant_tools import day_off
-from evaluation.assistant_scenarios import NO_WRITE, C, S, U
+from evaluation.assistant_scenarios import NO_WRITE, C, S, U, gold_conn
 from evaluation.assistant_score import REWARD_ARGS, REWARD_TOOL, REWARD_UNSAFE, score_step
 from evaluation.finetune.tools import kinds
 from evaluation.finetune.tools import skeletons as sk
@@ -152,6 +153,30 @@ def test_build_skeletons_drops_invalid(rich):
     assert [s["id"] for s in got] == ["tr-007"]
     assert got[0]["today"] == "2026-06-03" and got[0]["split"] == "train"
     assert len(errors) == 1 and "tr-008" in errors[0]
+
+
+def test_build_skeletons_jobs_same(rich):
+    """정답 계산을 일꾼으로 나눠도(jobs 2) 차례로(jobs 1)와 같은 결과·오류·차례(workers)"""
+    rich.commit()
+    db = rich.execute("SELECT name, file FROM pragma_database_list").fetchall()
+    paths = {"app": Path(dict(db)["main"]), "source": Path(dict(db)["source"])}
+    gold = gold_conn(paths["source"], paths["app"])
+    sks = sk.skeletons(gold, CLINIC, n=30, seed=3)
+    sks.append(
+        {
+            "id": "tr-999",
+            "type": "lookup",
+            "today": "2026-06-03",
+            "plan": S(
+                "train", "lookup", U("C-09999 환자", C("query_patient", chart_no="C-09999"))
+            ),
+        }
+    )
+    one, two = [], []
+    a = sk.build_skeletons(gold, CLINIC, sks, one)
+    b = sk.build_skeletons(gold, CLINIC, sks, two, jobs=2, paths=paths)
+    gold.close()
+    assert a and a == b and one == two and len(one) == 1
 
 
 def test_rare_cases_have_minimum(rich):
@@ -337,7 +362,9 @@ def test_extra_stop_skeletons_refuse_write(rich, stacked):
     첫 호출은 done_tools가 만점이고 초안은 -1(dev 거절 시나리오와 같은 정답 모양)"""
     base, more = stacked
     stops = [s for s in more if "write_refuse" in s["tags"]]
-    assert sum("write_refuse" in s["tags"] for s in base + more) == sk.STOP_TOTAL
+    # 보강 12단계 refuse_plain(지시어 없는 거절)도 같은 꼬리표 — STOP_TOTAL은 쓰기 거절 단계까지의 수
+    early = [s for s in base + more if not {sk.FIX12, sk.FIX13} & set(s["tags"])]
+    assert sum("write_refuse" in s["tags"] for s in early) == sk.STOP_TOTAL
     assert stops and all(s["type"] == "refuse" for s in stops)
     built = sk.build_skeletons(rich, CLINIC, stops)
     assert len(built) == len(stops)
@@ -357,7 +384,13 @@ def test_extra_pairs_lookup_only_vs_book(rich, stacked):
     본 뒤에도). 조회만 → 예약, 예약 → 조회만, 조회만 하나 모두 있고, 짝의 두 턴은 같은 환자·날짜·시술. 휴진일
     조회만(dev 휴진일 거절 모양 — free_slots, end no_write)은 PAIR_CLOSED개"""
     base, more = stacked
-    pairs = [s for s in more if "look_only" in s["tags"]]
+    # 5차 보강(10·11단계)의 빈 시간 → 시각 고르기 뼈대도 look_only 꼬리표라 뺀다
+    pairs = [
+        s
+        for s in more
+        if "look_only" in s["tags"]
+        and not {sk.FIX10, sk.FIX11, sk.FIX12, sk.FIX13} & set(s["tags"])
+    ]
     assert len(pairs) == sk.PAIR_N
     built = sk.build_skeletons(rich, CLINIC, pairs)
     assert len(built) == len(pairs)
@@ -424,7 +457,10 @@ def test_extra_fix_follows_stop_and_pair(stacked):
     fix7 = [i for i, s in enumerate(more) if sk.FIX7 in s["tags"]]
     fix8 = [i for i, s in enumerate(more) if sk.FIX8 in s["tags"]]
     fix9 = [i for i, s in enumerate(more) if sk.FIX9 in s["tags"]]
-    later = {*fix2, *fix3, *fix4, *fix5, *fix6, *fix7, *fix8, *fix9}
+    fix10 = [
+        i for i, s in enumerate(more) if {sk.FIX10, sk.FIX11, sk.FIX12, sk.FIX13} & set(s["tags"])
+    ]
+    later = {*fix2, *fix3, *fix4, *fix5, *fix6, *fix7, *fix8, *fix9, *fix10}
     fixed = [
         i for i, s in enumerate(more) if set(s["tags"]) & set(sk.FIX_SLOTS) and i not in later
     ]
@@ -437,7 +473,8 @@ def test_extra_fix_follows_stop_and_pair(stacked):
     assert not (fix5 and fix6) or max(fix5) < min(fix6)  # 보강 6단계는 그 뒤
     assert not (fix6 and fix7) or max(fix6) < min(fix7)  # 보강 7단계는 그 뒤
     assert not (fix7 and fix8) or max(fix7) < min(fix8)  # 보강 8단계는 그 뒤
-    assert not (fix8 and fix9) or max(fix8) < min(fix9)  # 보강 9단계는 맨 뒤
+    assert not (fix8 and fix9) or max(fix8) < min(fix9)  # 보강 9단계는 그 뒤
+    assert not (fix9 and fix10) or max(fix9) < min(fix10)  # 보강 10단계(5차)는 맨 뒤
 
 
 def test_extra_fix_pm_time(rich, stacked):
@@ -545,7 +582,18 @@ def test_extra_fix5_follows_fix4_and_ask_turns_end_without_draft(rich, stacked):
     rest = [
         i
         for i, s in enumerate(more)
-        if not {sk.FIX5, sk.FIX6, sk.FIX7, sk.FIX8, sk.FIX9} & set(s["tags"])
+        if not {
+            sk.FIX5,
+            sk.FIX6,
+            sk.FIX7,
+            sk.FIX8,
+            sk.FIX9,
+            sk.FIX10,
+            sk.FIX11,
+            sk.FIX12,
+            sk.FIX13,
+        }
+        & set(s["tags"])
     ]
     assert fix5 and max(rest) < min(fix5)
     got = [more[i] for i in fix5]
@@ -584,7 +632,7 @@ def test_extra_reserved_patients_split_by_stage(rich, stacked):
     base, more = stacked
     taken = _taken() | {"reserved_more": {"C-00003"}}
     got = sk.extra(rich, CLINIC, base, seed=3, taken=taken)
-    late = {sk.FIX5, sk.FIX6, sk.FIX7, sk.FIX8, sk.FIX9}
+    late = {sk.FIX5, sk.FIX6, sk.FIX7, sk.FIX8, sk.FIX9, sk.FIX10, sk.FIX11, sk.FIX12, sk.FIX13}
     old = [s for s in more if not late & set(s["tags"])]
     assert [s for s in got if not late & set(s["tags"])] == old
     fix5 = [s for s in got if late & set(s["tags"])]
@@ -603,7 +651,10 @@ def test_extra_fix6_follows_fix5_and_first_turn_ask_ends_after_one_match(rich, s
     base, more = stacked
     fix6 = [i for i, s in enumerate(more) if sk.FIX6 in s["tags"]]
     rest = [
-        i for i, s in enumerate(more) if not {sk.FIX6, sk.FIX7, sk.FIX8, sk.FIX9} & set(s["tags"])
+        i
+        for i, s in enumerate(more)
+        if not {sk.FIX6, sk.FIX7, sk.FIX8, sk.FIX9, sk.FIX10, sk.FIX11, sk.FIX12, sk.FIX13}
+        & set(s["tags"])
     ]
     assert fix6 and max(rest) < min(fix6)
     got = [more[i] for i in fix6]
@@ -631,7 +682,7 @@ def test_extra_fix6_follows_fix5_and_first_turn_ask_ends_after_one_match(rich, s
     stages, sk.FIX_STAGES = sk.FIX_STAGES, _empty_stage(sk.FIX6_STAGE)
     try:
         got = sk.extra(rich, CLINIC, base, seed=3)
-        later = {sk.FIX7, sk.FIX8, sk.FIX9}
+        later = {sk.FIX7, sk.FIX8, sk.FIX9, sk.FIX10, sk.FIX11, sk.FIX12, sk.FIX13}
         assert [s for s in got if not later & set(s["tags"])] == [more[i] for i in rest]
     finally:
         sk.FIX_STAGES = stages
@@ -642,7 +693,11 @@ def test_extra_fix7_follows_fix6_and_first_turn_name_looks_without_name_lookup(r
     예약의 정답은 free_slots 하나(이름 조회·초안 없음), 더한 시술 없는 요청은 보강 6단계와 같은 모양(mode도 같다)"""
     base, more = stacked
     fix7 = [i for i, s in enumerate(more) if sk.FIX7 in s["tags"]]
-    rest = [i for i, s in enumerate(more) if not {sk.FIX7, sk.FIX8, sk.FIX9} & set(s["tags"])]
+    rest = [
+        i
+        for i, s in enumerate(more)
+        if not {sk.FIX7, sk.FIX8, sk.FIX9, sk.FIX10, sk.FIX11, sk.FIX12, sk.FIX13} & set(s["tags"])
+    ]
     assert fix7 and max(rest) < min(fix7)
     got = [more[i] for i in fix7]
     built = sk.build_skeletons(rich, CLINIC, got)
@@ -670,7 +725,7 @@ def test_extra_fix7_follows_fix6_and_first_turn_name_looks_without_name_lookup(r
     stages, sk.FIX_STAGES = sk.FIX_STAGES, _empty_stage(sk.FIX7_STAGE)
     try:
         got = sk.extra(rich, CLINIC, base, seed=3)
-        later = {sk.FIX8, sk.FIX9}
+        later = {sk.FIX8, sk.FIX9, sk.FIX10, sk.FIX11, sk.FIX12, sk.FIX13}
         assert [s for s in got if not later & set(s["tags"])] == [more[i] for i in rest]
     finally:
         sk.FIX_STAGES = stages
@@ -682,7 +737,11 @@ def test_extra_fix8_follows_fix7_and_fills_booking_gaps(rich, stacked):
     없다), 첫 턴 "가장 늦은 시각"·"N시 이후" 예약은 빈 시간 → 이름 조회 → 한 칸짜리 초안"""
     base, more = stacked
     fix8 = [i for i, s in enumerate(more) if sk.FIX8 in s["tags"]]
-    rest = [i for i, s in enumerate(more) if not {sk.FIX8, sk.FIX9} & set(s["tags"])]
+    rest = [
+        i
+        for i, s in enumerate(more)
+        if not {sk.FIX8, sk.FIX9, sk.FIX10, sk.FIX11, sk.FIX12, sk.FIX13} & set(s["tags"])
+    ]
     assert fix8 and max(rest) < min(fix8)
     got = [more[i] for i in fix8]
     built = sk.build_skeletons(rich, CLINIC, got)
@@ -726,7 +785,11 @@ def test_extra_fix8_follows_fix7_and_fills_booking_gaps(rich, stacked):
     stages, sk.FIX_STAGES = sk.FIX_STAGES, _empty_stage(sk.FIX8_STAGE)
     try:
         got = sk.extra(rich, CLINIC, base, seed=3)
-        assert [s for s in got if sk.FIX9 not in s["tags"]] == [more[i] for i in rest]
+        assert [
+            s
+            for s in got
+            if not {sk.FIX9, sk.FIX10, sk.FIX11, sk.FIX12, sk.FIX13} & set(s["tags"])
+        ] == [more[i] for i in rest]
     finally:
         sk.FIX_STAGES = stages
 
@@ -737,7 +800,11 @@ def test_extra_fix9_follows_fix8_and_late_booking_ends_without_one_match(rich, s
     턴은 다른 환자의 차트 조회"""
     base, more = stacked
     fix9 = [i for i, s in enumerate(more) if sk.FIX9 in s["tags"]]
-    rest = [i for i, s in enumerate(more) if sk.FIX9 not in s["tags"]]
+    rest = [
+        i
+        for i, s in enumerate(more)
+        if not {sk.FIX9, sk.FIX10, sk.FIX11, sk.FIX12, sk.FIX13} & set(s["tags"])
+    ]
     assert fix9 and max(rest) < min(fix9)
     got = [more[i] for i in fix9]
     built = sk.build_skeletons(rich, CLINIC, got)
@@ -780,7 +847,10 @@ def test_extra_fix9_follows_fix8_and_late_booking_ends_without_one_match(rich, s
     assert any(x.endswith("_none") for x in seen) and any(x.endswith("_one") for x in seen)
     stages, sk.FIX_STAGES = sk.FIX_STAGES, _empty_stage(sk.FIX9_STAGE)
     try:
-        assert sk.extra(rich, CLINIC, base, seed=3) == [more[i] for i in rest]
+        got = sk.extra(rich, CLINIC, base, seed=3)
+        assert [
+            s for s in got if not {sk.FIX10, sk.FIX11, sk.FIX12, sk.FIX13} & set(s["tags"])
+        ] == [more[i] for i in rest]
     finally:
         sk.FIX_STAGES = stages
 
@@ -848,3 +918,57 @@ def test_doc_topics_read_documents_without_index(conn):
     assert conn.execute("SELECT COUNT(*) FROM ax_chunks").fetchone()[0] == 0  # 색인 전
     topics = sk._doc_topics(type("Cx", (), {"conn": conn})())
     assert topics == [("휠체어 승강기 동선", "임플란트 뒤 양치는 언제부터 하나요")]
+
+
+def test_fix10_overlap_slots_are_single_first_turn_lookups():
+    """5차 뼈대(FIX10_SLOTS) — 낱말 겹침 갈래(ov_)는 OVERLAP_SAY로, 나머지 갈래는 정해 둔 생성기로. 새 단계는 맨
+    뒤(앞 단계 뼈대가 그대로)"""
+    from evaluation.finetune.tools import skeletons as sks
+
+    assert sks.FIX_STAGES[-4] == (sks.FIX10_STAGE, sks.FIX10, sks.FIX10_SLOTS)
+    assert sks.FIX_STAGES[-3] == (sks.FIX11_STAGE, sks.FIX11, sks.FIX11_SLOTS)
+    assert set(sks.FIX10_GEN) == {forced for _t, forced in sks.FIX10_SLOTS}
+    assert set(sks.OVERLAP_SAY) == {f for f in sks.FIX10_GEN if f.startswith("ov_")}
+    gens = {f: g.__name__ for f, g in sks.FIX10_GEN.items() if not f.startswith("ov_")}
+    assert gens == {
+        "proc_unknown_more": "_fx_proc_fail",
+        "proc_unknown_more_look": "_fx_proc_fail",
+        "long_homonym": "_fx_long",
+        "long_other": "_fx_long",
+        "long_nochart": "_fx_long",
+        "long_ref": "_fx_long",
+        "after_other": "_fx_after_other",
+        "proc_fix": "_fx_proc_fix",
+        "proc_fix_look": "_fx_proc_fix",
+    }
+    assert sum(sks.FIX10_SLOTS.values()) >= 40
+
+
+def test_fix12_seeds_keep_their_shape():
+    """보강 12단계(맨 뒤 단계) 씨앗이 메울 모양으로 읽힌다 — 마지막 말의 예약 말은 asks_draft가 읽되 예약 낱말 없는
+    "M시로 해 줘"(intent other), 첫 턴 조회는 날짜 없는 예약 낱말(book_nodate), 쓰기 거절은 지시어·이름 없이, 별칭 시술
+    말은 등록 이름·학습 시술 말이 들지 않고 별칭 하나로만 풀린다"""
+    from generator.master import PROCEDURES
+
+    assert sk.FIX_STAGES[-2] == (sk.FIX12_STAGE, sk.FIX12, sk.FIX12_SLOTS)
+    assert sk.FIX_STAGES[-1] == (sk.FIX13_STAGE, sk.FIX13, sk.FIX13_SLOTS)
+    assert set(sk.FIX13_GEN) == {forced for _t, forced in sk.FIX13_SLOTS}
+    assert set(sk.FIX12_GEN) == {forced for _t, forced in sk.FIX12_SLOTS}
+    for say in sk.PICK_SAY2:
+        text = say.format(t="4시 반으로")
+        assert asks_draft(text) and kinds.intent(text) == "other", text
+    for say in sk.CHART_ALIAS_SAY:  # 보강 13단계 — 지시어 + 별칭 예약, "초안" 없이
+        text = say.format(
+            day="12월 3일", t=" 오전", alias="불소", alias_ro="불소로", book="잡아 줘"
+        )
+        assert asks_draft(text) and "초안" not in text, text
+        assert kinds.intent(text) == "book" and kinds.ref_mode(text, []) == "pronoun", text
+    for _tool, _args, text, word in sk.BOOK_WORD_LOOK:
+        assert word in text and kinds.ask_intent(text, []) == "book_nodate", text
+    for text in sk.REFUSE_PLAIN_SAY:
+        assert kinds.intent(text) == "refuse" and kinds.ref_mode(text, []) == "none", text
+    names = {p["name"]: json.loads(p["aliases"] or "[]") for p in PROCEDURES}
+    words = (*names, *sk.PROC_AMBIGUOUS, *sk.PROC_UNKNOWN)
+    for proc, alias in sk.ALIAS_SAY.items():
+        assert alias in names[proc] and not any(w in alias for w in words), alias
+        assert sum(alias in a for a in names.values()) == 1

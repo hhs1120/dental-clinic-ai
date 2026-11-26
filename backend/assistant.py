@@ -251,7 +251,8 @@ def _today_lines(conn, clinic: Clinic) -> list[str]:
 
 def date_table(today: date) -> list[str]:
     """도구 단계 날짜 표(튜닝 설계 §6.4) — 작은 로컬 모델은 "이번 주 금요일"·"지난주"·"11월"을 날짜로 셈하다 하루·한 해씩
-    틀려 코드가 미리 푼다. 어제·내일·모레, 지지난주(기간), 지난주·이번 주·다음 주(요일마다), 지난달, 월만 말한 달의 연도"""
+    틀려 코드가 미리 푼다. 어제·내일·모레, 지지난주(기간), 지난주·이번 주·다음 주·다다음 주·3주 뒤(요일마다), 지난달,
+    월만 말한 달의 연도, 월 없이 말한 "N일"의 달(기준일 날부터 말일까지는 이번 달, 그 앞 날은 다음 달)"""
     mon = today - timedelta(today.weekday())
 
     def week(start: date) -> str:
@@ -271,8 +272,12 @@ def date_table(today: date) -> list[str]:
         f"지난주 {week(mon - timedelta(7))}",
         f"이번 주 {week(mon)}",
         f"다음 주 {week(mon + timedelta(7))}",
+        f"다다음 주 {week(mon + timedelta(14))}",
+        f"3주 뒤 {week(mon + timedelta(21))}",
         f"지난달 {month(-1):%Y-%m}",
         "달(월만 말하면): " + " · ".join(f"{m.month}월 {m:%Y-%m}" for m in months),
+        f"월 없이 N일: {today.day}일~말일 {today:%Y-%m}"
+        + (f" · 1일~{today.day - 1}일 {month(1):%Y-%m}" if today.day > 1 else ""),
     ]
 
 

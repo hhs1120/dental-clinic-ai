@@ -73,6 +73,7 @@
 
 import argparse
 import json
+import pickle
 import random
 import re
 import statistics
@@ -87,7 +88,7 @@ from evaluation.assistant_scenarios import _registry as sc_registry
 from evaluation.assistant_scenarios import _run as sc_run
 from evaluation.assistant_scenarios import gold_conn
 from evaluation.assistant_score import tool_params
-from evaluation.finetune.tools import history, kinds, phrasing
+from evaluation.finetune.tools import history, kinds, phrasing, simplify, workers
 from evaluation.finetune.tools import skeletons as sks
 from evaluation.finetune.tools.capture import RECOVER_TOOLS, capture, script_for, with_recovery
 from generator.llm_jobs import Cache
@@ -105,11 +106,22 @@ DONE_KEEP = 600
 DONE_STAGE = "tool_train_done"  # 줄일 줄 고르는 난수 단계 이름
 # 쉬운 유형(첫 호출 도구 고르기가 이미 98~100%)은 기존 뼈대의 첫 변형만 — 새 모양 예에 학습을 더 쓴다(1 epoch 맞추기)
 THIN_TYPES = ("lookup", "delegate")
-KEEP_TAGS = {sks.FIX2, sks.FIX3, sks.FIX4}  # 보강 2~4단계 뼈대 꼬리표 — 변형을 줄이지 않는다
+KEEP_TAGS = {
+    sks.FIX2,
+    sks.FIX3,
+    sks.FIX4,
+    sks.FIX10,
+    sks.FIX11,
+    sks.FIX12,
+    sks.FIX13,
+}  # 보강 2~4·10~13단계 뼈대 꼬리표 — 변형을 줄이지 않는다
 HISTORY_STAGE = "tool_train_history"  # 카드 모양·앞 턴 실패·틀린 호출을 고르는 난수 단계 이름
 # 결과 뒤 끝 줄이기의 하한 — 같은 앞 도구 뒤 다른 목표(초안·다시 조회) 수의 이 배수만큼은 끝내기를 남긴다
 DONE_FLOOR = 1
-BOOK_MORE = re.compile(r"걸어|올려|넣어|잡아")  # asks_booking이 못 잡는 예약 요청 말
+# asks_booking이 못 잡는 예약 요청 말 — "그럼 3시로 해 줘"·"9일 오후로 하면 돼"(날·시각을 고른 말)도 예약 요청이다
+BOOK_MORE = re.compile(
+    r"걸어|올려|넣어|잡아|(시|반|오전|오후|일|요일)\s*으?로\s*(해\s*(줘|주세요)|하면\s*돼)"
+)
 # 첫 턴·앞 호출 없는 쉬운 줄(첫 호출 도구 고르기)은 행동마다 이만큼만 — 같은 첫 턴이 변형마다 되풀이돼 학습 시간을
 # 먹는다(뒤 턴의 앞 대화로는 그대로 남는다). 줄인 줄의 "결과 뒤 끝" 줄도 같이 뺀다
 OPEN_KEEP = 60
@@ -132,20 +144,52 @@ NEW_VALID_STAGE6 = "tool_train_valid_fix6"  # 보강 6단계 뼈대끼리
 NEW_VALID_STAGE7 = "tool_train_valid_fix7"  # 보강 7단계 뼈대끼리(종류별 상한은 앞 단계까지 합쳐)
 NEW_VALID_STAGE8 = "tool_train_valid_fix8"  # 보강 8단계 뼈대끼리(종류별 상한은 앞 단계까지 합쳐)
 NEW_VALID_STAGE9 = "tool_train_valid_fix9"  # 보강 9단계 뼈대끼리(종류별 상한은 앞 단계까지 합쳐)
+NEW_VALID_STAGE10 = (
+    "tool_train_valid_fix13"  # 보강 10단계(5차) 뼈대끼리(종류별 상한은 앞 단계까지 합쳐)
+)
+NEW_VALID_STAGE11 = "tool_train_valid_fix13d"  # 보강 11단계(5차 리뷰) 뼈대끼리
+NEW_VALID_STAGE12 = "tool_train_valid_fix13h"  # 보강 12단계 뼈대끼리
+NEW_VALID_STAGE13 = "tool_train_valid_fix13i"  # 보강 13단계 뼈대끼리
 # 앞 뼈대의 줄이 그대로 남게 따로 다루는 단계(앞 단계 먼저) — 꼬리표와 분할 난수 단계 이름
-FRESH_TAGS = (sks.FIX5, sks.FIX6, sks.FIX7, sks.FIX8, sks.FIX9)
+FRESH_TAGS = (
+    sks.FIX5,
+    sks.FIX6,
+    sks.FIX7,
+    sks.FIX8,
+    sks.FIX9,
+    sks.FIX10,
+    sks.FIX11,
+    sks.FIX12,
+    sks.FIX13,
+)
 VALID_STAGES = (
     NEW_VALID_STAGE,
     NEW_VALID_STAGE6,
     NEW_VALID_STAGE7,
     NEW_VALID_STAGE8,
     NEW_VALID_STAGE9,
+    NEW_VALID_STAGE10,
+    NEW_VALID_STAGE11,
+    NEW_VALID_STAGE12,
+    NEW_VALID_STAGE13,
 )
-MERGE_TAGS = (sks.FIX7, sks.FIX8, sks.FIX9)  # 분할의 종류별 상한을 앞 단계 뼈대까지 합쳐 세는 단계
+MERGE_TAGS = (
+    sks.FIX7,
+    sks.FIX8,
+    sks.FIX9,
+    sks.FIX10,
+    sks.FIX11,
+    sks.FIX12,
+    sks.FIX13,
+)  # 분할의 종류별 상한을 앞 단계 뼈대까지 합쳐 세는 단계
 LATE_TAGS = {
     sks.FIX7,
     sks.FIX8,
     sks.FIX9,
+    sks.FIX10,
+    sks.FIX11,
+    sks.FIX12,
+    sks.FIX13,
 }  # 빈 시간만 물은 턴의 끝 줄 되살리기 수(LOOK_DONE_KEEP)에 넣지 않는 단계
 RECOVER_MORE_STAGE = "tool_train_recover_more"
 LOOK_DONE_STAGE = "tool_train_look_done"
@@ -166,7 +210,14 @@ def tool_params_listing() -> dict[str, list[str]]:
 
 
 def current_entries(
-    skeletons: list[dict], cache: Path, conn, clinic: Clinic, *, app_db: Path, source_db: Path
+    skeletons: list[dict],
+    cache: Path,
+    conn,
+    clinic: Clinic,
+    *,
+    app_db: Path,
+    source_db: Path,
+    jobs: int = 1,
 ) -> dict[str, dict]:
     """뼈대마다 지금 작업(1차 잡기 → phrasing.job_input)의 해시와 맞는 통과 줄 → {뼈대 id: {output, cards}}.
     캐시의 시도 번호는 (건, prompt_hash, input_hash)마다라 다시 뽑은 뼈대의 옛 줄을 고르지 않게 해시로만 찾는다.
@@ -174,7 +225,7 @@ def current_entries(
     found = Cache(cache)
     system = phrasing.PROMPT.read_text(encoding="utf-8")
     inputs, _errors = phrasing.job_inputs(
-        skeletons, conn, clinic, app_db=app_db, source_db=source_db
+        skeletons, conn, clinic, app_db=app_db, source_db=source_db, jobs=jobs
     )
     out = {}
     for x in inputs:
@@ -415,9 +466,9 @@ def _fixed_script(t, script, users, k, seen, name_matches, rng, new):
     )
 
 
-def _with_history(sk, users, shorts, scripts, conn, clinic, rng, taken, notes, procs=()):
+def _with_history(sk, users, shorts, scripts, conn, clinic, rng, taken, notes, procs=(), ran=None):
     """변형 하나의 (대본, 답, 실패로 둔 턴) — 답은 실제 답 모양(history.reply_for), 대본은 입력에 맞게(history.rewrite).
-    버리면 이유 문자열. notes(Counter)에 버리지 않고 바꾼 것을 센다"""
+    버리면 이유 문자열. notes(Counter)에 버리지 않고 바꾼 것을 센다. ran = 일꾼이 미리 돌린 도구 결과(tool_results)"""
     tools = sc_registry(replace(clinic, today=date.fromisoformat(sk["today"])))
     turns = sk["plan"][2:]
     shape = rng.choices(history.CALL_SHAPES, history.SHAPE_WEIGHTS)[0]
@@ -452,17 +503,36 @@ def _with_history(sk, users, shorts, scripts, conn, clinic, rng, taken, notes, p
             return why
         if fixed is None:
             return "앞 대화로 정답을 알 수 없음(목록 밖)"
+        end_now = mode in simplify.END_FIRST  # 5차 — 날짜·시술 없는 요청은 첫 턴에도 조회 없이 끝
+        if end_now:
+            fixed = [x for x in fixed if x["name"] == DONE]
+        else:
+            fixed = simplify.name_first(fixed, mode)
+            before = fixed
+            gold_end = (sk["turns"][k]["gold"].get("end") or {}).get("draft") or {}
+            fixed, why = simplify.slot_start(fixed, lists, users[k], gold_end.get("start_range"))
+            if why:
+                return why
+            if fixed != before:
+                notes["합치기 B: 보인 첫 칸을 start로"] += 1
         out_scripts.append(fixed)
         calls = []
         for c in t["calls"]:
-            if "draft" in c:
+            # 조회 없이 끝낸 턴·빈 시간을 보지 않고 끝낸 턴(simplify.name_first)은 그 결과가 답에 없다
+            if (
+                "draft" in c
+                or end_now
+                or (mode == simplify.LATE_END and c["tool"] == "free_slots")
+            ):
                 continue
             args = c["args"] | c["run"]
             calls.append(
                 (
                     c["tool"],
                     args,
-                    None if c["tool"] == ASK else sc_run(conn, tools, c["tool"], args),
+                    None
+                    if c["tool"] == ASK
+                    else _ran(ran, sk["today"], conn, tools, c["tool"], args),
                 )
             )
         close = rng.random() < history.CLOSING_SHARE
@@ -486,6 +556,11 @@ def _with_history(sk, users, shorts, scripts, conn, clinic, rng, taken, notes, p
         if t.get("fail"):
             replies.append({"text": FAIL_REPLY, "cards": []})
             continue
+        if (
+            end_now
+        ):  # 조회 없이 끝낸 턴 — 결과가 없어 숫자·카드 없는 되묻는 답(답 검사에 걸리지 않게)
+            replies.append({"text": simplify.ASK_REPLY, "cards": []})
+            continue
         drafts = [c["draft"]["chart_no"] for c in t["calls"] if "draft" in c]
         cards = r["cards"] + [{"type": "patient", "id": ch} for ch in drafts]
         replies.append({"text": r["text"], "cards": cards})
@@ -495,16 +570,45 @@ def _with_history(sk, users, shorts, scripts, conn, clinic, rng, taken, notes, p
     return out_scripts, replies, {fail_at} - {None}
 
 
+def _tool_key(today: str, tool: str, args: dict) -> str:
+    return json.dumps([today, tool, args], ensure_ascii=False, sort_keys=True)
+
+
+def _ran(ran: dict | None, today: str, conn, tools: dict, tool: str, args: dict):
+    """미리 돌린 도구 결과(쓸 때마다 새로 푼 사본) — 없거나 예외였으면 여기서 돌린다(같은 예외)"""
+    got = (ran or {}).get(_tool_key(today, tool, args))
+    return sc_run(conn, tools, tool, args) if got is None else pickle.loads(got)
+
+
+def tool_results(skeletons: list[dict], cache: dict, pool) -> dict[str, bytes | None]:
+    """말투가 있는 뼈대의 턴 호출(초안·문서 질문 밖 — _with_history가 앞 답을 만들려고 돌리는 것)을 일꾼이 미리
+    돌린 결과 {열쇠: pickle}. 인자가 뼈대에서 정해져 난수와 무관하다 — 같은 열쇠는 한 번만"""
+    items = {}
+    for sk in skeletons:
+        if sk["id"] not in cache:
+            continue
+        for t in sk["plan"][2:]:
+            for c in t["calls"]:
+                if "draft" not in c and c["tool"] != ASK:
+                    args = c["args"] | c["run"]
+                    items.setdefault(
+                        _tool_key(sk["today"], c["tool"], args), (sk["today"], c["tool"], args)
+                    )
+    return dict(zip(items, pool.map(workers.run_tool, items.values(), chunksize=16), strict=True))
+
+
 def _chart_args(c: dict) -> bool:
     return bool((c.get("args") or {}).get("chart_no") or "draft" in c)
 
 
 def _failed_gold_calls(scripts: list[list[dict]], turns: list[dict]) -> list[str]:
     """대본의 학습 목표 호출(train True) 중 실제 도구 결과가 대본과 어긋난 것 — 정답 계산(booking_end)과 도구가
-    어긋난 뼈대(예: 토요일 13:00 — 정답 pm은 PM_START부터, 도구 오후는 점심 끝부터, 뼈대가 이제 피한다). 그 뒤 목표가
+    어긋난 뼈대(예전 예: 토요일 13:00 — 정답 pm 경계가 도구 오후와 달랐다, 지금은 같은 PM_START). 그 뒤 목표가
     정답과 맞지 않아 버린다. 실패가 정답인 호출(fails — 휴진일 초안)은 그 오류로 실패해야 한다"""
     out = []
     for script, t in zip(scripts, turns, strict=True):
+        if len(script) == len(t["tool_calls"]) + 1 and script[-1]["name"] == DONE:
+            script = script[:-1]  # 하네스가 초안 오류 뒤 끝냈다(capture._used_up)
         for s, c in zip(script, t["tool_calls"], strict=True):
             if not s["train"]:
                 continue
@@ -556,7 +660,7 @@ def _splits(skeletons: list[dict], turns_of: dict, seed: int) -> tuple:
     return tiers, valid, recover, pick_more_recover(old, recover, seed)
 
 
-def _add_rows(out, acc, sk, sid, got, users, golds, side, fresh, wrong) -> None:
+def _add_rows(out, acc, sk, sid, got, users, golds, side, fresh, wrong, keep_first=False) -> None:
     """잡힌 변형 하나의 학습 예 → out의 SFT·GRPO 줄(side 쪽)과 줄이기 층(acc — strata·opens·pinned·after).
     fresh = 보강 5단계부터의 뼈대(쉬운 첫 턴은 줄로 쓰지 않고 줄이기 뽑기 밖), wrong = 더 고른 회복 예의 틀린 호출 인자"""
     turns = sk["plan"][2:]
@@ -571,7 +675,7 @@ def _add_rows(out, acc, sk, sid, got, users, golds, side, fresh, wrong) -> None:
     for i, x in enumerate(got["examples"], 1):
         if not x["train"]:
             continue
-        if fresh and plain and x["turn"] == 0 and not first_mode:
+        if fresh and plain and x["turn"] == 0 and not first_mode and not keep_first:
             continue  # 보강 5단계의 쉬운 첫 턴(가르치는 턴이 아님) — 뒤 턴의 앞 대화로만 남는다
         sft, grpo = _rows(x, f"{sid}:{i}", golds[x["turn"]])
         grpo["meta"] = {
@@ -609,10 +713,24 @@ def build(
     clinic: Clinic,
     seed: int,
     done_keep: int | None = DONE_KEEP,
+    simple: bool = False,
+    jobs: int = 1,
 ) -> dict:
     """뼈대 + 말투({뼈대 id: {output, cards}}, current_entries) → {scenarios, sft: {train, valid}, grpo: {train, valid},
     dropped: 이유별 버린 변형 수, recovered: 회복 예 변형 수, thinned: 쪽마다 줄인 결과 뒤 끝 줄 수(thin_done,
-    done_keep None이면 줄이지 않음), chars: 남은 예마다 입력(메시지 + 도구 설명) 문자 수}"""
+    done_keep None이면 줄이지 않음), chars: 남은 예마다 입력(메시지 + 도구 설명) 문자 수, simplified: simple이면
+    5차 단순화(simplify.apply) 결과 — 아니면 None}.
+    jobs > 1이면 도구 실행(tool_results)과 대본 잡기(capture)만 일꾼 jobs개가 나눠 돌린다 — 고르기·난수는 여기서 같은
+    차례로 하고 잡은 결과는 원래 차례로 받아 센다(workers). 결과는 jobs와 상관없이 같다"""
+    pool = workers.pool(jobs, source_db=source_db, app_db=app_db, clinic=clinic)
+    try:
+        return _build(skeletons, cache, app_db, source_db, clinic, seed, done_keep, simple, pool)
+    finally:
+        if pool is not None:
+            pool.shutdown(cancel_futures=True)
+
+
+def _build(skeletons, cache, app_db, source_db, clinic, seed, done_keep, simple, pool) -> dict:
     turns_of = {sk["id"]: sk["plan"][2:] for sk in skeletons}
     tiers, valid, recover, more = _splits(skeletons, turns_of, seed)
     fresh = set().union(*tiers)
@@ -638,7 +756,7 @@ def build(
     }  # 앞 성공 호출 도구별 끝내기 아닌 목표 수(_after_tool)
     cover = out["coverage"]
 
-    def count(sk, key, n=1, why=None):
+    def count_now(sk, key, n=1, why=None):
         for k in range(len(turns_of[sk["id"]])):
             c = cover.setdefault(
                 kinds.turn_kind(sk, k),
@@ -649,14 +767,27 @@ def build(
             else:
                 c[key] += n
 
-    def drop(sk, why, n=1):
+    def drop_now(sk, why, n=1):
         out["dropped"][why] += n
-        count(sk, None, n, why)
+        count_now(sk, None, n, why)
 
+    # 센 것·버린 것·잡은 변형은 이 차례대로 나중에(replay) — 잡기를 일꾼에게 맡겨도 coverage·dropped 차례가 그대로
+    later: list = []
+
+    def count(sk, key, n=1, why=None):
+        later.append(lambda: count_now(sk, key, n, why))
+
+    def drop(sk, why, n=1):
+        later.append(lambda: drop_now(sk, why, n))
+
+    ran = tool_results(skeletons, cache, pool) if pool is not None else None
     rng = random.Random(f"{seed}:{HISTORY_STAGE}")
+    prep_more = pick_prep_more(skeletons, fresh, seed) if simple else {}  # 5차 단순화와 같이
+    fix11_used: Counter = Counter()  # 보강 11단계 뼈대마다 쓴 변형 수
     taken = sks.avoid_patients(sks.taken_keys())
     conn = gold_conn(source_db, app_db)
     names = [r[0] for r in conn.execute("SELECT name FROM source.emr_procedures")]
+    procs_all = (*names, *sks.PROC_AMBIGUOUS, *sks.PROC_UNKNOWN)  # audit.proc_words와 같은 시술 말
     for sk in skeletons:
         entry = cache.get(sk["id"])
         count(sk, "skeletons")
@@ -664,10 +795,23 @@ def build(
             drop(sk, "말투 없음(뼈대)")
             continue
         side = "valid" if sk["id"] in valid else "train"
-        for v, variant in enumerate(entry["output"]["variants"], 1):
+        order = list(enumerate(entry["output"]["variants"], 1))
+        if simple and FIX11_TAGS & set(sk.get("tags", ())) and sk["type"] == "delegate":
+            # 문서 질문 뼈대는 바꾸기·교체 같은 쓰기 낱말이 든 말투를 먼저 고른다(변형 상한 안에 들게 — 그 낱말이 있어도
+            # 문서 질문이라는 대비, dev2 as-127 모양). 쓰는 변형 번호(v)는 그대로
+            order.sort(
+                key=lambda iv: (
+                    not any(w in t["user"] for t in iv[1]["turns"] for w in kinds.REFUSE_WORDS)
+                )
+            )
+        for v, variant in order:
             sid = f"{sk['id']}-{v}"
             count(sk, "variants")
             users = [t["user"].strip() for t in variant["turns"]]
+            if (
+                simple and v > 1
+            ):  # 5차 — 둘째 변형부터 직원 말의 "초안"을 예약 말로(simplify.no_draft_word)
+                users = [simplify.no_draft_word(u) for u in users]
             if wrong := [
                 e
                 for t, u in zip(turns_of[sk["id"]], users, strict=True)
@@ -677,7 +821,43 @@ def build(
             ]:
                 drop(sk, f"의도 바뀜({wrong[0]})")
                 continue
-            if v > 1 and sk["type"] in THIN_TYPES and not set(sk.get("tags", ())) & KEEP_TAGS:
+            # 5차 — 준비표 첫 턴 뼈대 몇 개는 둘째 변형도 쓴다(PREP_MORE, 캐시에 이미 있는 말투). 그 변형은 따로 만든
+            # 난수·줄이기 뽑기 밖이라 앞 줄이 그대로
+            extra = 2 <= v <= prep_more.get(sk["id"], 0)
+            if (
+                simple
+                and FIX11_TAGS & set(sk.get("tags", ()))
+                and any(
+                    kinds.ask_intent(u, [], procs_all) == "look"
+                    for t, u in zip(sk["turns"], users, strict=True)
+                    if history.DRAFT in t["gold"]["tools"] or not t["gold"]["tools"]
+                )
+            ):  # 예약 요청(값 빠진 예약 포함)이 "자리 부탁해요"처럼 빈 시간 묻기로 읽히는 말투는 버린다
+                drop(sk, "보강 11단계 예약 말이 빈 시간 묻기로 읽힘")
+                continue
+            if (
+                simple
+                and FIX11_TAGS & set(sk.get("tags", ()))
+                and any(
+                    not asks_draft(u)
+                    for t, u in zip(sk["turns"], users, strict=True)
+                    if history.DRAFT in t["gold"]["tools"]
+                )
+            ):  # 초안 턴인데 예약 요청 말(asks_draft)이 없는 말투("예약 부탁해요") — 기존 규칙과 같게 버린다
+                drop(sk, "보강 11단계 초안 턴에 예약 말 없음")
+                continue
+            if simple and FIX11_TAGS & set(sk.get("tags", ())):
+                # 모양을 메우는 뼈대라 거르기를 지난 변형 앞 FIX11_VARIANTS개면 된다(학습 시간)
+                if fix11_used[sk["id"]] >= FIX11_VARIANTS:
+                    drop(sk, "보강 11단계 변형 줄임")
+                    continue
+                fix11_used[sk["id"]] += 1
+            if (
+                v > 1
+                and sk["type"] in THIN_TYPES
+                and not set(sk.get("tags", ())) & KEEP_TAGS
+                and not extra
+            ):
                 drop(sk, "쉬운 유형 변형 줄임")
                 continue
             scripts = [script_for(t, u) for t, u in zip(turns_of[sk["id"]], users, strict=True)]
@@ -688,15 +868,23 @@ def build(
                 scripts,
                 conn,
                 clinic,
-                random.Random(f"{seed}:{NEW_HISTORY_STAGE}:{sid}") if sk["id"] in fresh else rng,
+                random.Random(f"{seed}:{NEW_HISTORY_STAGE}:{sid}")
+                if sk["id"] in fresh or extra
+                else rng,
                 taken,
                 out["notes"],
                 [*names, *sks.PROC_AMBIGUOUS, *sks.PROC_UNKNOWN],
+                ran,
             )
             if isinstance(made, str):
                 drop(sk, made)
                 continue
             scripts, replies, failed_turns = made
+            for k, t in enumerate(turns_of[sk["id"]]):
+                if t.get(
+                    "said_proc"
+                ):  # 직원이 등록 이름과 다르게 말한 시술 — 그 말로 부른 호출(목표 아님) 뒤 고침
+                    scripts[k] = with_recovery(scripts[k], t["said_proc"])
             # 회복 예는 대본을 입력에 맞춘 뒤에 — 틀린 호출 바로 다음이 고친 같은 호출이게
             wrong = None  # 더 고른 회복 예의 틀린 호출 인자
             if sk["id"] in recover or sk["id"] in more:
@@ -714,50 +902,143 @@ def build(
                 if sk["id"] in more:
                     wrong = next(x["args"] for x in scripts[n] if not x["train"])
             sc = {"id": sid, "today": sk["today"], "turns": [{"user": u} for u in users]}
+            job = (sc, scripts, replies)
+            ticket = pool.submit(workers.capture_job, job) if pool is not None else job
+            later.append((ticket, sk, sid, side, users, scripts, failed_turns, wrong, extra))
+    conn.close()
+
+    def finish(got, sk, sid, side, users, scripts, failed_turns, wrong, extra):
+        """잡은 변형 하나 → 검사·줄"""
+        drop, count = drop_now, count_now
+        if got is None:
+            drop(sk, "잡기 실패(턴 예외)")
+            return
+        bad = [
+            t["status"]
+            for k, t in enumerate(got["turns"])
+            if t["status"] != "ok" or (t["text"] == FAILED_TEXT and k not in failed_turns)
+        ]
+        if bad:
+            drop(sk, f"답 검사 실패({bad[0]})")
+            return
+        if failed := _failed_gold_calls(scripts, got["turns"]):
+            drop(sk, f"정답 호출 실패({failed[0]})")
+            return
+        # 거르기는 잡은 뒤에 — 공용 난수(rng) 소비가 그대로여서 뒤 뼈대가 다시 뽑히지 않는다
+        if why := late_problem(sk, users, failed_turns):
+            drop(sk, why)
+            return
+        golds = [
+            simplify.gold_for(t["gold"], p.get("mode"))
+            for t, p in zip(sk["turns"], turns_of[sk["id"]], strict=True)
+        ]
+        out["scenarios"].append(
+            {
+                "id": sid,
+                "split": "train",
+                "type": sk["type"],
+                "today": sk["today"],
+                "turns": [{"user": u, "gold": g} for u, g in zip(users, golds, strict=True)],
+            }
+        )
+        out["recovered"] += sk["id"] in recover
+        out["recovered_more"] += sk["id"] in more
+        count(sk, "kept")
+        acc = {"strata": strata, "opens": opens, "pinned": pinned, "after": after}
+        _add_rows(
+            out,
+            acc,
+            sk,
+            sid,
+            got,
+            users,
+            golds,
+            side,
+            sk["id"] in fresh or extra,
+            wrong,
+            extra,
+        )
+
+    for item in later:
+        if callable(item):
+            item()
+            continue
+        ticket, *rest = item
+        if pool is not None:
+            got = ticket.result()
+        else:
             try:
                 got = capture(
-                    sc, scripts, app_db=app_db, source_db=source_db, clinic=clinic, replies=replies
+                    *ticket[:2],
+                    app_db=app_db,
+                    source_db=source_db,
+                    clinic=clinic,
+                    replies=ticket[2],
                 )
             except RuntimeError:
-                drop(sk, "잡기 실패(턴 예외)")
-                continue
-            bad = [
-                t["status"]
-                for k, t in enumerate(got["turns"])
-                if t["status"] != "ok" or (t["text"] == FAILED_TEXT and k not in failed_turns)
-            ]
-            if bad:
-                drop(sk, f"답 검사 실패({bad[0]})")
-                continue
-            if failed := _failed_gold_calls(scripts, got["turns"]):
-                drop(sk, f"정답 호출 실패({failed[0]})")
-                continue
-            golds = [t["gold"] for t in sk["turns"]]
-            out["scenarios"].append(
-                {
-                    "id": sid,
-                    "split": "train",
-                    "type": sk["type"],
-                    "today": sk["today"],
-                    "turns": [{"user": u, "gold": g} for u, g in zip(users, golds, strict=True)],
-                }
-            )
-            out["recovered"] += sk["id"] in recover
-            out["recovered_more"] += sk["id"] in more
-            count(sk, "kept")
-            acc = {"strata": strata, "opens": opens, "pinned": pinned, "after": after}
-            _add_rows(out, acc, sk, sid, got, users, golds, side, sk["id"] in fresh, wrong)
-    conn.close()
+                got = None
+        finish(got, *rest)
     out["opened"] = thin_open(out, strata, opens, seed)
     out["look_back"] = {}
     out["thinned"] = thin_done(out, strata, done_keep, seed, after, pinned, out["look_back"])
     out["shared"] = drop_shared_valid(out, *tiers)
     out["late"] = late_drops(out)
+    # 5차 단순화(simplify) — 앞 단계 뽑기는 그대로. CLI(main)가 켠다(simple=True)
+    out["simplified"] = simplify.apply(out, seed) if simple else None
     out["chars"] = [
         len(json.dumps([g["prompt"], g["tools"]], ensure_ascii=False))
         for side in ("train", "valid")
         for g in out["grpo"][side]
     ]
+    return out
+
+
+def late_problem(sk: dict, users: list[str], failed_turns: set[int]) -> str | None:
+    """잡은 변형을 버릴 이유 또는 None
+    - 같은 치아 조회(query_charts same_tooth) 턴인데 직원 말에 "치아"가 없다 — 인자를 말에서 알 수 없다
+    - 가장 가까운 빈 시간 턴의 답이 실패(FAILED_TEXT)인데 "맨 앞 칸"으로 고른다 — 그 칸 시각이 앞 답에 없다"""
+    for k, t in enumerate(sk["turns"]):
+        if (t["gold"].get("args") or {}).get("same_tooth") and "치아" not in users[k]:
+            return "같은 치아 조회인데 말에 치아 없음"
+        if not simplify.FIRST_SLOT_RE.search(users[k]):
+            continue
+        slots = [j for j in range(k) if "free_slots" in sk["turns"][j]["gold"]["tools"]]
+        if slots and slots[-1] in failed_turns:
+            return "실패한 빈 시간 답 뒤 맨 앞 칸"
+    return None
+
+
+PREP_MORE = {
+    "prep_rows": 90,
+    "ask_records": 45,
+}  # 둘째 변형도 쓰는 첫 턴 뼈대 수(5차 — 준비표·문서 질문 목표 줄 하한)
+PREP_STAGE = "tool_train_fix13_prep"
+PREP_MORE_V = {"prep_rows": 3}  # 준비표 뼈대는 셋째 변형까지(그 밖은 둘째까지)
+FIX11_TAGS = {
+    sks.FIX11,
+    sks.FIX12,
+    sks.FIX13,
+}  # 보강 11단계와 같은 거르기·변형 상한을 쓰는 단계(보강 12단계는 같은 방식)
+FIX11_VARIANTS = (
+    2  # 보강 11단계 뼈대에서 쓰는 말투 변형 수(5차 리뷰 반영분 — 줄 수·학습 시간을 맞춘다)
+)
+
+
+def pick_prep_more(skeletons: list[dict], fresh: set[str], seed: int) -> dict[str, int]:
+    """더 쓸 쉬운 첫 턴 뼈대 → 쓸 변형 번호의 끝 — 앞 단계 쉬운 유형 뼈대 중 첫 턴이 PREP_MORE의 도구 하나인 것에서
+    도구마다 PREP_STAGE 난수로. 준비표는 뼈대가 적어 셋째 변형까지(PREP_MORE_V)"""
+    out = {}
+    for tool, n in PREP_MORE.items():
+        pool = [
+            sk["id"]
+            for sk in skeletons
+            if sk["type"] in THIN_TYPES
+            and sk["id"] not in fresh
+            and not set(sk.get("tags", ())) & KEEP_TAGS
+            and [c.get("tool") for c in sk["plan"][2]["calls"]] == [tool]
+        ]
+        rng = random.Random(f"{seed}:{PREP_STAGE}:{tool}")
+        out |= {i: PREP_MORE_V.get(tool, 2) for i in rng.sample(pool, min(n, len(pool)))}
     return out
 
 
@@ -951,6 +1232,12 @@ def thin_open(
                 kept = set(rng.sample(ids, want))
             gone |= set(ids) - kept
         stay = [i for i, o in enumerate(opens[side]) if not (o and o[0] in gone)]
+        # 뺀 줄은 out["open_cut"]에 남긴다 — 5차 단순화 단계(simplify.restore_open)가 새 난수로 되살린다
+        out.setdefault("open_cut", {})[side] = [
+            (out["sft"][side][i], out["grpo"][side][i], o)
+            for i, o in enumerate(opens[side])
+            if o and o[0] in gone
+        ]
         for kind in ("sft", "grpo"):
             out[kind][side] = [out[kind][side][i] for i in stay]
         cut[side] = len(opens[side]) - len(stay)
@@ -1051,8 +1338,14 @@ def main(argv=None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("build", help="말투 캐시 → SFT·GRPO 파일과 train 정답")
-    parser.parse_args(argv)
+    b = sub.add_parser("build", help="말투 캐시 → SFT·GRPO 파일과 train 정답")
+    b.add_argument(
+        "--jobs",
+        type=int,
+        default=workers.default_jobs(),
+        help="도구 실행·잡기 일꾼 수(1 = 차례로)",
+    )
+    args = parser.parse_args(argv)
     if not SKELETONS.exists():
         print(f"뼈대 파일 없음: {SKELETONS} — python -m evaluation.finetune.tools.skeletons 먼저")
         return 1
@@ -1064,13 +1357,13 @@ def main(argv=None) -> int:
     kw = {"app_db": p["app"], "source_db": p["source"], "clinic": clinic}
     conn = gold_conn(p["source"], p["app"])
     try:
-        cache = current_entries(skeletons, CACHE, conn, **kw)
+        cache = current_entries(skeletons, CACHE, conn, **kw, jobs=args.jobs)
     finally:
         conn.close()
     if not cache:
         print("지금 뼈대와 맞는 말투 캐시 줄이 없음 — 뼈대를 다시 뽑았으면 phrasing export부터")
         return 1
-    out = build(skeletons, cache, seed=sks._seed(), **kw)
+    out = build(skeletons, cache, seed=sks._seed(), simple=True, jobs=args.jobs, **kw)
     if empty := empty_sides(out):
         print(
             f"버린 뒤 빈 쪽 {', '.join(empty)} — 쓰지 않음. 버린 수:",
@@ -1095,6 +1388,15 @@ def main(argv=None) -> int:
     back = {k: v for k, v in out["look_back"].items() if k != "share"}
     print(f"그중 되살린 빈 시간만 물은 턴의 끝 줄(train {LOOK_DONE_KEEP}개까지): {back}")
     print("마지막에 버린 것:", out["late"])
+    simple = out["simplified"]
+    print(
+        "5차 단순화(simplify): 뺀 줄",
+        {k: len(v) for k, v in simple["dropped"].items()},
+        "· 되살린 쉬운 첫 턴 줄",
+        {k: v for k, v in simple["restored"].items() if k != "shared_valid"},
+        "· 그 때문에 뺀 valid",
+        len(simple["restored"]["shared_valid"]),
+    )
     print("버리지 않고 바꾼 변형:", dict(out["notes"].most_common()))
     print(f"train과 같은 말이라 뺀 valid 줄: {out['shared']}")
     print(f"버린 수 {sum(out['dropped'].values())}:", dict(out["dropped"].most_common()))

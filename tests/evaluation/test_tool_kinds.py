@@ -170,7 +170,8 @@ def test_contrast_counts_and_bounds():
     assert counts["휴진 초안 뒤 끝"] == 1 and counts["예약 요청 → free_slots(하루)"] == 1
     bad = audit.check_contrast(counts)
     assert any("예약 요청 → free_slots(하루) 1 ≠ 0" in x for x in bad)
-    assert any(x.startswith("휴진 초안 뒤 끝 1 <") for x in bad)
+    # 휴진 초안 뒤 끝은 하한이 없다 — 하네스가 그 오류 뒤 도구 단계를 끝낸다(튜닝 설계 §6.3)
+    assert not any(x.startswith("휴진 초안 뒤 끝") for x in bad)
 
 
 def test_dev_shapes_fails_only_on_zero_rows():
@@ -225,7 +226,8 @@ def test_contrast_counts_by_tags_and_gold_not_words():
         "초안 실패(staff_busy) 뒤 다른 호출",
     ):
         assert any(x.startswith(f"{name} 1 ≠ 0") for x in bad), name
-    assert any(x.startswith("초안 실패(no_slot) 뒤 끝 0 <") for x in bad)
+    # 초안 실패 코드는 모두 하네스가 끝내는 코드라 끝 줄 하한이 없다(튜닝 설계 §6.3)
+    assert not any(x.startswith("초안 실패(no_slot) 뒤 끝 0 <") for x in bad)
 
 
 def test_conflict_looks_at_small_groups_and_allows_listed_ones(monkeypatch):
@@ -465,28 +467,28 @@ def test_audit_dropped_flags_kind_emptied_by_length(monkeypatch):
 
 
 def test_contrast_counts_first_turn_ask_ends_after_one_match():
-    """첫 턴 이름 예약인데 날짜·시술 없음 — 이름 조회 → 한 명 → 끝. 그 자리의 초안은 뼈대 턴 종류로도, 꼬리표 없이
-    입력으로 읽어도 걸린다. 날짜·시술이 다 있는 첫 턴 이름 예약의 초안은 걸리지 않는다"""
+    """첫 턴 이름 예약인데 날짜·시술 없음 — 조회 없이 바로 끝(합치기 C, 튜닝 설계 §5.2). 이름 조회·그 뒤 초안은
+    뼈대 턴 종류로 걸리고, 꼬리표 없이 입력으로 읽은 이름 조회 한 명 뒤 초안도 걸린다. 날짜·시술이 다 있는 첫 턴
+    이름 예약의 초안은 걸리지 않는다"""
     one = ("query_patient", {"matches": [{"chart_no": "C-00001"}]})
     kind = "query_patient(name) @name #no_date_first"
     said = "가나다 님 레진 예약 잡아 줘"
-    rows = [_grpo(said, "query_patient", history=(), kind=kind)]
-    rows += [_grpo(said, "done_tools", history=(), prior=[one], kind=kind)]
+    rows = [_grpo(said, "done_tools", history=(), kind=kind)]
+    rows += [_grpo(said, "query_patient", history=(), kind=kind)]
     rows += [_grpo(said, "draft_appointment", history=(), prior=[one], kind=kind)]
     rows += [
         _grpo("가나다 님 내일 오전 예약 잡아 줘", "draft_appointment", history=(), prior=[one])
     ]
     rows += [_grpo("가나다 님 내일 레진 잡아 줘", "draft_appointment", history=(), prior=[one])]
     counts = audit.contrast_counts(audit.situations(rows, ("레진",)))
-    assert counts["첫 턴 날짜 없는 예약 요청 → 이름 조회"] == 1
-    assert counts["첫 턴 날짜 없는 예약 요청: 조회 한 명 → 끝"] == 1
-    assert counts["첫 턴 날짜·시술 없음: 조회 한 명 → 끝"] == 1
-    assert counts["첫 턴 날짜 없는 예약 요청 → 다른 호출"] == 1
+    assert counts["첫 턴 날짜 없는 예약 요청 → 끝"] == 1
+    assert counts["첫 턴 날짜·시술 없음 → 끝"] == 1
+    assert counts["첫 턴 날짜 없는 예약 요청 → 다른 호출"] == 2
     assert counts["첫 턴 조회 한 명·날짜나 시술 없음(입력으로 읽음) → 초안"] == 2
     assert counts["첫 턴 이름 예약: 조회 한 명 → 초안"] == 3
     bad = audit.check_contrast(counts)
     for name in (
-        "첫 턴 날짜 없는 예약 요청 → 다른 호출 1",
+        "첫 턴 날짜 없는 예약 요청 → 다른 호출 2",
         "첫 턴 조회 한 명·날짜나 시술 없음(입력으로 읽음) → 초안 2",
     ):
         assert any(x.startswith(f"{name} ≠ 0") for x in bad), name

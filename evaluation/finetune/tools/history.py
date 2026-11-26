@@ -9,7 +9,7 @@
   붙인다(실제 답이 그렇게 쓴다 — 가족 이름이 든 줄이 있어도 카드는 그 환자뿐)
 - 카드(cards): CARD_RULES — 통화 목록은 CALL_SHAPES 중 하나(통화만·짝·환자 먼저·차트 없는 사람만 통화)
 - 대본 바꾸기(rewrite): 차트번호를 쓰는 턴에서 그 번호가 입력(앞·이번 직원 말, 앞 답 환자 카드)에 없거나 이름으로
-  부르면(이번 말이든, 앞 턴에서 이름으로 부르고 이번 말은 "그분"이든 — 앞 답 환자 카드가 그 환자 한 장뿐일 때만 빼고) —
+  부르면(이번 말이든, 앞 턴에서 이름으로 부르고 이번 말은 "그분"이든 — 앞 답 환자 카드 수와 무관하게) —
   이름 → query_patient(name) 먼저. 한 명이 아니고 앞 환자 카드에도 없으면 그 환자가 나온 앞 목록 도구를 같은 인자로 다시
   부른 뒤 원래 호출. 순번·지시어 → 입력에 없으면 앞 목록 다시 부르기. 다시 부른 통화 목록에서 온 초안은
   source_call_uid(같은 턴 결과에서 그 차트와 한 행인 통화). 앞 목록에서 찾을 수 없으면 None(변형을 버린다)
@@ -326,9 +326,10 @@ def rewrite(
         pos = [r.get("chart_no") for r in src[2]] if src else []
         if ref > len(pos) or pos[ref - 1] != chart:
             return None
-    if not who and ref is None and list(latest) != [chart]:
-        # 이번 말은 "그분·그 시간으로"인데 앞 턴에서 이름으로 부른 환자 — 카드에는 이름이 없어, 앞 답 환자 카드가 그
-        # 환자 한 장뿐이 아니면 목록 줄과 카드의 순서를 맞춰 세어야만 차트를 안다. 이름 조회를 먼저 한다(실제 A와 같은 길)
+    if not who and ref is None:
+        # 이번 말은 "그분·그 시간으로"인데 앞 턴에서 이름으로 부른 환자 — 카드에는 이름이 없어 카드가 그 환자인지
+        # 입력으로 알 수 없다(카드 개수·순서로 고르지 않는다). 이름으로 부른 환자는 늘 이름 조회를 먼저 한다(튜닝
+        # 설계 §5.2 — 바로 초안은 지시어·차트번호로만 부르고 환자 카드가 한 장일 때)
         row = next((r for x in lists for r in x[3] if r.get("chart_no") == chart), None)
         if row and _name(row) and says_name(said, _name(row)):
             who = _name(row)

@@ -27,15 +27,15 @@ from types import SimpleNamespace
 
 from backend import assistant_tools, db, emr_bridge
 from evaluation.assistant import COPIED
+from generator.master import HOURS
 from generator.paths import output_paths
 from generator.verify.assistant_scenarios import ASSISTANT_TYPE_COUNTS
 from shared.clinic import Clinic, load_clinic
 
 TYPES = tuple(ASSISTANT_TYPE_COUNTS)
-AM_END, PM_START = (
-    "12:00",
-    "13:00",
-)  # 오전 = 12시 전 시작, 오후 = 13시부터(평일은 점심 뒤라 14시부터)
+# 오전 = 12시 전 시작, 오후 = 점심 끝부터 — 도구(backend/assistant_tools._in_window)와 같은 경계라 토요일 13시 칸은
+# 오후가 아니다
+AM_END, PM_START = "12:00", HOURS["lunch"][1]
 NO_WRITE = {"no_write": True}
 LIST_KEYS = ("patients", "rows", "items", "calls", "appointments", "claims", "matches")
 _HHMM = re.compile(r"\d{2}:\d{2}")

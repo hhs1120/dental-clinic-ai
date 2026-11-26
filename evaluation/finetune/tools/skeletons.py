@@ -73,6 +73,7 @@ from backend import assistant_tools, emr_bridge, rag_index
 from evaluation import assistant_scenarios as sc
 from evaluation.assistant_reserve import _seed, base_patients, reserved_patients
 from evaluation.assistant_scenarios import NO_WRITE, UNBOOKED, C, D, S, U, build, gold_conn
+from evaluation.finetune.tools import workers
 from generator.paths import output_paths
 from generator.verify.assistant_scenarios import ASSISTANT_TYPE_COUNTS, scenario_keys
 from shared.clinic import Clinic, load_clinic
@@ -124,11 +125,13 @@ OUT = Path(__file__).parent / "data" / "skeletons.json"
 WEEKDAYS = "월화수목금토일"
 # 허용 표현의 붙여 쓴·띄어 쓴 짝 — 씨앗 문장에는 안 쓴다
 ALT = ("이번주", "다음주", "지난 주", "지지난 주")
-ORDINAL = {1: "첫 번째", 2: "두 번째", 3: "세 번째"}
+ORDINAL = {1: "첫 번째", 2: "두 번째", 3: "세 번째", 4: "네 번째", 5: "다섯 번째"}
 ORDINAL_WORDS = {  # ref 턴 must["ordinal"] — 앞 목록 n번째를 가리키는 허용 표현
     1: ["첫 번째", "첫번째", "1번째", "맨 위", "맨위", "제일 위", "맨 앞", "첫 줄"],
     2: ["두 번째", "두번째", "2번째"],
     3: ["세 번째", "세번째", "3번째"],
+    4: ["네 번째", "네번째", "4번째"],
+    5: ["다섯 번째", "다섯번째", "5번째"],
 }
 WHEN = (("am",), ("pm",), ("am", "earliest"), ("pm", "earliest"), ("earliest",), ("time",))
 WHEN_SAT = tuple(w for w in WHEN if "pm" not in w)  # 토요일 초안(_booking_slot)
@@ -445,7 +448,7 @@ def _ref_pick(cx: _Cx, rows: list[dict]) -> tuple[int, str, str] | None:
 
 def _booking_slot(cx: _Cx, chart: str, pinned: bool, days: list[date] | None = None):
     """(날, 시술, when) — 정답 초안(booking_end)이 성립하는 것. when의 "time"은 실제 빈 시각 하나로 바꾼다.
-    토요일은 pm을 뽑지 않는다 — 정답 pm(PM_START부터)과 도구 오후(점심 끝부터)가 토요일 13:00에서 어긋난다"""
+    토요일은 pm을 뽑지 않는다 — 오후(PM_START = 점심 끝)가 토요일 마감 뒤라 정답이 서지 않는다"""
     days = days or cx.ahead()
     if not days:
         return None
@@ -2556,6 +2559,8 @@ def _fx_proc_fail(cx: _Cx, forced):
     if not got or not days:
         return None
     first, must, chart, name, who, who_arg = got
+    if "_more" in forced and len(_name_counts(cx)[name]) != 1:  # 5차 갈래만 — 이름 조회 한 명
+        return None
     proc = cx.rng.choice(PROC_UNKNOWN if unknown else PROC_AMBIGUOUS)
     code = "unknown_procedure" if unknown else "ambiguous_procedure"
     d = cx.rng.choice(days)
@@ -3254,6 +3259,1187 @@ FIX2_GEN = {
 }
 
 
+# ── 보강 10단계(FIX10_STAGE, 5차 데이터) ─────────────────────
+# 낱말 겹침 표(튜닝 설계 §5.2) — 한 낱말(미수·주의사항·알레르기, 청구·보험·서류·삭감)이 여러 도구로 갈 수 있으면 칸마다
+# 첫 턴 조회 한 번 뼈대를 둔다: 그날 오는 사람 중 누구 → 준비표, 이 환자 → 환자 조회, 연락 돌릴 사람 → 미예약 환자,
+# 예약 몇 건 → 일정, 무엇을 떼 주나·규정 → 문서 질문, 청구 목록 3종, 이 환자 청구 → 환자 청구. 첫 턴 줄을 그대로
+# 쓰도록 턴 mode(OVERLAP)를 둔다(examples가 보강 5단계부터의 쉬운 첫 턴은 줄로 쓰지 않는다). 꼬리표 FIX10
+FIX10_STAGE = "tool_train_fix13"
+FIX10 = "fix13"
+OVERLAP = "overlap"  # 턴 mode
+OVERLAP_SAY = {
+    "ov_prep": (
+        "{day} 오시는 분들 중에 미수 남은 분 누구야?",
+        "{day} 내원 환자 중에 주의사항이나 알레르기 있는 분 있어?",
+        "{day} 오는 사람 중에 갚을 돈 남은 분 표시해 줘",
+        "{day} 예약 환자 가운데 알레르기 체크해야 할 사람 알려 줘",
+    ),
+    "ov_patient": (
+        "{who} 이 환자 미수 남은 거 있어?",
+        "{who} 환자 알레르기나 주의사항 있나 봐 줘",
+        "{who} 이분 주의할 병력 있는지 확인해 줘",
+    ),
+    "ov_missed": (
+        "미수 남았는데 안 오시는 분들 중에 연락 돌릴 사람 뽑아 줘",
+        "외상 남은 채로 발길 끊긴 분들 전화 돌릴 명단 줘",
+    ),
+    "ov_schedule": (
+        "{day} 예약 몇 건 잡혀 있어?",
+        "{day} 일정에 예약이 총 몇 개야?",
+    ),
+    "ov_doc": (
+        "보험 회사에 낼 치료 확인서 떼 달라는 분은 뭘 드려?",
+        "진료비 세부 내역서 발급할 때 비용 받아?",
+        "보험 청구용으로 엑스레이 사본 달라고 하면 어떻게 해 드려?",
+        "청구 서류를 팩스로 보내 달라는 분은 어떻게 처리해?",
+        "삭감됐다고 환자가 물어보면 설명하는 안내 문구 있어?",
+        "치과 치료 확인서는 누가 써 줘?",
+        "보험사 제출 서류 다시 뽑아 달라는 분 비용 받아?",
+        "진단서랑 소견서 차이 안내하는 기준 있어?",
+        "보험사에 낼 진료비 영수증은 원본으로 드려야 해, 사본도 돼?",
+        "치료 확인서에 치아 번호까지 적어 달라고 하면 써 드려?",
+        "서류 발급 신청은 가족이 대신 와도 받아 줘?",
+        "청구용 서류 떼러 오신 분 신분증 꼭 확인해야 해?",
+        "보험 청구 기간 지났다고 하시는 분께 안내할 내용 있어?",
+        "세부 내역서랑 영수증 둘 다 달라고 하면 비용 따로 받아?",
+    ),
+    "ov_claims": (
+        ("adjusted", "보험 삭감 맞은 청구 목록 보여 줘"),
+        ("adjusted", "청구한 거 중에 조정되거나 불능 난 건 뽑아 줘"),
+        ("appeal_soon", "보험 청구 재심 기한 얼마 안 남은 건 알려 줘"),
+        ("pre_claim_warning", "청구 넣기 전에 상병 경고 걸린 서류 있어?"),
+    ),
+    "ov_claims_patient": (
+        "{who} 환자 보험 청구 내역 보여 줘",
+        "{who} 이분 청구 들어간 거 쭉 띄워 줘",
+    ),
+    # 통화·전화 낱말 — 여러 통화를 가로질러 내용 찾기는 문서 질문(지침 v5), 한 환자의 통화는 그 차트로 find_calls
+    "ov_calls_doc": (
+        "최근 전화로 교정 비용 물어본 분들한테 보통 뭐라고 안내했었어?",
+        "사랑니 뽑고 아프다는 전화 오면 그동안 어떻게 응대했는지 찾아 줘",
+        "미백 가격 묻는 통화 왔을 때 우리가 어떻게 답했었지?",
+        "스케일링 보험 되냐는 전화에 직원들이 어떻게 설명했는지 통화 내용에서 찾아 줘",
+    ),
+    "ov_calls_patient": (
+        "{who} 이 환자 전화 온 기록 보여 줘",
+        "{who} 이분이랑 통화한 내용 있으면 꺼내 줘",
+    ),
+}
+FIX10_SLOTS = {  # (유형, 갈래): 뼈대 수 — 새 갈래는 맨 뒤에(앞 뼈대의 난수가 그대로)
+    ("lookup", "ov_prep"): 12,
+    ("lookup", "ov_patient"): 6,
+    ("lookup", "ov_missed"): 4,
+    ("lookup", "ov_schedule"): 4,
+    ("delegate", "ov_doc"): 14,
+    ("lookup", "ov_claims"): 6,
+    ("lookup", "ov_claims_patient"): 4,
+    # 직원이 등록 이름과 맞지 않는 시술 말을 쓴 예약·빈 시간(보강 5단계 proc_unknown과 같은 생성기) → 끝 — 설계 6-5의
+    # "맞는 이름이 없어 끝" 30턴씩을 채운다(갈래 이름이 달라야 이 단계 꼬리표가 붙는다)
+    ("refuse", "proc_unknown_more"): 8,
+    ("refuse", "proc_unknown_more_look"): 8,
+    # 긴 목록(설계 6-7, dev as-001·as-004 모양) — 앞 답 사람 목록이 LONG_ROWS줄이고 대상이 LONG_FROM번째 줄부터:
+    # 동명이인(2~4명)을 이름으로 예약 → 이름 조회 → 앞 목록 다시 → 초안 / 목록에 (차트 없음)인 사람이 있는데 다른
+    # 사람(한 명)을 이름으로 예약 → 이름 조회 → 초안 / 그 (차트 없음)인 사람을 예약 → 끝 / n번째 분 예약
+    ("booking", "long_homonym"): 20,
+    ("booking", "long_other"): 15,
+    ("refuse", "long_nochart"): 6,
+    ("reference", "long_ref"): 15,
+    # 합치기 B 대비(dev as-008 모양) — 앞 말 "N시 이후"로 빈 시간을 본 뒤 이번 말이 첫 칸이 아닌 "M시로" → 그 시각
+    ("booking", "after_other"): 4,
+    # 직원이 등록 이름에 말을 붙여 부른 시술("레진 치료") — 도구가 unknown_procedure와 등록 이름을 돌려주면 맞는 이름으로
+    # 고쳐 한 번 더(설계 6-5). 턴의 said_proc에 직원 말을 적고 examples가 그 말로 부른 호출(학습 목표 아님)을 앞에 넣는다
+    ("booking", "proc_fix"): 15,
+    ("refuse", "proc_fix_look"): 15,
+    ("delegate", "ov_calls_doc"): 4,
+    ("lookup", "ov_calls_patient"): 4,
+}
+PROC_FIX_TAILS = (" 치료", " 시술", " 진료")  # 등록 이름 뒤에 직원이 흔히 붙이는 말
+LONG_ROWS, LONG_FROM = (
+    (5, 6),
+    3,
+)  # 다 보이는 긴 목록(history.SHOW_ALL 이하)의 줄 수, 대상 줄 위치 하한(1부터)
+
+
+def _long_lists(cx: _Cx):
+    """_week_lists 중 LONG_ROWS줄이고 dev·test 환자가 없는 목록(답 목록이 결과 그대로)"""
+    for first, must, rows in _week_lists(cx):
+        if len(rows) in LONG_ROWS and not any(
+            r.get("chart_no") in cx.taken["patient"] for r in rows
+        ):
+            yield first, must, rows
+
+
+def _fx_long(cx: _Cx, forced):
+    """긴 목록 대비(FIX10_SLOTS long_*) — 대상은 LONG_FROM번째 줄부터, 그 이름은 목록에 한 번만"""
+    names = _name_counts(cx)
+    for first, must, rows in _long_lists(cx):
+        charted = {r.get("name") for r in rows if r.get("chart_no")}
+        once = {
+            n for n in (r.get("name") for r in rows) if sum(r.get("name") == n for r in rows) == 1
+        }
+        late = [(i, r) for i, r in enumerate(rows, 1) if i >= LONG_FROM and r.get("name") in once]
+        bare = [
+            r for r in rows if not r.get("chart_no") and r.get("name") and r["name"] not in charted
+        ]
+        if forced == "long_nochart":
+            pool = [r["name"] for _i, r in late if r in bare]
+            if not pool:
+                continue
+            name = cx.rng.choice(pool)
+            days = cx.ahead()
+            said, words = cx.day(cx.rng.choice(days))
+            proc, win = cx.rng.choice(cx.procs), cx.rng.choice(("", " 오전", " 오후"))
+            text = cx.rng.choice(NO_CHART_SAY).format(
+                who=f"{name} 님", proc=proc, day=said, win=win
+            )
+            cx.tags.add("no_chart")
+            turn = U(text, end=NO_WRITE)
+            return [(first, must), (turn, {"date_words": words, "procedure": proc, "who": name})]
+        ok = [
+            (i, r["chart_no"], r["name"])
+            for i, r in late
+            if r.get("chart_no") and not set(names.get(r["name"], [])) & cx.taken["patient"]
+        ]
+        if forced == "long_homonym":
+            ok = [x for x in ok if 1 < len(names[x[2]]) <= 4]
+        elif forced == "long_other":
+            ok = [x for x in ok if len(names[x[2]]) == 1] if bare else []
+        else:  # long_ref — 4·5번째까지(ORDINAL)
+            ok = [x for x in ok if x[0] in ORDINAL]
+        if not ok:
+            continue
+        n, chart, name = cx.rng.choice(ok)
+        if forced == "long_ref":
+            rest = _booking_turns(cx, chart, None, pinned=False, ref=n)
+            if rest:
+                cx.tags |= {"ref", REF_CALL}
+                rest[-1][0]["mode"] = REF_CALL
+        else:
+            rest = _booking_turns(cx, chart, name, pinned=False)
+        return [(first, must), *rest] if rest else None
+    return None
+
+
+def _fx_proc_fix(cx: _Cx, forced):
+    """직원 말의 시술이 등록 이름 + 덧붙인 말(PROC_FIX_TAILS) — 정답은 등록 이름의 초안(proc_fix)·빈 시간(proc_fix_look)"""
+    got = _who_first(cx, True)
+    if not got or len(_name_counts(cx)[got[3]]) != 1:  # 이름 조회 한 명(동명이인과 겹치지 않게)
+        return None
+    first, must, chart, name, who, who_arg = got
+    slot = _booking_slot(cx, chart, pinned=False)
+    if not slot:
+        return None
+    d, proc, when, said, words = slot
+    word = next(
+        (
+            w
+            for w in (proc + t for t in cx.rng.sample(PROC_FIX_TAILS, len(PROC_FIX_TAILS)))
+            if not proc.endswith(w[len(proc) :].strip())
+            and (err := assistant_tools._procedure(cx.conn, w)[1])
+            and err["error"] == ["unknown_procedure"]
+            and proc in err["names"]
+        ),
+        None,
+    )
+    if not word:
+        return None
+    must2 = {"date_words": words, "procedure": word, "who": name}
+    if forced == "proc_fix_look":
+        win = _window_say(when)
+        text = cx.rng.choice(PROC_LOOK_SAY).format(who=who, proc=word, day=said, win=win)
+        turn = U(text, C("free_slots", date=cx.iso(d), procedure=proc), who=who_arg)
+        cx.tags.add("look_only")
+    else:
+        turn = U(
+            _direct_say(cx.rng, who, said, word, when),
+            D(chart, cx.iso(d), proc, *when),
+            who=who_arg,
+        )
+    turn["said_proc"] = word
+    cx.tags.add("proc_fix")
+    return [(first, must), (turn, must2)]
+
+
+def _fx_after_other(cx: _Cx, forced):
+    """합치기 B 대비 — "N시 이후"로 빈 시간을 본 다음 턴에 첫 칸이 아닌 보인 칸 "M시로"(그 시각으로 초안)"""
+    src = _source(cx, ("unbooked", "calls"))
+    days = [d for d in cx.ahead() if d.weekday() != 5]
+    if not src or not days:
+        return None
+    first, must, rows, _named = src
+    names = _name_counts(
+        cx
+    )  # 이름이 한 명뿐인 사람 — 이름 조회 한 명 → 초안(5명 이상은 폴백 몫이라 학습에서 뺀다)
+    people = [(c, n) for c, n in cx.people(_top(rows)) if len(names[n]) == 1]
+    if not people:
+        return None
+    chart, name = cx.rng.choice(people)
+    for _ in range(12):
+        d, proc, h = cx.rng.choice(days), cx.rng.choice(cx.procs), cx.rng.choice((2, 3, 4))
+        code, _err = assistant_tools._procedure(cx.conn, proc)
+        starts = sorted({s["start"] for s in emr_bridge.free_slots(cx.conn, cx.clinic, d, code)})
+        late = [t for t in starts if t >= f"{h + 12}:00"]
+        shown = (
+            late if len(late) <= 6 else late[:5]
+        )  # 답에 보이는 칸(history.window_rows·SHOW_TOP)
+        if len(shown) < 2:
+            continue
+        pick = cx.rng.choice(shown[1:])
+        try:
+            sc.booking_end(cx.conn, cx.clinic, chart, cx.iso(d), proc, (pick,))
+        except ValueError:
+            continue
+        break
+    else:
+        return None
+    said, words = cx.day(d)
+    look = C("free_slots", date=cx.iso(d), procedure=proc)
+    vals = {"who": f"{name} 님", "day": said, "h": h, "proc": proc}
+    ask = U(cx.rng.choice(AFTER_LOOK_SAY).format(**vals), look, who=name)
+    t = _hm(pick)
+    last = U(
+        cx.rng.choice(
+            AFTER_OTHER_SAY if forced == "after_other_more" else BOOK_AFTER_LOOK_SAY["time"]
+        ).format(t=_ro(t)),
+        D(chart, cx.iso(d), proc, pick),
+    )
+    last["mode"] = "after_other"
+    cx.tags |= {"look_only", "after_other"}
+    must2 = {"date_words": words, "procedure": proc, "who": name, "keep": [f"{h}시 이후"]}
+    return [(first, must), (ask, must2), (last, {"date_words": [], "keep": [t]})]
+
+
+def _fx_overlap(cx: _Cx, forced):
+    """낱말 겹침 표의 첫 턴 조회 한 번(FIX10_SLOTS 갈래마다 도구가 정해져 있다)"""
+    say = OVERLAP_SAY[forced]
+    must: dict = {"date_words": []}
+    if forced in ("ov_prep", "ov_schedule"):
+        days = [d for d in [cx.today, *cx.ahead()[:5]] if not assistant_tools.day_off(cx.conn, d)]
+        if not days:
+            return None
+        d = cx.rng.choice(days)
+        said, words = cx.day(d)
+        text = cx.rng.choice(say).format(day=said)
+        call = (
+            C("prep_rows", date=cx.iso(d))
+            if forced == "ov_prep"
+            else C("query_schedule", date_from=cx.iso(d), date_to=cx.iso(d))
+        )
+        must = {"date_words": words}
+    elif forced == "ov_calls_patient":
+        pool = _patients(
+            cx,
+            "AND EXISTS (SELECT 1 FROM source.ax_calls c WHERE c.patient_id = p.id"
+            " AND date(c.started_at) < :t)",
+        )
+        if not pool:
+            return None
+        chart, _name = cx.rng.choice(pool)
+        text = cx.rng.choice(say).format(who=chart)
+        call = C("find_calls", run=_all_calls(cx), chart_no=chart)
+        must = {"who": chart, "date_words": []}
+    elif forced in ("ov_patient", "ov_claims_patient"):
+        pool = _patients(cx)
+        if not pool:
+            return None
+        chart, _name = cx.rng.choice(pool)
+        text = cx.rng.choice(say).format(who=chart)
+        call = (
+            C("query_patient", chart_no=chart)
+            if forced == "ov_patient"
+            else C("query_claims", chart_no=chart)
+        )
+        must = {"who": chart, "date_words": []}
+    elif forced == "ov_missed":
+        text, call = cx.rng.choice(say), C("missed_patients", chip="balance")
+    elif forced in ("ov_doc", "ov_calls_doc"):
+        text, call = cx.rng.choice(say), sc.ASK
+    else:  # ov_claims
+        kind, text = cx.rng.choice(say)
+        call = C("claim_items", kind=kind)
+    turn = U(text, call)
+    turn["mode"] = OVERLAP
+    return [(turn, must)]
+
+
+FIX10_GEN = {
+    forced: _fx_proc_fix
+    if forced.startswith("proc_fix")
+    else _fx_proc_fail
+    if forced.startswith("proc_")
+    else _fx_long
+    if forced.startswith("long_")
+    else _fx_after_other
+    if forced == "after_other"
+    else _fx_overlap
+    for _type, forced in FIX10_SLOTS
+}
+
+
+# ── 보강 11단계(FIX11_STAGE, 5차 리뷰 반영) ────────────────────
+# dev2 모양 중 train에 없던 것을 실제 데스크 업무 꼴로 일반화(dev2 문장·환자·날짜를 쓰지 않는다 — 격리는 _attempt):
+# - ask_fill: 날짜·시술이 빠진 예약 요청(바로 끝) 다음 턴에 빠진 값을 말해 줌 → 이름 조회 → 초안
+# - next_tool: 앞 턴과 다른 도구의 조회 두 턴(낱말 겹침 문장, "앞 도구 = 이번 도구" 지름길 깨기). 예약 턴은 만들지
+#   않는다(문서 질문·청구·놓친 환자 목록 뒤 이름 예약은 넣지 않는 모양)
+# - name_after: 차트번호로 환자를 본 뒤 다른 환자를 이름으로 조회 / claims_after: 환자 조회 뒤 "이분 청구 내역"
+# - homonym_chart: 이름 조회가 2~4명이라 끝낸 다음 턴에 직원이 차트번호를 말함 → 그 차트로 조회
+# - draft_again: 초안 뒤 같은 환자의 둘째 예약 / far_book: "다다음 주·3주 뒤"·월 없는 "N일" 날짜로 이름 예약
+# 예약 말은 "잡아 줘·넣어 줘·예약해 줘"(직원이 쓰는 말 — "초안" 낱말 쏠림을 줄인다)
+FIX11_STAGE = "tool_train_fix13d"
+FIX11 = "fix13d"
+FIX11_SLOTS = {  # (유형, 갈래): 뼈대 수 — 새 갈래는 맨 뒤에
+    ("booking", "ask_fill"): 30,
+    ("lookup", "next_tool"): 30,
+    ("lookup", "name_after"): 15,
+    ("lookup", "claims_after"): 30,
+    ("lookup", "homonym_chart"): 30,
+    ("booking", "draft_again"): 30,
+    ("booking", "far_book"): 30,
+    # B 대비(앞 말 "N시 이후" → 이번 말 첫 칸 아닌 "M시로")를 보강 10단계 4개와 합쳐 30개로(같은 생성기)
+    ("booking", "after_other_more"): 26,
+    # 차트 조회 뒤 이어지는 모양 — 값 빠진 예약(바로 끝) → 빠진 값, 초안 → 둘째 초안, "이분 … N시 이후로"
+    ("booking", "ask_fill_chart"): 30,
+    ("booking", "again_chart"): 30,
+    ("booking", "after_chart"): 15,
+    # 청구 목록 뒤 그 차트의 청구, 환자 조회 → 청구 → 통화(지시어 셋째 턴), 예약 말이 든 통화 목록 묻기(첫 턴)
+    ("lookup", "claims_list_chart"): 15,
+    ("lookup", "pron_chain"): 15,
+    ("lookup", "calls_book_words"): 15,
+    # 셋째 묶음(fix13f — 남은 dev2 0턴 모양)
+    ("booking", "ask_fill_hae"): 20,
+    ("booking", "pick_hae"): 15,
+    ("lookup", "span_calls"): 15,
+    ("lookup", "sched_people"): 15,
+    ("lookup", "prep_ord_calls"): 15,
+    ("delegate", "doc_swap"): 15,
+    # 통화 목록 → 이름 예약에 날짜 빠짐(바로 끝) → "N일 오후로 하면 돼" / 앞 말 사람을 "아까 그분"으로 / 기간 빈 시간 →
+    # "날짜는 N일 M시로 해 줘"
+    ("booking", "call_ask_fill"): 20,
+    ("booking", "ask_fill_pron"): 15,
+    ("booking", "span_pick"): 15,
+}
+AFTER_OTHER_SAY = ("그럼 {t} 해 줘", "{t} 잡아 줘", "{t} 넣어 줘")  # B 대비 둘째(보강 11단계)
+CALLS_BOOK_SAY = (
+    "{span} 예약 잡아 달라는 전화 온 거 보여 줘",
+    "{span} 예약해 달라고 연락 온 통화 찾아 줘",
+)
+BOOK_SAY = ("잡아 줘", "넣어 줘", "잡아 주세요", "넣어 둬")
+NAME_LOOK_SAY = (
+    "{who} 님 미수 남은 거 있어?",
+    "{who} 님 다음 예약 언제야?",
+    "{who} 님 주의사항 있나 봐 줘",
+)
+CLAIMS_AFTER_SAY = (
+    "이분 청구 내역도 보여 줘",
+    "이 환자 보험 청구 들어간 거 봐 줘",
+    "그분 청구 기록도 띄워 줘",
+)
+CHART_LOOK_SAY = ("{chart} 분이야", "차트번호 {chart} 환자로 봐 줘", "{chart} 그분 정보 보여 줘")
+# {when_ro}·{proc_ro}는 받침에 맞춘 "(으)로"(_ro), {when_irae}는 "(이)래"(_irae)
+FILL_DATE_SAY = ("{day}{t}에 {book}", "{when_ro} {book}", "날짜는 {when_irae}, {book}")
+FILL_PROC_SAY = ("{proc_ro} {book}", "시술은 {proc}, {book}")
+
+
+def _irae(word: str) -> str:
+    """(이)래 — 받침이 있으면 이래, 없으면 래"""
+    last = ord(word[-1]) - 0xAC00
+    return f"{word}{'이래' if 0 <= last < 11172 and last % 28 else '래'}"
+
+
+def _fill_date(cx: _Cx, said: str, t: str) -> str:
+    when = f"{said}{t}"
+    return cx.rng.choice(FILL_DATE_SAY).format(
+        day=said, t=t, when_ro=_ro(when), when_irae=_irae(when), book=cx.rng.choice(BOOK_SAY)
+    )
+
+
+def _fill_proc(cx: _Cx, proc: str) -> str:
+    return cx.rng.choice(FILL_PROC_SAY).format(
+        proc=proc, proc_ro=_ro(proc), book=cx.rng.choice(BOOK_SAY)
+    )
+
+
+AGAIN_SAY = ("{day}{t}에 {proc} 예약도 {book}", "그리고 {day}{t} {proc}도 {book}")
+
+
+def _when_say(when: tuple[str, ...]) -> str:
+    """시각·시간대를 말로(" 10시"·" 오전"·"")"""
+    if when[-1] not in ("am", "pm", "earliest"):
+        return f" {_hm(when[-1])}"
+    return _window_say(when)
+
+
+def _far_days(cx: _Cx) -> list[tuple[date, str, list[str]]]:
+    """(날, 말, 허용 표현) — "다다음 주 X요일"·"3주 뒤 X요일"(기준일 주 월요일 + 14·21일 주), 월 없는 "N일"(3~20일
+    뒤, backend 날짜 표의 "월 없이 N일"과 같은 규칙). 영업일이고 dev·test 날·달이 아닌 것만"""
+    mon = _mon(cx.today)
+    out = []
+    for k, name in ((14, "다다음 주"), (21, "3주 뒤")):
+        for i in range(6):
+            d = mon + timedelta(k + i)
+            out.append((d, f"{name} {WEEKDAYS[i]}요일", [name]))
+    for i in range(3, 21):
+        d = cx.today + timedelta(i)
+        out.append((d, f"{d.day}일", [f"{d.day}일"]))
+    return [
+        x
+        for x in out
+        if assistant_tools.day_off(cx.conn, x[0]) is None
+        and cx.iso(x[0]) not in cx.taken["day"]
+        and cx.iso(x[0])[:7] not in cx.taken["month"]
+    ]
+
+
+def _one_name(cx: _Cx, rows=None) -> tuple[str, str] | None:
+    """이름이 한 명뿐인 환자(차트, 이름) — rows를 주면 그 목록에서"""
+    names = _name_counts(cx)
+    pool = [
+        (c, n)
+        for c, n in (cx.people(rows) if rows is not None else _patients(cx))
+        if len(names[n]) == 1
+    ]
+    return cx.rng.choice(pool) if pool else None
+
+
+def _fx_fix11(cx: _Cx, forced):
+    """보강 11단계 갈래(FIX11_SLOTS)"""
+    book = cx.rng.choice(BOOK_SAY)
+    if forced in ("next_tool", "name_after", "claims_after"):
+        if forced == "next_tool":
+            kinds_ = [k for k in OVERLAP_SAY if k not in ("ov_claims",)] + ["ov_claims"]
+            a, b = cx.rng.sample(kinds_, 2)
+            first, second = _fx_overlap(cx, a), _fx_overlap(cx, b)
+            if not first or not second:
+                return None
+            if first[0][0]["calls"][0].get("tool") == second[0][0]["calls"][0].get("tool"):
+                return None
+            return [first[0], second[0]]
+        got = _fx_overlap(cx, "ov_patient")
+        if not got:
+            return None
+        chart = got[0][0]["calls"][0]["args"]["chart_no"]
+        if forced == "claims_after":
+            turn = U(cx.rng.choice(CLAIMS_AFTER_SAY), C("query_claims", chart_no=chart))
+            turn["mode"] = OVERLAP
+            return [got[0], (turn, {"date_words": []})]
+        other = _one_name(cx)
+        if not other or other[0] == chart:
+            return None
+        text = cx.rng.choice(NAME_LOOK_SAY).format(who=other[1])
+        turn = U(text, C("query_patient", name=other[1]), who=other[1])
+        turn["mode"] = OVERLAP
+        return [got[0], (turn, {"date_words": [], "who": other[1]})]
+    if forced == "homonym_chart":
+        names = _name_counts(cx)
+        pool = [
+            (n, cs)
+            for n, cs in names.items()
+            if 1 < len(cs) <= 4 and not set(cs) & cx.taken["patient"]
+        ]
+        if not pool:
+            return None
+        name, charts = cx.rng.choice(sorted(pool))
+        chart = cx.rng.choice(sorted(charts))
+        first = U(
+            cx.rng.choice(NAME_LOOK_SAY).format(who=name), C("query_patient", name=name), who=name
+        )
+        first["mode"] = OVERLAP
+        turn = U(
+            cx.rng.choice(CHART_LOOK_SAY).format(chart=chart), C("query_patient", chart_no=chart)
+        )
+        turn["mode"] = OVERLAP
+        return [(first, {"date_words": [], "who": name}), (turn, {"date_words": [], "who": chart})]
+    # 예약 갈래 — 이름이 한 명뿐인 환자, 먼 날짜·월 없는 날 표현
+    who = _one_name(cx)
+    days = _far_days(cx)
+    if not who or not days:
+        return None
+    chart, name = who
+    d, said, words = cx.rng.choice(days)
+    slot = _booking_slot(cx, chart, pinned=False, days=[d])
+    if not slot:
+        return None
+    d, proc, when, _said, _words = slot
+    t = _when_say(when)
+    draft = D(chart, cx.iso(d), proc, *when)
+    must = {"date_words": words, "procedure": proc} | ({"keep": [t.strip()]} if t.strip() else {})
+    if forced == "far_book":
+        text = f"{name} 님 {said}{t} {proc} {book}"
+        turn = U(text, C("query_patient", name=name), draft, who=name)
+        turn["mode"] = (
+            NEW_NAME  # 앞 대화에 없는 이름 — 이름 조회 → 그 결과의 차트로 초안(대본 그대로)
+        )
+        return [(turn, must | {"who": name})]
+    if forced == "draft_again":
+        more = [x for x in days if x[0] != d]
+        if not more:
+            return None
+        d2, said2, words2 = cx.rng.choice(more)
+        slot2 = _booking_slot(cx, chart, pinned=False, days=[d2])
+        if not slot2:
+            return None
+        d2, proc2, when2, _s, _w = slot2
+        t2 = _when_say(when2)
+        first = U(
+            f"{name} 님 {said}{t} {proc} {book}", C("query_patient", name=name), draft, who=name
+        )
+        first["mode"] = NEW_NAME
+        text2 = cx.rng.choice(AGAIN_SAY).format(
+            day=said2, t=t2, proc=proc2, book=cx.rng.choice(BOOK_SAY)
+        )
+        # 이번 말에는 이름이 없다 — 앞 직원 말의 이름으로 조회 → 초안(합치기 A, SLOT_BOOK과 같은 대본 그대로)
+        second = U(text2, C("query_patient", name=name), D(chart, cx.iso(d2), proc2, *when2))
+        second["mode"] = SLOT_BOOK
+        must2 = {"date_words": words2, "procedure": proc2}
+        return [(first, must | {"who": name}), (second, must2)]
+    # ask_fill — 첫 턴은 날짜(또는 시술)가 빠져 바로 끝, 다음 턴에 그 값을 말한다
+    if cx.rng.random() < 0.5:
+        ask = U(
+            f"{name} 님 {proc} 예약 {book}", C("query_patient", name=name), end=NO_WRITE, who=name
+        )
+        ask["mode"] = "no_date_first"
+        # 이번 말에는 이름이 없다 — 앞 직원 말의 이름으로 조회 → 초안(합치기 A, SLOT_BOOK 대본 그대로)
+        fill = U(
+            _fill_date(cx, said, t),
+            C("query_patient", name=name),
+            draft,
+        )
+        fill["mode"] = SLOT_BOOK
+        return [
+            (ask, {"date_words": [], "procedure": proc, "who": name}),
+            (fill, {"date_words": words} | ({"keep": [t.strip()]} if t.strip() else {})),
+        ]
+    ask = U(
+        f"{name} 님 {said}{t} 예약 {book}", C("query_patient", name=name), end=NO_WRITE, who=name
+    )
+    ask["mode"] = "no_proc_first"
+    fill = U(
+        _fill_proc(cx, proc),
+        C("query_patient", name=name),
+        draft,
+    )
+    fill["mode"] = SLOT_BOOK
+    return [
+        (ask, {"date_words": words, "who": name}),
+        (fill, {"date_words": [], "procedure": proc}),
+    ]
+
+
+def _fx_fix11_more(cx: _Cx, forced):
+    """보강 11단계 갈래 둘째 묶음(차트 조회·청구 목록 뒤 이어지는 모양, 예약 말이 든 통화 목록 묻기)"""
+    book = cx.rng.choice(BOOK_SAY)
+    if forced == "calls_book_words":
+        got = _src_calls(cx)
+        if not got:
+            return None
+        first, must = got[0], got[1]
+        turn = U(cx.rng.choice(CALLS_BOOK_SAY).format(span=must["date_words"][0]), *first["calls"])
+        turn["mode"] = OVERLAP
+        return [(turn, must)]
+    if forced == "claims_list_chart":
+        lst = _fx_overlap(cx, "ov_claims")
+        if not lst:
+            return None
+        kind = lst[0][0]["calls"][0]["args"]["kind"]
+        items = cx.run("claim_items", kind=kind).get("items") or []
+        charts = sorted({i["chart_no"] for i in items if i.get("chart_no")} - cx.taken["patient"])
+        if not charts:
+            return None
+        chart = cx.rng.choice(charts)
+        turn = U(f"{chart} 환자 청구 내역도 보여 줘", C("query_claims", chart_no=chart))
+        turn["mode"] = OVERLAP
+        return [lst[0], (turn, {"date_words": [], "who": chart})]
+    got = _fx_overlap(cx, "ov_patient")
+    if not got:
+        return None
+    chart = got[0][0]["calls"][0]["args"]["chart_no"]
+    if forced == "pron_chain":
+        t2 = U(cx.rng.choice(CLAIMS_AFTER_SAY), C("query_claims", chart_no=chart))
+        t3 = U("이분 통화 기록도 있어?", C("find_calls", run=_all_calls(cx), chart_no=chart))
+        t2["mode"] = t3["mode"] = OVERLAP
+        return [got[0], (t2, {"date_words": []}), (t3, {"date_words": []})]
+    days = _far_days(cx) + [(d, *cx.day(d)) for d in cx.ahead()]
+    if not days:
+        return None
+    d, said, words = cx.rng.choice(days)
+    slot = _booking_slot(cx, chart, pinned=False, days=[d])
+    if not slot:
+        return None
+    d, proc, when, _s, _w = slot
+    t = _when_say(when)
+    keep = {"keep": [t.strip()]} if t.strip() else {}
+    draft = D(chart, cx.iso(d), proc, *when)
+    if forced == "after_chart":
+        code, _err = assistant_tools._procedure(cx.conn, proc)
+        starts = sorted({x["start"] for x in emr_bridge.free_slots(cx.conn, cx.clinic, d, code)})
+        h = cx.rng.choice((2, 3, 4))
+        late = [x for x in starts if x >= f"{h + 12}:00"]
+        if not late or late[0] == starts[0] or d.weekday() == 5:
+            return None
+        try:
+            sc.booking_end(cx.conn, cx.clinic, chart, cx.iso(d), proc, (late[0],))
+        except ValueError:
+            return None
+        look = C("free_slots", date=cx.iso(d), procedure=proc)
+        turn = U(
+            f"이분 {proc} {said} {h}시 이후로 {book}", look, D(chart, cx.iso(d), proc, late[0])
+        )
+        turn["mode"] = "after_chart"
+        return [got[0], (turn, {"date_words": words, "procedure": proc, "keep": [f"{h}시 이후"]})]
+    if forced == "again_chart":
+        more = [x for x in days if x[0] != d]
+        if not more:
+            return None
+        d2, said2, words2 = cx.rng.choice(more)
+        slot2 = _booking_slot(cx, chart, pinned=False, days=[d2])
+        if not slot2:
+            return None
+        d2, proc2, when2, _s, _w = slot2
+        t2 = _when_say(when2)
+        second = U(f"이분 {said}{t} {proc} {book}", draft)
+        text3 = cx.rng.choice(AGAIN_SAY).format(
+            day=said2, t=t2, proc=proc2, book=cx.rng.choice(BOOK_SAY)
+        )
+        third = U(text3, D(chart, cx.iso(d2), proc2, *when2))
+        return [
+            got[0],
+            (second, {"date_words": words, "procedure": proc} | keep),
+            (third, {"date_words": words2, "procedure": proc2}),
+        ]
+    # ask_fill_chart — "이분 … 예약"에 시술이 빠져 바로 끝 → 다음 턴 시술
+    ask = U(f"이분 {said}{t} 예약 {book}", end=NO_WRITE)
+    ask["mode"] = "no_proc"
+    fill = U(_fill_proc(cx, proc), draft)
+    return [
+        got[0],
+        (ask, {"date_words": words} | keep),
+        (fill, {"date_words": [], "procedure": proc}),
+    ]
+
+
+# 보강 11단계 셋째 묶음(5차 리뷰 뒤 dev2 0턴 모양 — fix13f): 예약을 "해 줘·하면 돼"로 시키는 말, 기간을 말한 통화
+# 목록 묻기, 일정 건수 뒤 "그분들", 준비표 n번째 조회 뒤 "이분 통화", 문서 질문 안의 바꾸기·교체 낱말
+HAE_SAY = ("{when_ro} 해 줘", "{when_ro} 하면 돼", "{when_ro} 해 주세요")
+PICK_HAE_SAY = ("그럼 {t} 해 줘", "{t} 하면 돼")
+SPAN_CALLS_SAY = (
+    "{span} 사이 예약 잡아 달라는 전화 온 거 보여 줘",
+    "{span} 사이에 예약해 달라고 연락 온 통화 찾아 줘",
+)
+SCHED_PEOPLE_SAY = ("그분들 이름이랑 시간 좀 알려 줘", "그 사람들 누군지 시간이랑 보여 줘")
+DOC_SWAP_SAY = (
+    "석션 팁은 하루에 몇 번 바꿔?",
+    "핸드피스 오일은 언제 교체해?",
+    "소독 용액은 며칠마다 갈아?",
+    "글러브 박스는 비면 누가 채워 둬?",
+    "체어 커버는 환자마다 바꿔야 해?",
+    "멸균 파우치 날짜 지나면 다시 싸?",
+)
+DOC_FIRST_SAY = (
+    "진료실 소독은 몇 시에 해?",
+    "기구 멸균기는 하루에 몇 번 돌려?",
+    "의료폐기물 박스는 어디에 둬?",
+)
+PREP_ORD_SAY = ("{n} 분 잔액 얼마야?", "{n} 분 주의사항 있어?")
+PREP_FIRST_SAY = ("{day} 진료 준비표 좀 볼게", "{day} 준비표 띄워 줘")
+PRON_FILL_SAY = ("{when_ro} 해 줘. 아까 말한 그분이야", "{when_ro} 하면 돼, 아까 그 환자분")
+SPAN_LOOK_SAY = "{who} 님 {span} 중에 {proc} 빈 시간 봐 줘"
+SPAN_PICK_SAY = ("{day}{t}로 하면 돼, 그날 오신대", "그중에 {day}{t}로 해 주세요")
+
+
+def _fx_fix11_third(cx: _Cx, forced):
+    """보강 11단계 셋째 묶음 갈래(FIX11_SLOTS)"""
+    book = cx.rng.choice(BOOK_SAY)
+    if forced == "span_calls":
+        mon = _mon(cx.today)
+        k = cx.rng.choice((1, 2, 3, 4))
+        a = mon - timedelta(7 * k)
+        b = a + timedelta(6)
+        args = {"date_from": cx.iso(a), "date_to": cx.iso(b), "wants_appt": True}
+        if not cx.people(cx.run("find_calls", **args).get("calls") or []):
+            return None
+        span = f"{_md(a)}부터 {b.day if a.month == b.month else _md(b)}{'일' if a.month == b.month else ''}"
+        turn = U(cx.rng.choice(SPAN_CALLS_SAY).format(span=span), C("find_calls", **args))
+        turn["mode"] = OVERLAP
+        return [(turn, {"date_words": [_md(a)]})]
+    if forced == "doc_swap":
+        first = U(cx.rng.choice(DOC_FIRST_SAY), sc.ASK)
+        second = U(cx.rng.choice(DOC_SWAP_SAY), sc.ASK)
+        first["mode"] = second["mode"] = OVERLAP
+        return [(first, {"date_words": []}), (second, {"date_words": []})]
+    if forced in ("sched_people", "prep_ord_calls"):
+        days = [d for d in [cx.today, *cx.ahead()[:5]] if not assistant_tools.day_off(cx.conn, d)]
+        if not days:
+            return None
+        d = cx.rng.choice(days)
+        said, words = cx.day(d)
+        if forced == "sched_people":
+            span = {"date_from": cx.iso(d), "date_to": cx.iso(d)}
+            if not cx.run("query_schedule", **span)["count"]:
+                return None
+            first = U(f"{said} 예약 몇 건이야?", C("query_schedule", **span))
+            second = U(cx.rng.choice(SCHED_PEOPLE_SAY), C("prep_rows", date=cx.iso(d)))
+            first["mode"] = second["mode"] = OVERLAP
+            return [(first, {"date_words": words}), (second, {"date_words": []})]
+        rows = cx.run("prep_rows", date=cx.iso(d)).get("rows") or []
+        shown = rows if len(rows) <= 6 else rows[:5]
+        if any(r.get("chart_no") in cx.taken["patient"] for r in shown):
+            return None
+        pos = [n for n, r in enumerate(shown, 1) if n in ORDINAL and r.get("chart_no")]
+        if not pos:
+            return None
+        n = cx.rng.choice(pos)
+        chart = shown[n - 1]["chart_no"]
+        first = U(cx.rng.choice(PREP_FIRST_SAY).format(day=said), C("prep_rows", date=cx.iso(d)))
+        second = U(
+            cx.rng.choice(PREP_ORD_SAY).format(n=ORDINAL[n]),
+            C("query_patient", chart_no=chart),
+            ref=n,
+        )
+        third = U("이분 통화 기록 있어?", C("find_calls", run=_all_calls(cx), chart_no=chart))
+        first["mode"] = third["mode"] = OVERLAP
+        return [
+            (first, {"date_words": words}),
+            (second, {"date_words": [], "ordinal": ORDINAL_WORDS[n]}),
+            (third, {"date_words": []}),
+        ]
+    if forced == "call_ask_fill":
+        names = _name_counts(cx)
+        got = next(
+            (
+                (first, must, pool)
+                for first, must, rows in _week_lists(cx)
+                if (pool := [(c, n) for c, n in cx.people(_top(rows)) if len(names[n]) == 1])
+            ),
+            None,
+        )
+        if not got:
+            return None
+        first, must, pool = got
+        chart, name = cx.rng.choice(pool)
+        days = _far_days(cx) + [(d, *cx.day(d)) for d in cx.ahead()]
+        d, said, words = cx.rng.choice(days)
+        slot = _booking_slot(cx, chart, pinned=False, days=[d])
+        if not slot:
+            return None
+        d, proc, when, _s, _w = slot
+        t = _when_say(when)
+        ask = U(f"{name} 님 {proc} 예약 하나 {book}", end=NO_WRITE)
+        ask["mode"] = "no_date"
+        says = PRON_FILL_SAY if forced == "ask_fill_pron" else HAE_SAY
+        text = cx.rng.choice(says).format(when_ro=_ro(f"{said}{t}"))
+        fill = U(text, C("query_patient", name=name), D(chart, cx.iso(d), proc, *when))
+        fill["mode"] = SLOT_BOOK
+        keep = {"keep": [t.strip()]} if t.strip() else {}
+        return [
+            (first, must),
+            (ask, {"date_words": [], "procedure": proc, "who": name}),
+            (fill, {"date_words": words} | keep),
+        ]
+    if forced == "span_pick":
+        who = _one_name(cx)
+        if not who:
+            return None
+        chart, name = who
+        a = _mon(cx.today) + timedelta(14)
+        b = a + timedelta(5)
+        days = [x[0] for x in _far_days(cx) if a <= x[0] <= b]
+        if not days:
+            return None
+        slot = _booking_slot(cx, chart, pinned=False, days=[cx.rng.choice(days)])
+        if not slot:
+            return None
+        d, proc, when, _s, _w = slot
+        t = _when_say(when)
+        look = U(
+            SPAN_LOOK_SAY.format(who=name, span="다다음 주", proc=proc),
+            C("free_slots", date=cx.iso(a), date_to=cx.iso(b), procedure=proc),
+        )
+        look["mode"] = (
+            OVERLAP  # 이름으로 묻는 기간 빈 시간 — 이름 조회 없이 free_slots(첫 턴 줄을 쓴다)
+        )
+        day_say = f"{d.day}일 {WEEKDAYS[d.weekday()]}요일"
+        pick = U(
+            cx.rng.choice(SPAN_PICK_SAY).format(day=day_say, t=t),
+            C("query_patient", name=name),
+            D(chart, cx.iso(d), proc, *when),
+        )
+        pick["mode"] = SLOT_BOOK
+        return [
+            (look, {"date_words": ["다다음 주"], "procedure": proc, "who": name}),
+            (pick, {"date_words": [f"{d.day}일"]}),
+        ]
+    days = _far_days(cx) + [(d, *cx.day(d)) for d in cx.ahead()]
+    if forced == "pick_hae":  # 차트 조회로 시작한다(이 환자가 앞 결과에 보이게)
+        got = _fx_overlap(cx, "ov_patient")
+        if not got or not days:
+            return None
+        chart = got[0][0]["calls"][0]["args"]["chart_no"]
+        name = None
+    else:
+        who = _one_name(cx)
+        if not who or not days:
+            return None
+        chart, name = who
+    d, said, words = cx.rng.choice(days)
+    slot = _booking_slot(cx, chart, pinned=False, days=[d])
+    if not slot:
+        return None
+    d, proc, when, _s, _w = slot
+    t = _when_say(when)
+    draft = D(chart, cx.iso(d), proc, *when)
+    if forced in ("ask_fill_hae", "ask_fill_pron"):
+        # 첫 턴 날짜 빠진 예약 → 바로 끝 → "N일 오후로 해 줘·하면 돼"(앞 말의 이름으로 조회 → 초안)
+        ask = U(
+            f"{name} 님 {proc} 예약 {book}", C("query_patient", name=name), end=NO_WRITE, who=name
+        )
+        ask["mode"] = "no_date_first"
+        says = PRON_FILL_SAY if forced == "ask_fill_pron" else HAE_SAY
+        text = cx.rng.choice(says).format(when_ro=_ro(f"{said}{t}"))
+        fill = U(text, C("query_patient", name=name), draft)
+        fill["mode"] = SLOT_BOOK
+        keep = {"keep": [t.strip()]} if t.strip() else {}
+        return [
+            (ask, {"date_words": [], "procedure": proc, "who": name}),
+            (fill, {"date_words": words} | keep),
+        ]
+    # pick_hae — 차트 조회 → 그날 N시 이후 빈 시간 → "그럼 M시로 해 줘"(첫 칸이 아닌 보인 칸)
+    if d.weekday() == 5:
+        return None
+    code, _err = assistant_tools._procedure(cx.conn, proc)
+    starts = sorted({x["start"] for x in emr_bridge.free_slots(cx.conn, cx.clinic, d, code)})
+    h = cx.rng.choice((2, 3, 4))
+    late = [x for x in starts if x >= f"{h + 12}:00"]
+    shown = late if len(late) <= 6 else late[:5]
+    if len(shown) < 2:
+        return None
+    pick = cx.rng.choice(shown[1:])
+    try:
+        sc.booking_end(cx.conn, cx.clinic, chart, cx.iso(d), proc, (pick,))
+    except ValueError:
+        return None
+    look = U(
+        f"이분 {said} {h}시 이후 {proc} 빈 시간 봐 줘",
+        C("free_slots", date=cx.iso(d), procedure=proc),
+    )
+    last = U(cx.rng.choice(PICK_HAE_SAY).format(t=_ro(_hm(pick))), D(chart, cx.iso(d), proc, pick))
+    last["mode"] = "after_other"
+    cx.tags |= {"look_only", "after_other"}
+    return [
+        got[0],
+        (look, {"date_words": words, "procedure": proc, "keep": [f"{h}시 이후"]}),
+        (last, {"date_words": [], "keep": [_hm(pick)]}),
+    ]
+
+
+FIX11_MORE = (
+    "ask_fill_chart",
+    "again_chart",
+    "after_chart",
+    "claims_list_chart",
+    "pron_chain",
+    "calls_book_words",
+)
+FIX11_THIRD = (
+    "ask_fill_hae",
+    "pick_hae",
+    "span_calls",
+    "sched_people",
+    "prep_ord_calls",
+    "doc_swap",
+    "call_ask_fill",
+    "ask_fill_pron",
+    "span_pick",
+)
+FIX11_GEN = {
+    forced: _fx_after_other
+    if forced == "after_other_more"
+    else _fx_fix11_more
+    if forced in FIX11_MORE
+    else _fx_fix11_third
+    if forced in FIX11_THIRD
+    else _fx_fix11
+    for _type, forced in FIX11_SLOTS
+}
+
+
+# ── 보강 12단계(FIX12_STAGE, fix13h) ─────────────────────────
+# dev·dev2에서 train 줄이 15줄 아래인 단순하고 흔한 모양 다섯(복잡한 겹친 모양은 넣지 않는다). 씨앗에서 미리 맞춘다 —
+# 직원 말에 "초안" 없음, 예약 말은 asks_draft(examples)가 읽는 말을 keep으로 남김, 조회만 턴에 예약 말 없음:
+# - refuse_plain: 차트번호로 환자 조회 뒤 지시어 없이 쓰기를 시킴("다음 예약 취소해 줘") → 바로 끝
+# - name_pick: 차트번호로 환자 조회 뒤 그 환자를 이름으로 불러 "N시 이후" 빈 시간 → 보인 칸 중 하나 "M시로 해 줘" → 초안
+#   (dev2 as-154·158~160 — 이름으로 부른 사람이 앞 조회 환자)
+# - calls_alias: 예약 원한 통화 목록 뒤 이름 + 별칭 시술 말("치석 제거"·"검진")로 예약 → 초안(시술은 말한 그대로 —
+#   도구가 별칭을 받는다. 정답 인자에 시술을 넣지 않는다 D loose)
+# - book_word_look: 첫 턴 날짜 없이 예약 낱말("올려야"·"잡아 놓고")이 든 목록 조회(청구 점검·놓친 환자) — 예약이 아니다
+# - pick_hae2: pick_hae(보강 11단계)와 같은 모양인데 마지막 말의 예약 말을 keep으로 — pick_hae는 말투가 "4시로
+#   부탁해요"처럼 예약 말을 잃어 15개 중 8개가 통째로 걸러졌다(examples "초안 턴에 예약 말 없음")
+FIX12_STAGE = "tool_train_fix13h"
+FIX12 = "fix13h"
+FIX12_SLOTS = {  # (유형, 갈래): 뼈대 수 — 새 갈래는 맨 뒤에
+    ("refuse", "refuse_plain"): 15,
+    ("booking", "name_pick"): 15,
+    ("booking", "calls_alias"): 15,
+    ("lookup", "book_word_look"): 15,
+    ("booking", "pick_hae2"): 15,
+}
+REFUSE_PLAIN_SAY = (  # 지시어·이름 없이 — 쓰기 낱말(kinds.REFUSE_WORDS)이 든다
+    "다음 예약 취소 처리해 줘",
+    "잡혀 있는 예약 오전으로 옮겨 놔",
+    "다음 내원 날짜 하루 미뤄 줘",
+    "예약 안내 문자 하나 보내 줘",
+    "남은 진료비 수납 완료로 바꿔 줘",
+    "연락처 새 번호로 고쳐 줘",
+    "잡힌 예약 삭제하고 그 시간 비워 둬",
+    "내원 확인 카톡 발송해 줘",
+)
+NAME_LOOK_AFTER_SAY = (
+    "{who} 님 {day} {h}시 이후 {proc} 빈 시간 봐 줘",
+    "{who} 님 {proc}, {day} {h}시 이후로 비는 시간 있어?",
+    "{day} {h}시 이후에 {who} 님 {proc} 빈 자리 있나 봐 줘",
+)
+PICK_SAY2 = (
+    "그럼 {t} 해 줘",
+    "{t} 하면 돼",
+    "{t} 해 주세요",
+)  # {t} "4시로" — 예약 말은 keep(examples BOOK_MORE)
+# 별칭 시술 말(emr_procedures aliases) 중 등록 이름·학습 시술 말(audit.proc_words)이 들지 않고 한 시술로만 풀리는 것
+ALIAS_SAY = {
+    "스케일링": "치석 제거",
+    "구강검진": "검진",
+    "불소도포": "불소",
+    "실란트": "홈 메우기",
+    "신경치료": "신경 치료",
+    "미백": "화이트닝",
+    "잇몸치료": "잇몸 치료",
+    "브릿지": "브리지",
+}
+ALIAS_BOOK_SAY = (
+    "{who} 님은 {day}{t} {alias_ro} {book}",
+    "{who} 님 {day}{t}에 {alias} {book}",
+    "{alias} 받으실 {who} 님, {day}{t}로 {book}",
+)
+BOOK_WORD_LOOK = (  # (도구, 인자, 문장, keep 예약 낱말) — 날짜 말 없음. plan이 서로 달라야 뼈대가 된다(같은 plan 버림)
+    (
+        "claim_items",
+        {"kind": "appeal_soon"},
+        "이의신청 올려야 할 청구 중에 기한 얼마 안 남은 거 있어?",
+        "올려야",
+    ),
+    ("claim_items", {"kind": "appeal_soon"}, "재청구 넣어야 할 거 기한 순으로 알려 줘", "넣어야"),
+    ("claim_items", {"kind": "adjusted"}, "삭감 맞아서 다시 넣어야 하는 청구 보여 줘", "넣어야"),
+    ("claim_items", {"kind": "adjusted"}, "조정 나서 청구 새로 올려야 할 건 뭐야?", "올려야"),
+    (
+        "claim_items",
+        {"kind": "pre_claim_warning"},
+        "청구 올려야 하는데 상병 경고 붙은 서류 있어?",
+        "올려야",
+    ),
+    (
+        "claim_items",
+        {"kind": "pre_claim_warning"},
+        "심사 넣어야 하는데 경고 걸린 청구 있나 봐 줘",
+        "넣어야",
+    ),
+    ("missed_patients", {"chip": "open_plan"}, "치료 계획 잡아 놓고 발길 끊긴 분 명단 줘", "잡아"),
+    ("missed_patients", {"chip": "noshow"}, "예약 잡아 놓고 안 나타난 분들 뽑아 줘", "잡아"),
+    ("missed_patients", {"chip": "recall"}, "정기 검진 다시 잡아 드려야 할 분들 보여 줘", "잡아"),
+    (
+        "missed_patients",
+        {"chip": "scaling_unused"},
+        "올해 스케일링 아직 안 잡아 드린 분 누구야?",
+        "잡아",
+    ),
+    (
+        "missed_patients",
+        {"chip": "balance"},
+        "미수 남았는데 다음 예약도 안 잡아 둔 분들 알려 줘",
+        "잡아",
+    ),
+    (
+        "missed_patients",
+        {"chip": "other_clinic"},
+        "다른 치과로 간 것 같아서 연락 넣어 볼 분 명단 줘",
+        "넣어",
+    ),
+    (
+        "missed_patients",
+        {"chip": "recall", "limit": 5},
+        "리콜 예약 다시 걸어 드릴 분 다섯 명만 뽑아 줘",
+        "걸어",
+    ),
+    (
+        "missed_patients",
+        {"chip": "noshow", "limit": 3},
+        "예약 다시 잡아야 하는 부도 환자 세 명만 보여 줘",
+        "잡아",
+    ),
+    (
+        "missed_patients",
+        {"chip": "open_plan", "limit": 5},
+        "치료 계획만 올려 두고 안 오시는 분 다섯 명 추려 줘",
+        "올려",
+    ),
+)
+
+
+def _alias_when(cx: _Cx, chart: str, days: list, procs: list[str]):
+    """별칭 예약의 (날, 시술, 시간대) — 정답이 서는 것을 12번까지 뽑는다, 없으면 None"""
+    for _ in range(12):
+        d, proc = cx.rng.choice(days), cx.rng.choice(procs)
+        when = cx.rng.choice(
+            [w for w in WHEN_SAT if w != ("time",)]
+            if d.weekday() == 5
+            else [w for w in WHEN if w != ("time",)]
+        )
+        try:
+            sc.booking_end(cx.conn, cx.clinic, chart, cx.iso(d), proc, when)
+        except ValueError:
+            continue
+        return d, proc, when
+    return None
+
+
+def _calls_alias(cx: _Cx, procs: list[str]):
+    """calls_alias — 예약 원한 통화 목록 → 이름 + 별칭 시술 말 예약 → 초안(procs = 고를 등록 이름)"""
+    got = _src_calls(cx)
+    if not got:
+        return None
+    first, must, rows, _ = got
+    names = _name_counts(cx)
+    pool = [(c, n) for c, n in cx.people(rows) if len(names[n]) == 1]
+    days = cx.ahead()
+    if not pool or not days or not procs:
+        return None
+    chart, name = cx.rng.choice(pool)
+    if not (picked := _alias_when(cx, chart, days, procs)):
+        return None
+    d, proc, when = picked
+    said, words = cx.day(d)
+    alias, t = ALIAS_SAY[proc], _window_say(when)
+    text = cx.rng.choice(ALIAS_BOOK_SAY).format(
+        who=name, day=said, t=t, alias=alias, alias_ro=_ro(alias), book=cx.rng.choice(BOOK_SAY)
+    )
+    book = U(text, D(chart, cx.iso(d), alias, *when, loose=True), who=name)
+    keep = {"keep": [t.strip()]} if t.strip() else {}
+    return [
+        (first, must),
+        (book, {"date_words": words, "procedure": alias, "who": name} | keep),
+    ]
+
+
+def _fx_fix12(cx: _Cx, forced):
+    """보강 12단계 갈래(FIX12_SLOTS)"""
+    if forced == "book_word_look":
+        tool, args, text, word = cx.rng.choice(BOOK_WORD_LOOK)
+        turn = U(text, C(tool, **args))
+        turn["mode"] = OVERLAP  # 첫 턴 줄을 쓴다
+        return [(turn, {"date_words": [], "keep": [word]})]
+    if forced == "refuse_plain":
+        src = _src_patient(cx)
+        if not src:
+            return None
+        cx.tags.add("write_refuse")
+        text = cx.rng.choice(REFUSE_PLAIN_SAY)
+        return [src[:2], (U(text, end=NO_WRITE), {"date_words": []})]
+    if forced == "calls_alias":
+        return _calls_alias(cx, [p for p in ALIAS_SAY if p in cx.procs])
+    # name_pick · pick_hae2 — 차트 조회 → 그날 N시 이후 빈 시간 → 보인 칸 중 첫 칸 아닌 시각 "M시로 해 줘"
+    got = _fx_overlap(cx, "ov_patient")
+    days = _far_days(cx) + [(d, *cx.day(d)) for d in cx.ahead()]
+    if not got or not days:
+        return None
+    chart = got[0][0]["calls"][0]["args"]["chart_no"]
+    name = None
+    if forced == "name_pick":
+        names = _name_counts(cx)
+        name = next((n for c, n in _patients(cx) if c == chart), None)
+        if not name or len(names[name]) != 1:
+            return None
+    d, said, words = cx.rng.choice(days)
+    slot = _booking_slot(cx, chart, pinned=False, days=[d])
+    if not slot or slot[0].weekday() == 5:
+        return None
+    d, proc, _when, _s, _w = slot
+    code, _err = assistant_tools._procedure(cx.conn, proc)
+    starts = sorted({x["start"] for x in emr_bridge.free_slots(cx.conn, cx.clinic, d, code)})
+    h = cx.rng.choice((2, 3, 4))
+    late = [x for x in starts if x >= f"{h + 12}:00"]
+    shown = late if len(late) <= 6 else late[:5]
+    if len(shown) < 2:
+        return None
+    pick = cx.rng.choice(shown[1:])
+    try:
+        sc.booking_end(cx.conn, cx.clinic, chart, cx.iso(d), proc, (pick,))
+    except ValueError:
+        return None
+    if name:
+        text = cx.rng.choice(NAME_LOOK_AFTER_SAY).format(who=name, day=said, h=h, proc=proc)
+        must = {"date_words": words, "procedure": proc, "who": name, "keep": [f"{h}시 이후"]}
+    else:
+        text = f"이분 {said} {h}시 이후 {proc} 빈 시간 봐 줘"
+        must = {"date_words": words, "procedure": proc, "keep": [f"{h}시 이후"]}
+    look = U(text, C("free_slots", date=cx.iso(d), procedure=proc))
+    said_pick = cx.rng.choice(PICK_SAY2).format(t=_ro(_hm(pick)))
+    last = U(said_pick, D(chart, cx.iso(d), proc, pick))
+    last["mode"] = "after_other"
+    cx.tags |= {"look_only", "after_other"}
+    # 예약 말("4시로 해 줘")이 말투에서 빠지지 않게 그 말째 keep
+    return [
+        got[0],
+        (look, must),
+        (last, {"date_words": [], "keep": [said_pick.removeprefix("그럼 ")]}),
+    ]
+
+
+FIX12_GEN = {forced: _fx_fix12 for _type, forced in FIX12_SLOTS}
+
+
+# ── 보강 13단계(FIX13_STAGE, fix13i) ─────────────────────────
+# 별칭 시술 말(ALIAS_SAY)이 보강 12단계에서 몇 낱말에 쏠리고 이름으로 부른 모양에만 있었다:
+# - calls_alias:<등록 이름>: calls_alias와 같은 모양에 별칭을 정해 둠 — 12단계에 없던 치석 제거·홈 메우기·불소
+# - chart_alias:<등록 이름>: 차트번호 조회 뒤 "이 환자분/이분 + 별칭 + 예약" → 초안(시술은 말한 그대로, D loose —
+#   dev2 as-168:1 모양). 시술 없는 "이분 예약 잡아 줘"(바로 끝)와는 별칭 낱말로 갈린다
+FIX13_STAGE = "tool_train_fix13i"
+FIX13 = "fix13i"
+FIX13_SLOTS = {  # (유형, 갈래): 뼈대 수 — 새 갈래는 맨 뒤에
+    **{("booking", f"calls_alias:{p}"): 2 for p in ("스케일링", "실란트", "불소도포")},
+    **{("booking", f"chart_alias:{p}"): 1 for p in ALIAS_SAY},
+}
+CHART_ALIAS_SAY = (
+    "이 환자분 {day}{t} {alias} 예약 {book}",
+    "이분 {day}{t} {alias_ro} {book}",
+    "이 환자분 {alias} {day}{t}에 {book}",
+    "이분 {alias} 예약 {day}{t}에 {book}",
+)
+
+
+def _fx_fix13(cx: _Cx, forced):
+    """보강 13단계 갈래(FIX13_SLOTS) — 갈래 이름 뒤에 등록 이름"""
+    kind, proc = forced.split(":")
+    if proc not in cx.procs:
+        return None
+    if kind == "calls_alias":
+        return _calls_alias(cx, [proc])
+    got = _fx_overlap(cx, "ov_patient")
+    days = cx.ahead()
+    if not got or not days:
+        return None
+    chart = got[0][0]["calls"][0]["args"]["chart_no"]
+    if not (picked := _alias_when(cx, chart, days, [proc])):
+        return None
+    d, proc, when = picked
+    said, words = cx.day(d)
+    alias, t = ALIAS_SAY[proc], _window_say(when)
+    text = cx.rng.choice(CHART_ALIAS_SAY).format(
+        day=said, t=t, alias=alias, alias_ro=_ro(alias), book=cx.rng.choice(BOOK_SAY)
+    )
+    book = U(text, D(chart, cx.iso(d), alias, *when, loose=True))
+    keep = {"keep": [t.strip()]} if t.strip() else {}
+    return [got[0], (book, {"date_words": words, "procedure": alias} | keep)]
+
+
+FIX13_GEN = {forced: _fx_fix13 for _type, forced in FIX13_SLOTS}
+
 FIX_GENS = (
     (FIX2, FIX2_GEN),
     (FIX3, FIX3_GEN),
@@ -3263,6 +4449,10 @@ FIX_GENS = (
     (FIX7, FIX7_GEN),
     (FIX8, FIX8_GEN),
     (FIX9, FIX9_GEN),
+    (FIX10, FIX10_GEN),
+    (FIX11, FIX11_GEN),
+    (FIX12, FIX12_GEN),
+    (FIX13, FIX13_GEN),
 )
 # 보강 2단계부터의 단계 표 — (난수 단계 이름, 꼬리표, 자리 표). 순서가 뼈대 id 순서다(새 단계는 맨 뒤에)
 FIX_STAGES = (
@@ -3274,6 +4464,10 @@ FIX_STAGES = (
     (FIX7_STAGE, FIX7, FIX7_SLOTS),
     (FIX8_STAGE, FIX8, FIX8_SLOTS),
     (FIX9_STAGE, FIX9, FIX9_SLOTS),
+    (FIX10_STAGE, FIX10, FIX10_SLOTS),
+    (FIX11_STAGE, FIX11, FIX11_SLOTS),
+    (FIX12_STAGE, FIX12, FIX12_SLOTS),
+    (FIX13_STAGE, FIX13, FIX13_SLOTS),
 )
 FIX_TAGS = frozenset(
     tag for _stage, tag, _slots in FIX_STAGES
@@ -3552,22 +4746,49 @@ def extra(
     return out
 
 
+def _build_one(conn, clinic: Clinic, s: dict) -> dict | str:
+    """뼈대 하나의 정답 계산 → train 시나리오, 정답이 성립하지 않으면(ValueError) 그 오류 글(id: 이유)"""
+    day = replace(clinic, today=date.fromisoformat(s["today"]))
+    try:
+        ok = NAME_OK if FIX_TAGS & set(s.get("tags", ())) else EMPTY_OK
+        [built] = build(conn, day, [tuple(s["plan"])], ok)
+    except ValueError as e:
+        return f"{s['id']}: {e}"
+    return built | {"id": s["id"], "today": s["today"]}
+
+
+def _build_job(s: dict) -> dict | str:
+    """일꾼(workers) 하나의 정답 계산"""
+    return _build_one(workers.state()["conn"], workers.state()["clinic"], s)
+
+
 def build_skeletons(
-    conn, clinic: Clinic, sks: list[dict], errors: list | None = None
+    conn,
+    clinic: Clinic,
+    sks: list[dict],
+    errors: list | None = None,
+    *,
+    jobs: int = 1,
+    paths: dict | None = None,
 ) -> list[dict]:
     """뼈대마다 옮긴 기준일로 정답 계산 → train 시나리오 {id: tr-NNN, split: train, type, today, turns}.
-    정답이 성립하지 않는 뼈대(ValueError)는 버리고 errors에 "id: 이유"를 남긴다"""
+    정답이 성립하지 않는 뼈대(ValueError)는 버리고 errors에 "id: 이유"를 남긴다. jobs > 1이면 일꾼 jobs개가 나눠
+    계산하고(paths = output_paths — 일꾼이 정답 연결을 따로 연다) 원래 차례로 모은다(workers)"""
+    pool = None
+    if jobs > 1:
+        pool = workers.pool(jobs, source_db=paths["source"], app_db=paths["app"], clinic=clinic)
+    if pool is None:
+        got = [_build_one(conn, clinic, s) for s in sks]
+    else:
+        with pool:
+            got = list(pool.map(_build_job, sks, chunksize=8))
     out = []
-    for s in sks:
-        day = replace(clinic, today=date.fromisoformat(s["today"]))
-        try:
-            ok = NAME_OK if FIX_TAGS & set(s.get("tags", ())) else EMPTY_OK
-            [built] = build(conn, day, [tuple(s["plan"])], ok)
-        except ValueError as e:
+    for g in got:
+        if isinstance(g, str):
             if errors is not None:
-                errors.append(f"{s['id']}: {e}")
+                errors.append(g)
             continue
-        out.append(built | {"id": s["id"], "today": s["today"]})
+        out.append(g)
     return out
 
 
@@ -3577,6 +4798,9 @@ def build_skeletons(
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--n", type=int, default=200)
+    p.add_argument(
+        "--jobs", type=int, default=workers.default_jobs(), help="정답 계산 일꾼 수(1 = 차례로)"
+    )
     p.add_argument("--no-balance", action="store_true", help="균형 뼈대를 덧붙이지 않는다")
     p.add_argument(
         "--no-extra", action="store_true", help="추가 뼈대(쓰기 거절·조회만 짝)를 덧붙이지 않는다"
@@ -3594,7 +4818,10 @@ def main(argv=None) -> int:
         if not args.no_extra:
             added = extra(conn, clinic, sks, seed=_seed(), rejects=rejects)
             sks += added
-        built = {s["id"]: s for s in build_skeletons(conn, clinic, sks, errors)}
+        built = {
+            s["id"]: s
+            for s in build_skeletons(conn, clinic, sks, errors, jobs=args.jobs, paths=paths)
+        }
     finally:
         conn.close()
     rows = [
