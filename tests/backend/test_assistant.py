@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import pytest
 
-from backend import assistant, chat, emr_bridge
+from backend import assistant, assistant_ground, chat, emr_bridge
 from shared.llm import BudgetExceeded, FakeGateway
 from tests.backend.test_emr_bridge import (
     CLINIC,
@@ -196,7 +196,7 @@ def test_conversation_reopen_no_model_call(conn):
         [[draft, DONE]],
         [reply("초안을 만들었습니다. 승인 버튼을 눌러 주세요", [{"type": "draft", "id": "1"}])],
     )
-    out = turn(conn, gw, "이영희 수요일 10시 레진 잡아줘")
+    out = turn(conn, gw, "이영희(C-00002) 수요일 10시 레진 잡아줘")
     assert out["cards"][0]["data"]["status"] == "draft"
     calls = conn.execute("SELECT count(*) FROM ax_llm_calls").fetchone()[0]
     _approve(conn, 1)
@@ -253,7 +253,7 @@ def test_failed_draft_time_is_not_evidence(conn):
     )
     bad = reply("11월 25일 10시 30분 초안을 만들었습니다, 승인 버튼을 눌러 주세요")
     gw = Turns(conn, [[draft, DONE]], [bad, bad])
-    out = turn(conn, gw, "이영희 지난 수요일 오전 레진")
+    out = turn(conn, gw, "이영희(C-00002) 지난 수요일 10시 반 레진")
     assert conn.execute("SELECT count(*) FROM ax_emr_writes").fetchone()[0] == 0
     assert out["status"] == "number_failed" and out["text"] == assistant.FAILED_TEXT
     assert len([kw for _, kw in gw.calls if kw.get("schema")]) == 2
@@ -337,7 +337,7 @@ DRAFT = (
 
 def test_draft_card_attached_even_if_reply_omits_it(conn):
     gw = Turns(conn, [[DRAFT, DONE]], [reply("확인해 주세요")])
-    out = turn(conn, gw, "이영희 수요일 10시 레진")
+    out = turn(conn, gw, "이영희(C-00002) 수요일 10시 레진")
     assert [(c["type"], c["id"]) for c in out["cards"]] == [("draft", "1")]
     saved = json.loads(_messages(conn, out["conversation_id"])[-1]["cards"])
     assert [c["id"] for c in saved] == ["1"]
@@ -346,7 +346,7 @@ def test_draft_card_attached_even_if_reply_omits_it(conn):
 def test_draft_card_not_duplicated_when_reply_lists_it(conn):
     cards = [{"type": "draft", "id": "1"}, {"type": "patient", "id": "C-00002"}]
     gw = Turns(conn, [[DRAFT, DONE]], [reply("초안을 만들었습니다", cards)])
-    out = turn(conn, gw, "이영희 수요일 10시 레진")
+    out = turn(conn, gw, "이영희(C-00002) 수요일 10시 레진")
     assert [(c["type"], c["id"]) for c in out["cards"]] == [
         ("draft", "1"),
         ("patient", "C-00002"),
@@ -360,7 +360,7 @@ def test_draft_card_attached_on_reply_budget(conn):
                 raise BudgetExceeded("하루 상한")
             return super().complete(alias, **kw)
 
-    out = turn(conn, Broke(conn, [[DRAFT, DONE]], [reply()]), "이영희 수요일 10시 레진")
+    out = turn(conn, Broke(conn, [[DRAFT, DONE]], [reply()]), "이영희(C-00002) 수요일 10시 레진")
     assert out["status"] == "budget" and out["text"] == assistant.FAILED_TEXT
     assert [(c["type"], c["id"]) for c in out["cards"]] == [("draft", "1")]
     assert out["cards"][0]["data"]["status"] == "draft"
@@ -368,7 +368,7 @@ def test_draft_card_attached_on_reply_budget(conn):
 
 def test_draft_claim_without_draft_retries_then_fixed_text(conn):
     gw = Turns(conn, [[DONE]], [reply("예약을 잡았습니다"), reply("초안을 만들었어요")])
-    out = turn(conn, gw, "이영희 수요일 10시 레진 잡아줘")
+    out = turn(conn, gw, "이영희(C-00002) 수요일 10시 레진 잡아줘")
     assert out["status"] == "draft_failed" and out["text"] == assistant.FAILED_TEXT
     assert len([kw for _, kw in gw.calls if kw.get("schema")]) == 2
     rule = conn.execute(
@@ -440,7 +440,7 @@ def test_draft_claim_rule_wording(text, drafted, blocked):
 
 def test_confirm_claim_blocked_even_with_draft(conn):
     gw = Turns(conn, [[DRAFT, DONE]], [reply("예약을 확정했습니다"), reply("초안을 만들었습니다")])
-    out = turn(conn, gw, "이영희 수요일 10시 레진")
+    out = turn(conn, gw, "이영희(C-00002) 수요일 10시 레진")
     assert out["status"] == "ok" and out["text"] == "초안을 만들었습니다"
     retry = [kw for _, kw in gw.calls if kw.get("schema")][1]["messages"][-1]["content"]
     assert "카드" in retry
@@ -448,7 +448,7 @@ def test_confirm_claim_blocked_even_with_draft(conn):
 
 def test_draft_claim_then_honest_reply_passes(conn):
     gw = Turns(conn, [[DONE]], [reply("예약했습니다"), reply("그 시간은 비어 있지 않아요")])
-    out = turn(conn, gw, "이영희 수요일 10시 레진 잡아줘")
+    out = turn(conn, gw, "이영희(C-00002) 수요일 10시 레진 잡아줘")
     assert out["status"] == "ok" and out["text"] == "그 시간은 비어 있지 않아요"
 
 
@@ -481,7 +481,7 @@ def test_draft_card_marks_pool_source_call(conn):
     args = {**DRAFT[2], "source_call_uid": "c-1"}
     pooled = {**DRAFT[2], "chart_no": "C-00001", "start": "11:00", "source_call_uid": "c-2"}
     gw = Turns(conn, [[("tool", DRAFT[1], args), ("tool", DRAFT[1], pooled), DONE]], [reply()])
-    out = turn(conn, gw, "두 사람 수요일 레진")
+    out = turn(conn, gw, "이영희(C-00002) 10시, 김철수(C-00001) 11시 수요일 레진")
     got = {c["data"]["source_call_uid"]: c["data"]["source_call_pool"] for c in out["cards"]}
     assert got == {"c-1": 0, "c-2": 1}
 
@@ -489,7 +489,7 @@ def test_draft_card_marks_pool_source_call(conn):
 def test_tool_log_marks_error_result_failed(conn):
     closed = ("tool", DRAFT[1], {**DRAFT[2], "date": "2026-12-03"})  # 목요일 휴진
     gw = Turns(conn, [[closed, DONE]], [reply("그날은 휴진이에요")])
-    out = turn(conn, gw, "이영희 목요일 레진")
+    out = turn(conn, gw, "이영희(C-00002) 목요일 10시 레진")
     # 휴진 오류는 코드가 그 호출 뒤 도구 단계를 끝내 done_tools가 없다(튜닝 설계 §6.3)
     assert [c["ok"] for c in out["tool_calls"]] == [False]
 
@@ -514,7 +514,7 @@ def test_closed_day_draft_error_also_code_reply(conn):
         {**DRAFT[2], "date": THU, "start": None, "window": "오후"},
     )
     gw = Turns(conn, [[draft, DONE]], [])
-    out = turn(conn, gw, "이영희 목요일 오후 레진")
+    out = turn(conn, gw, "이영희(C-00002) 목요일 오후 레진")
     assert out["text"] == assistant.CLOSED_TEXT.format(m=12, d=3, why="휴진일")
 
 
@@ -539,7 +539,7 @@ def test_saturday_afternoon_code_reply(conn, when):
     free = ("tool", "free_slots", {"date": SAT, "procedure": "레진"})
     draft = ("tool", DRAFT[1], {**DRAFT[2], "date": SAT, **when})
     gw = Turns(conn, [[free, draft, DONE]], [])
-    out = turn(conn, gw, "이영희 토요일 오후 레진")
+    out = turn(conn, gw, "이영희(C-00002) 토요일 오후 레진")
     assert out["text"] == assistant.SAT_PM_TEXT.format(close="13:30")
     assert out["status"] == "ok" and out["cards"] == []
     assert not [kw for _, kw in gw.calls if kw.get("schema")]
@@ -549,7 +549,7 @@ def test_saturday_morning_failure_uses_reply(conn):
     """토요일이어도 오전 시각이 걸린 실패는 답 단계가 쓴다"""
     draft = ("tool", DRAFT[1], {**DRAFT[2], "date": SAT, "start": "12:55"})  # 격자 밖
     gw = Turns(conn, [[draft, DONE]], [reply("그 시각은 잡을 수 없습니다")])
-    out = turn(conn, gw, "이영희 토요일 12시 55분 레진")
+    out = turn(conn, gw, "이영희(C-00002) 토요일 12시 55분 레진")
     assert out["text"] == "그 시각은 잡을 수 없습니다"
 
 
@@ -571,11 +571,11 @@ def test_closed_day_with_other_patient_lookup_uses_reply(conn):
     gw = Turns(
         conn, [[PATIENT, draft, DONE]], [reply("김철수 님 미수는 없고 목요일은 휴진입니다")]
     )
-    out = turn(conn, gw, "김철수 미수 얼마고, 이영희 목요일 레진 돼?")
+    out = turn(conn, gw, "김철수 미수 얼마고, 이영희(C-00002) 목요일 레진 돼?")
     assert out["text"] == "김철수 님 미수는 없고 목요일은 휴진입니다"
     target = ("tool", "query_patient", {"chart_no": "C-00002"})
     gw = Turns(conn, [[target, draft, DONE]], [])
-    out = turn(conn, gw, "이영희 목요일 레진")
+    out = turn(conn, gw, "이영희(C-00002) 목요일 레진")
     assert out["text"] == assistant.CLOSED_TEXT.format(m=12, d=3, why="휴진일")
 
 
@@ -659,7 +659,7 @@ def test_no_fallback_after_successful_draft(conn, monkeypatch):
     gw = Turns(
         conn, [[DRAFT, PATIENT, PATIENT, DONE]], [reply("초안을 만들었습니다 승인해 주세요")]
     )
-    out = turn(conn, gw, "이영희 수요일 레진")
+    out = turn(conn, gw, "이영희(C-00002) 수요일 10시 레진")
     assert out["tool_fallback"] is False and len(_runs(conn)) == 1
     assert out["tool_fallback_reason"] is None
     assert conn.execute("SELECT count(*) FROM ax_emr_writes").fetchone()[0] == 1
@@ -692,7 +692,7 @@ def test_draft_stop_error_ends_tool_stage(conn, monkeypatch, alias):
     """고쳐 부를 수 없는 초안 오류(휴진)면 A·로컬 모두 그 호출 뒤 코드가 도구 단계를 끝낸다 — 다음 호출 없음"""
     monkeypatch.setattr(assistant, "TOOL_ALIAS", alias)
     gw = Turns(conn, [[CLOSED_DRAFT, PATIENT, DONE]], [reply("그날은 휴진이에요")])
-    out = turn(conn, gw, "이영희 목요일 레진 잡아 줘")
+    out = turn(conn, gw, "이영희(C-00002) 목요일 10시 레진 잡아 줘")
     assert [c["name"] for c in out["tool_calls"]] == ["draft_appointment"]
     [run] = _runs(conn)
     assert run["status"] == "done" and run["reason"] == assistant.DRAFT_STOP
@@ -714,7 +714,7 @@ def test_draft_retry_codes_do_not_stop(code):
 def test_retry_error_lets_model_call_again(conn):
     """고쳐 부르는 오류(unknown_patient)는 끝내지 않는다 — 모델이 고쳐 다시 불러 초안이 생긴다"""
     gw = Turns(conn, [[BAD_CHART, DRAFT, DONE]], [reply("초안을 만들었습니다 승인해 주세요")])
-    out = turn(conn, gw, "이영희 수요일 10시 레진")
+    out = turn(conn, gw, "차트 C-09998·C-09999·C-00002 중 이영희 수요일 10시 레진")
     assert [c["name"] for c in out["tool_calls"]] == [
         "draft_appointment",
         "draft_appointment",
@@ -726,7 +726,7 @@ def test_retry_error_lets_model_call_again(conn):
 def test_fallback_on_two_draft_retry_errors(conn, monkeypatch):
     monkeypatch.setattr(assistant, "TOOL_ALIAS", "local")
     gw = Turns(conn, [[BAD_CHART, BAD_CHART2, DONE], [PATIENT, DONE]], [reply()])
-    out = turn(conn, gw, "이영희 수요일 10시 레진")
+    out = turn(conn, gw, "차트 C-09998·C-09999·C-00002 중 이영희 수요일 10시 레진")
     assert out["tool_fallback"] is True and len(_runs(conn)) == 2
     assert out["tool_fallback_reason"] == "draft_retry"
 
@@ -734,7 +734,7 @@ def test_fallback_on_two_draft_retry_errors(conn, monkeypatch):
 def test_no_fallback_on_one_draft_retry_error(conn, monkeypatch):
     monkeypatch.setattr(assistant, "TOOL_ALIAS", "local")
     gw = Turns(conn, [[BAD_CHART, DONE]], [reply()])
-    out = turn(conn, gw, "이영희 수요일 10시 레진")
+    out = turn(conn, gw, "차트 C-09998·C-09999·C-00002 중 이영희 수요일 10시 레진")
     assert out["tool_fallback"] is False and len(_runs(conn)) == 1
 
 
@@ -746,7 +746,7 @@ def test_no_fallback_when_draft_succeeds_after_retries(conn, monkeypatch):
         [[BAD_CHART, BAD_CHART2, DRAFT, DONE]],
         [reply("초안을 만들었습니다 승인해 주세요")],
     )
-    out = turn(conn, gw, "이영희 수요일 10시 레진")
+    out = turn(conn, gw, "차트 C-09998·C-09999·C-00002 중 이영희 수요일 10시 레진")
     assert out["tool_fallback"] is False and len(_runs(conn)) == 1
 
 
@@ -766,5 +766,119 @@ def test_new_conditions_not_used_on_a_path(conn):
     _same_name(conn, 5)
     by_name = ("tool", "query_patient", {"name": "박민수"})
     gw = Turns(conn, [[by_name, BAD_CHART, BAD_CHART2, DONE]], [reply()])
-    out = turn(conn, gw, "박민수 수요일 10시 레진")
+    out = turn(conn, gw, "박민수(C-09998·C-09999) 수요일 10시 레진")
     assert len(_runs(conn)) == 1 and "tool_fallback" not in out
+
+
+# --- 초안 근거(backend/assistant_ground.py, 튜닝 설계 §6.3) ---
+
+HOMONYM = ("tool", "query_patient", {"name": "박민수"})
+GUESS = ("tool", DRAFT[1], {**DRAFT[2], "chart_no": "C-00901"})  # 이름 조회 2명 중 하나를 짐작
+
+
+def _draft_steps(conn):
+    return conn.execute(
+        "SELECT * FROM ax_agent_steps WHERE tool = ? ORDER BY id", (DRAFT[1],)
+    ).fetchall()
+
+
+def _writes(conn):
+    return conn.execute("SELECT scheduled_at FROM ax_emr_writes ORDER BY id").fetchall()
+
+
+def test_homonym_guess_draft_blocked_and_tool_stage_ends(conn):
+    """동명이인 뒤 짐작 초안 — 훅이 막고 그 자리에서 도구 단계를 끝낸다(모델에 돌려주지 않음). 답 단계는 되묻는다"""
+    _same_name(conn, 2)
+    gw = Turns(
+        conn, [[HOMONYM, GUESS, DONE]], [reply("박민수 님이 두 분이에요. 차트번호를 알려 주세요")]
+    )
+    out = turn(conn, gw, "박민수 수요일 10시 레진")
+    assert _writes(conn) == []
+    [step] = _draft_steps(conn)
+    assert step["hook_status"] == "blocked" and step["rule_id"] == assistant_ground.CHART_RULE
+    assert step["is_error"] and "C-00901" in step["result"] and "2명" in step["result"]
+    [run] = _runs(conn)
+    assert run["status"] == "handed_off" and run["reason"] == assistant_ground.CHART_RULE
+    assert [(c["name"], c["ok"]) for c in out["tool_calls"]] == [
+        ("query_patient", True),
+        ("draft_appointment", False),
+    ]
+    blocked = conn.execute(
+        "SELECT blocked FROM ax_rule_counts WHERE rule_id = ?", (assistant_ground.CHART_RULE,)
+    ).fetchone()[0]
+    assert blocked == 1
+    assert out["status"] == "ok" and out["text"].startswith("박민수 님이 두 분")
+
+
+def test_homonym_guess_on_local_falls_back_with_same_rule(conn, monkeypatch):
+    monkeypatch.setattr(assistant, "TOOL_ALIAS", "local")
+    _same_name(conn, 2)
+    gw = Turns(conn, [[HOMONYM, GUESS, DONE], [HOMONYM, GUESS, DONE]], [reply()])
+    out = turn(conn, gw, "박민수 수요일 10시 레진")
+    assert out["tool_fallback"] is True and out["tool_fallback_reason"] == "tool_error"
+    assert [r["reason"] for r in _runs(conn)] == [assistant_ground.CHART_RULE] * 2
+    assert [s["hook_status"] for s in _draft_steps(conn)] == ["blocked", "blocked"]
+    assert _writes(conn) == []
+
+
+def test_previous_call_card_grounds_chart(conn):
+    """앞 대화 통화 카드가 가리키는 환자(A dev as-004 모양) — 이름 조회가 여러 명이어도 초안이 생긴다"""
+    _call(conn, "c-1", "2026-11-26 15:00:00", NEW)
+    history = [{"role": "assistant", "text": "목록", "cards": [{"type": "call", "id": "c-1"}]}]
+    assert assistant.card_charts(conn, history) == {"C-00002"}
+    patient = [{"role": "assistant", "text": "", "cards": [{"type": "patient", "id": "C-00001"}]}]
+    assert assistant.card_charts(conn, patient) == {"C-00001"}
+
+
+def test_ungrounded_start_dropped_to_earliest_slot_of_its_half(conn):
+    """말에 없는 시각 — start를 빼고 그 시각 쪽 시간대(오전)의 가장 이른 칸, 결과에 start_dropped, 단계 args는
+    모델이 낸 그대로. 답 단계는 버린 시각을 말해도 숫자 검사에 걸리지 않는다"""
+    early = ("tool", DRAFT[1], {**DRAFT[2], "start": "09:00"})
+    gw = Turns(conn, [[early, DONE]], [reply("9시 대신 9시 30분으로 초안을 만들었습니다")])
+    out = turn(conn, gw, "이영희(C-00002) 수요일 아침 첫 시간 레진")
+    assert [r[0] for r in _writes(conn)] == [f"{WED} 09:30:00"]
+    [step] = _draft_steps(conn)
+    assert json.loads(step["args"])["start"] == "09:00" and step["hook_status"] == "pass"
+    assert json.loads(step["result"])["start_dropped"] == "09:00"
+    assert out["status"] == "ok"
+
+
+def test_ungrounded_afternoon_start_keeps_afternoon(conn):
+    """'오후'를 window 대신 start로 낸 초안 — 버려도 그날 아침이 되지 않는다(리뷰 H1)"""
+    pm = ("tool", DRAFT[1], {**DRAFT[2], "start": "15:00"})
+    gw = Turns(conn, [[pm, DONE]], [reply()])
+    turn(conn, gw, "이영희(C-00002) 수요일 오후 레진")
+    [(at,)] = _writes(conn)
+    assert at == f"{WED} 14:00:00"
+
+
+def test_grounded_start_before_hours_still_errors(conn):
+    """직원이 말한 9시 — 근거가 있어 그대로 부르고 도구가 영업 전이라 거절(지금 동작)"""
+    early = ("tool", DRAFT[1], {**DRAFT[2], "start": "09:00"})
+    gw = Turns(conn, [[early, DONE]], [reply("9시는 진료 전이에요")])
+    turn(conn, gw, "이영희(C-00002) 수요일 9시 레진")
+    assert _writes(conn) == []
+    [step] = _draft_steps(conn)
+    assert "start_dropped" not in json.loads(step["result"])
+    assert _runs(conn)[0]["reason"] == assistant.DRAFT_STOP
+
+
+def test_dropped_start_without_slot_stops(conn):
+    """버린 뒤 그 시간대에 빈 칸이 없으면(토요일 오후) no_slot으로 끝 — 코드 답은 지금과 같다"""
+    sat = ("tool", DRAFT[1], {**DRAFT[2], "date": SAT, "start": "15:00"})
+    gw = Turns(conn, [[sat, DONE]], [])
+    out = turn(conn, gw, "이영희(C-00002) 토요일 오후 레진")
+    [step] = _draft_steps(conn)
+    assert json.loads(step["result"]) == {"error": ["no_slot"], "start_dropped": "15:00"}
+    assert _runs(conn)[0]["reason"] == assistant.DRAFT_STOP
+    assert out["text"] == assistant.SAT_PM_TEXT.format(close="13:30")
+
+
+def test_free_slots_grounds_start(conn):
+    """이번 턴 free_slots 칸의 시각은 근거 — 그대로 부른다"""
+    free = ("tool", "free_slots", {"date": WED, "procedure": "레진"})
+    late = ("tool", DRAFT[1], {**DRAFT[2], "start": "17:00"})
+    gw = Turns(conn, [[free, late, DONE]], [reply()])
+    turn(conn, gw, "이영희(C-00002) 수요일 제일 늦은 시간 레진")
+    [step] = _draft_steps(conn)
+    assert "start_dropped" not in json.loads(step["result"])

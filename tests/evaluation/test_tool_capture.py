@@ -79,7 +79,7 @@ def _kw(conn, tmp_path):
 
 TWO_TURNS = [
     U("김철수 환자 봐 줘", C("query_patient", chart_no="C-00001")),
-    U("이영희 수요일 오후 레진 잡아 줘", D("C-00002", WED, "레진", "pm")),
+    U("이영희(C-00002) 수요일 오후 레진 잡아 줘", D("C-00002", WED, "레진", "pm")),
 ]
 
 
@@ -129,7 +129,10 @@ def test_capture_input_matches_real_turn(conn, tmp_path, monkeypatch):
         "done_tools",
     ]
     second = got["examples"][2]["messages"][0]["content"]
-    assert "김철수 환자입니다." in second and "이번 말: 이영희 수요일 오후 레진 잡아 줘" in second
+    assert (
+        "김철수 환자입니다." in second
+        and "이번 말: 이영희(C-00002) 수요일 오후 레진 잡아 줘" in second
+    )
     assert "날짜 표:" in second and "이번 주 월 2026-11-30" in second
     assert got["examples"][1]["prior_calls"] == [
         {"name": "query_patient", "args": {"chart_no": "C-00001"}, "ok": True}
@@ -142,7 +145,7 @@ def test_capture_input_matches_real_turn(conn, tmp_path, monkeypatch):
 
 def test_recovery_example_marks_wrong_call_untrained(conn, tmp_path):
     """틀린 호출 예는 train False, 바로 다음 예의 messages 끝 tool_result에 unknown_procedure, target은 고친 호출"""
-    t = U("이영희 수요일 오후 레진", D("C-00002", WED, "레진", "pm"))
+    t = U("이영희(C-00002) 수요일 오후 레진", D("C-00002", WED, "레진", "pm"))
     script = with_recovery(script_for(t), "치아미백")
     sc = {"id": "t2", "type": "booking", "turns": [{"user": t["user"]}]}
     got = capture(sc, [script], **_kw(conn, tmp_path))
@@ -160,7 +163,7 @@ def test_recovery_example_marks_wrong_call_untrained(conn, tmp_path):
 
 def test_shifted_today_reaches_tools(conn, tmp_path):
     """today=픽스처 안의 과거 날짜 → 첫 예 user 글에 "오늘: <그 날짜>", 도구 설명·before_today도 그 날짜 기준"""
-    t = U("이영희 1월 8일 오후 레진", D("C-00002", "2025-01-08", "레진", "pm"))
+    t = U("이영희(C-00002) 1월 8일 오후 레진", D("C-00002", "2025-01-08", "레진", "pm"))
     kw = _kw(conn, tmp_path)
     shifted = capture(
         {"id": "t3", "today": "2025-01-07", "turns": [{"user": t["user"]}]}, [script_for(t)], **kw

@@ -10,7 +10,11 @@
 모델) 실행 실패·도구 오류·같은 호출 반복·초안 고쳐 부르기 오류 여러 번·이름 조회 후보가 많을 때 그 턴의 도구 단계만
 FALLBACK_ALIAS로 다시 돈다(§7.1, 초안이 성공했으면 안 함). 초안이 고쳐 부를 수 없는 오류(휴진·빈 시각 등)를 돌려주면
 별칭과 무관하게 코드가 그 호출 뒤 도구 단계를 끝낸다(튜닝 설계 §6.3).
-로컬 도구 단계 입력만 기준일 아래 날짜 표(date_table, 튜닝 설계 §6.4)를 더 받는다 — 폴백·A 입력은 그대로."""
+로컬 도구 단계 입력만 기준일 아래 날짜 표(date_table, 튜닝 설계 §6.4)를 더 받는다 — 폴백·A 입력은 그대로.
+초안은 부르기 전에 근거를 본다(backend/assistant_ground.py, 튜닝 설계 §6.3) — 차트번호가 입력 글·앞 대화 카드가
+가리키는 환자·이번 턴 앞 조회 결과 어디에도 없으면 훅이 막고 그 자리에서 도구 단계를 끝낸다(stop_rules, 로컬이면
+tool_error로 폴백). 시각(start)이 입력 글의 시각에도 이번 턴 free_slots 칸에도 없으면 start를 빼고(window가 없으면
+버린 시각의 오전·오후를 넣어) 부르고 결과에 start_dropped를 남긴다."""
 
 import json
 import re
@@ -18,9 +22,10 @@ import sqlite3
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 
-from backend import assistant_tools, calls, chat, documents, prompts
+from backend import assistant_ground, assistant_tools, calls, chat, documents, prompts
 from backend.assistant_tools import assistant_tools as make_tools
 from backend.emr import _hours
+from backend.harness.hooks import Rule
 from backend.harness.loop import TRUST_NOTICE, AgentSpec, Runner, external
 from backend.harness.store import RunStore
 from backend.harness.tools import Tool, ToolRegistry
@@ -145,6 +150,27 @@ def _draft_stop(result) -> str | None:
     return DRAFT_STOP if set(_draft_codes(result)) - DRAFT_RETRY_CODES else None
 
 
+def _seen(ctx) -> tuple[str, list[dict]]:
+    """이 실행의 도구 단계가 지금까지 본 것 — (입력 글, 앞 도구 단계)"""
+    steps = ctx.store.steps(ctx.run_id)
+    return steps[0]["result"], [s for s in steps if s["kind"] == "tool"]
+
+
+def _ground_start(tool: Tool) -> Tool:
+    """근거 없는 start는 버리고 부른다 — window가 없으면 버린 시각의 오전·오후를 넣는다(오후 요청이 그날 아침
+    초안이 되지 않게). 결과에 start_dropped(답 단계가 인자와 잡힌 시각의 차이를 읽는다), 단계 args는 모델이 낸 그대로"""
+
+    def run(ctx, args):
+        start = args.get("start")
+        if not start or assistant_ground.start_grounded(start, *_seen(ctx)):
+            return tool.fn(ctx, args)
+        half = "오전" if assistant_tools._in_window(ctx.store.conn, start, "오전") else "오후"
+        got = tool.fn(ctx, {**args, "start": None, "window": args.get("window") or half})
+        return {**got, "start_dropped": start} if isinstance(got, dict) else got
+
+    return replace(tool, fn=run)
+
+
 def registry(
     clinic: Clinic, searcher, ctx_turn: dict, on_event=None
 ) -> tuple[ToolRegistry, tuple]:
@@ -152,7 +178,7 @@ def registry(
     tools = make_tools(clinic, searcher, ctx_turn)
     for t in tools:
         if t.name == DRAFT:
-            t = replace(t, ends_on=_draft_stop)
+            t = _ground_start(replace(t, ends_on=_draft_stop))
         reg.register(_with_event(t, on_event) if on_event and t.name != DONE else t)
     return reg, tuple(t.name for t in tools)
 
@@ -168,7 +194,36 @@ def spec(names: tuple) -> AgentSpec:
         max_tool_calls=MAX_TOOL_CALLS,
         max_usd=MAX_USD,
         end_tools=(DONE,),  # 글로 끝나면 한 번 되돌린다
+        # 근거 없는 차트번호로 막히면 그 자리에서 끝낸다 — 모델에 돌려주면 다른 차트로 다시 짐작한다
+        stop_rules=(assistant_ground.CHART_RULE,),
     )
+
+
+def card_charts(conn: sqlite3.Connection, history: list[dict]) -> set:
+    """앞 대화 카드가 가리키는 환자 — 환자 카드는 그 id, 통화·초안·청구 카드는 그 대상의 차트번호"""
+    out = set()
+    for m in history:
+        for c in m["cards"]:
+            if c["type"] == "patient":
+                out.add(c["id"])
+            elif c["type"] in ("call", "draft", "claim"):
+                detail = card_detail(conn, c["type"], c["id"])
+                if detail and detail.get("chart_no"):
+                    out.add(detail["chart_no"])
+    return out
+
+
+def rules(conn: sqlite3.Connection, history: list[dict]) -> tuple[Rule, ...]:
+    """도구 단계 훅 — 초안의 차트번호 근거(assistant_ground.chart_block). 카드 차트는 한 번 풀어 둔다"""
+    cards = card_charts(conn, history)
+
+    def chart(ctx, name, args):
+        if name != DRAFT:
+            return None
+        text, prior = _seen(ctx)
+        return assistant_ground.chart_block(args["chart_no"], text, cards, prior)
+
+    return (Rule(assistant_ground.CHART_RULE, before=chart),)
 
 
 def card_detail(conn: sqlite3.Connection, type_: str, id_: str, clinic: Clinic | None = None):
@@ -692,12 +747,13 @@ def _turn(conn, gw, searcher, clinic, conversation_id, seq, history, text, on_ev
         clinic, searcher, {"conversation_id": conversation_id, "turn": seq}, on_event
     )
     store = RunStore(conn)
-    outcome = Runner(spec(names), gw, store, reg).start(f"{conversation_id}:{seq}", prompt)
+    hooks = rules(conn, history)
+    outcome = Runner(spec(names), gw, store, reg, hooks).start(f"{conversation_id}:{seq}", prompt)
     prompt = _input(history, today_lines, text)
     steps = store.steps(outcome.run_id)
     logged, reason = steps, None  # logged = 채점·카드가 보는, 이번 턴에 일어난 호출 전부
     if TOOL_ALIAS != FALLBACK_ALIAS and (reason := _fallback_reason(outcome, steps)):
-        outcome = Runner(replace(spec(names), alias=FALLBACK_ALIAS), gw, store, reg).start(
+        outcome = Runner(replace(spec(names), alias=FALLBACK_ALIAS), gw, store, reg, hooks).start(
             f"{conversation_id}:{seq}", prompt_tools
         )
         steps = store.steps(outcome.run_id)
