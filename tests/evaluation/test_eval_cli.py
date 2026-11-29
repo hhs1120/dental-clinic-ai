@@ -598,6 +598,9 @@ def test_dev_report_shows_assistant_a_and_c_side_by_side(conn, tmp_path, monkeyp
     rows = [_row("a", "tools_qwen"), _row("a", "chat")]
     runs.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     monkeypatch.setitem(ev.assistant.RUNS, "dev", runs)
+    monkeypatch.setitem(
+        ev.assistant.RUNS, "dev2", tmp_path / "none_dev2.jsonl"
+    )  # 실제 dev2 기록을 읽지 않게
     monkeypatch.setattr(ev.assistant, "load_scenarios", lambda split: SCENARIOS)
     out = ev.run(conn, reports_dir=tmp_path, app=FakeApp())
     md = out["report_path"].read_text(encoding="utf-8")

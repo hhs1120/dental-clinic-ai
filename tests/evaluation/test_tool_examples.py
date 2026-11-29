@@ -1225,3 +1225,70 @@ def test_late_problem_same_tooth_word_and_first_slot_after_failed_list():
     assert ex.late_problem(slots, users, set()) is None
     assert ex.late_problem(slots, users, {0})
     assert ex.late_problem(slots, ["빈 시간 봐 줘", "3시로 해 줘"], {0}) is None
+
+
+def _pool_case(conn, tmp_path, monkeypatch, mode):
+    """보강 11단계 꼬리표 예약·거절 뼈대(변형 4개) — SFT 빌드와 풀 빌드(mode) 결과"""
+    monkeypatch.setattr(ex, "THIN_TYPES", ())
+    conn.commit()
+    sks = [sk for sk in _sks(conn) if sk["type"] in ("booking", "refuse")]
+    for sk in sks:
+        sk["tags"] = [ex.sks.FIX11]
+    cache = {}
+    for sk in sks:
+        [base] = KINDS[sk["type"]][2]
+        variants = [
+            {"turns": [{"user": u + "~" * v, "reply": r} for u, r in base]} for v in range(4)
+        ]
+        cache[sk["id"]] = {"output": {"variants": variants}, "cards": [[] for _ in base]}
+    kw = {"app_db": tmp_path / "a.sqlite", "source_db": tmp_path / "s.sqlite", "clinic": CLINIC}
+    sft = ex.build(sks, cache, seed=7, simple=True, **kw)
+    return sks, sft, ex.build(sks, cache, seed=7, simple=True, pool_mode=mode, **kw)
+
+
+def _ids(out, side=None):
+    sides = (side,) if side else ("train", "valid")
+    return {r["id"] for s in sides for r in out["grpo"][s]}
+
+
+def _variant(row_id):
+    return int(row_id.split(":")[0].rsplit("-", 1)[1])
+
+
+def test_pool_a_takes_only_variants_after_the_cap(conn, tmp_path, monkeypatch):
+    """풀 A = SFT 빌드가 변형 상한으로 버린 변형 — SFT 줄과 id가 겹치지 않고, 분할은 SFT 빌드의 뼈대 분할 그대로"""
+    sks, sft, pool = _pool_case(conn, tmp_path, monkeypatch, "A")
+    assert _ids(pool) and not _ids(pool) & _ids(sft)
+    assert {_variant(i) for i in _ids(sft)} <= {1, 2} and {_variant(i) for i in _ids(pool)} <= {
+        3,
+        4,
+    }
+    for side in ("train", "valid"):
+        assert {_skeleton({"id": i}) for i in _ids(pool, side)} <= {
+            sk["id"] for sk in sks
+        } and not {_skeleton({"id": i}) for i in _ids(pool, side)} & {
+            _skeleton({"id": i}) for i in _ids(sft, "valid" if side == "train" else "train")
+        }
+
+
+def test_pool_c_uses_every_variant_and_its_own_split(conn, tmp_path, monkeypatch):
+    """풀 C = 뼈대 전부의 변형 전부(변형 상한 없음), 분할은 GRPO6_VALID_STAGE"""
+    sks, _sft, pool = _pool_case(conn, tmp_path, monkeypatch, "C")
+    assert {_variant(i) for i in _ids(pool)} == {1, 2, 3, 4}
+    want = ex.pick_valid(sks, 7, ex.GRPO6_VALID_STAGE)
+    assert {_skeleton({"id": i}) for i in _ids(pool, "valid")} <= want
+    assert not {_skeleton({"id": i}) for i in _ids(pool, "train")} & want
+
+
+def test_pool_c_keeps_one_turn_skeleton_rows(conn, tmp_path, monkeypatch):
+    """풀 C의 한 턴짜리 뼈대(문서 질문)는 쉬운 첫 턴 줄도 남긴다 — 없으면 그 뼈대의 줄이 0"""
+    monkeypatch.setattr(ex, "THIN_TYPES", ())
+    conn.commit()
+    sks = [sk for sk in _sks(conn) if sk["type"] == "delegate"]
+    for sk in sks:
+        sk["tags"] = [ex.sks.FIX2]
+    cache = {e["item"]: e for e in _cache(sks)}
+    kw = {"app_db": tmp_path / "a.sqlite", "source_db": tmp_path / "s.sqlite", "clinic": CLINIC}
+    pool = ex.build(sks, cache, seed=7, simple=True, pool_mode="C", **kw)
+    rows = pool["grpo"]["train"] + pool["grpo"]["valid"]
+    assert {r["target"]["name"] for r in rows} >= {"ask_records"}

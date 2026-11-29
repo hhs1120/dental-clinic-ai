@@ -42,20 +42,91 @@ def test_signal():
     assert gp.signal({"reward": top, "samples": []}) == "easy"  # check — 탐욕만
 
 
-def test_pick_keeps_split_rows_and_share_of_easy():
+def test_pick_keeps_mixed_rows_and_share_of_easy_without_zero():
+    """만점이 있는 갈린 줄(mixed) 전부 + 쉬운 줄 몫 — 만점이 한 번도 없는 줄(zero)·보상이 같은 줄(flat)은 뺀다"""
     rows = [_row(i) for i in range(40)]
     top = gp.TOP
     preds = {}
     for i, r in enumerate(rows):
         samples = (
-            [top, 0.0] if i < 4 else [0.0, -1.0] if i < 6 else [0.0, 0.0] if i < 9 else [top, top]
+            [top, 0.0] if i < 6 else [0.0, -1.0] if i < 8 else [0.0, 0.0] if i < 11 else [top, top]
         )
         preds[r["id"]] = {"reward": samples[0], "samples": samples}
     got = gp.pick(rows, preds, 1, share=0.25)
     sig = [gp.signal(preds[r["id"]]) for r in got]
-    assert sig.count("mixed") == 4 and sig.count("zero") == 2 and "flat" not in sig
-    assert len(got) == 8  # 6 / (1 − 0.25)
-    assert [r["id"] for r in got] == [r["id"] for r in rows if r in got]  # 원래 순서
+    assert sig.count("mixed") == 6 and sig.count("easy") == 2 and len(got) == 8  # 6 / (1 − 0.25)
+    assert gp.pick(rows, preds, 1, share=0.25) == got  # 같은 시드면 같은 줄·차례
+
+
+def test_pick_caps_rows_spread_over_kinds():
+    """합 cap 이하 — 갈린 줄이 많으면 종류마다 돌아가며 고른다"""
+    top = gp.TOP
+    rows = [_row(i) for i in range(30)] + [_row(100 + i, "prep_rows") for i in range(30)]
+    preds = {r["id"]: {"reward": 0.0, "samples": [top, 0.0]} for r in rows}
+    got = gp.pick(rows, preds, 1, share=0.25, cap=8)
+    assert len(got) == 6  # 쉬운 줄이 없어 갈린 줄 cap × 0.75만
+    kinds = [r["target"]["name"] for r in got]
+    assert kinds.count("prep_rows") == kinds.count("free_slots") == 3
+
+
+def _runs(xs):
+    best = cur = 1
+    for a, b in zip(xs, xs[1:], strict=False):
+        cur = cur + 1 if a == b else 1
+        best = max(best, cur)
+    return best
+
+
+def test_pick_order_head_has_every_kind_and_tools_do_not_bunch(monkeypatch):
+    """앞 HEAD줄에 모든 종류가 들고, 덩어리 안을 섞어 같은 목표 도구가 길게 이어지지 않는다 — 종류 이름은 목표
+    도구로 정렬돼 종류 돌기 차례만으로는 같은 깊이에서 도구별로 뭉친다"""
+    monkeypatch.setattr(gp, "HEAD", 40)
+    monkeypatch.setattr(
+        gp.kinds,
+        "pick_kind",
+        lambda r, procs=(): f"{r['target']['name']} #{r['prompt'][1]['content']}",
+    )
+    top = gp.TOP
+    tools = ("free_slots", "prep_rows", "query_patient", "find_calls")
+    rows = [
+        _row(t * 100 + k * 10 + i, tool, prompt=f"입력 {k}")
+        for t, tool in enumerate(tools)
+        for k in range(5)
+        for i in range(6)
+    ]
+    preds = {r["id"]: {"reward": 0.0, "samples": [top, 0.0]} for r in rows}
+    got = gp.pick(rows, preds, 1, share=0.25, cap=200)
+    kinds = {gp.kinds.pick_kind(r) for r in rows}
+    assert {gp.kinds.pick_kind(r) for r in got[:40]} == kinds
+    plain = gp.sample(rows, len(rows), "1:order")
+    assert _runs([r["target"]["name"] for r in plain]) == 5  # 섞기 전 — 도구별로 뭉친다
+    assert _runs([r["target"]["name"] for r in got]) <= 4
+    assert gp.pick(rows, preds, 1, share=0.25, cap=200) == got
+
+
+def test_run_orders_rows_by_prompt_head():
+    """앞부분(시스템 + 도구 설명)이 같은 줄을 이어서 낸다 — 앞부분 상태를 다시 쓰게"""
+    a = [_row(i) for i in range(4)]
+    for i, r in enumerate(a):
+        r["tools"] = [{"day": i % 2}]
+    seen = []
+
+    def gen(row):
+        seen.append(gp.prefix_key(row))
+        return [GOOD]
+
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as d:
+        gp.run(a, Path(d) / "p.jsonl", gen, 0)
+    assert seen == sorted(seen) and len(set(seen)) == 2
+
+
+def test_source_of():
+    assert gp.source_of("gr-001-1:1", set()) == "C"
+    assert gp.source_of("tr-001-3:1", {"tr-001-3:1"}) == "A"
+    assert gp.source_of("tr-001-1:1", {"tr-001-3:1"}) == "학습 줄"
 
 
 def test_table_marks_kinds_grpo_cannot_fix():
@@ -117,3 +188,34 @@ def test_constants_match_grpo_notebook():
     assert (
         _nb_value("MAX_NEW_TOKENS", "colab_sft.ipynb") == llm.LOCAL_MAX_TOKENS
     )  # valid 예측 — convert와 같게
+
+
+def test_grpo_notebook_reads_pool_files_and_keeps_kl_reference():
+    """노트북이 grpo_pool이 쓰는 풀·검증 줄 파일 이름으로 읽고(출처 확인·단계 고르기), 약한 KL·고른 차례 그대로 돈다"""
+    from evaluation.finetune.tools import grpo_pool
+
+    nb = json.loads((gp.HERE / "colab_grpo.ipynb").read_text(encoding="utf-8"))
+    src = "".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code")
+    assert f'"data/{grpo_pool.POOL.name}"' in src and f'"data/{grpo_pool.HOLD.name}"' in src
+    assert 0.02 <= _nb_value("BETA") <= 0.04
+    assert _nb_value("MAX_STEPS") <= gp.MAX_PICK  # 고른 줄 안에서 시작해 상한만 올려 이어 간다
+    assert "shuffle_dataset=False" in src and 'selected_adapters=["default"]' in src
+
+
+def test_two_part_run_matches_one_run(tmp_path):
+    """고르기를 두 번에 나눠(1부 목록 → 1부 + 2부 목록) 같은 예측 파일에 이어 써도 한 번에 돈 것과 예측·고른 줄이 같다"""
+    top = gp.TOP
+    rows = [_row(i) for i in range(12)] + [_row(100 + i, "prep_rows") for i in range(12)]
+
+    def gen(row):  # 줄마다 정해진 글(표본 난수가 줄 id로 정해지는 것과 같은 성질)
+        n = int(row["id"][3:6])
+        bad = "모르겠습니다"
+        return [GOOD if n % 3 else bad, GOOD, bad if n % 2 else GOOD]
+
+    one = gp.run(rows, tmp_path / "one.jsonl", gen, 2)
+    gp.run(rows[:10], tmp_path / "two.jsonl", gen, 2)
+    two = gp.run(rows, tmp_path / "two.jsonl", gen, 2)
+    assert {k: v for k, v in one.items()} == {k: two[k] for k in one}
+    assert gp.pick(rows, one, 1) == gp.pick(rows, two, 1) and any(
+        p["samples"].count(top) == 1 for p in one.values()
+    )

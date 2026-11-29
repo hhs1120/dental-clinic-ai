@@ -244,6 +244,26 @@ def apply(out: dict, seed: int) -> dict:
     return {"dropped": {k: sorted(v) for k, v in dropped.items()}, "restored": restored}
 
 
+ROW_REASONS = ("invented", "failed_prev", "call_chart", "many", "overlap", "name_missed")
+
+
+def drop_rows(out: dict) -> dict[str, list[str]]:
+    """줄 단위로 빼는 모양(ROW_REASONS — 줄이기·되살리기 없이, GRPO 문제 묶음 examples pool_mode)만 뺀다 →
+    {이유: [줄 id]}. 동명이인 MANY명 이상은 끝내는 턴도 모두 뺀다"""
+    dropped = defaultdict(list)
+    for side in ("train", "valid"):
+        stay = []
+        for i, g in enumerate(out["grpo"][side]):
+            why = next((k for k in ROW_REASONS if k in features(g)), None)
+            if why:
+                dropped[REASONS[why]].append(g["id"])
+            else:
+                stay.append(i)
+        for kind in ("sft", "grpo"):
+            out[kind][side] = [out[kind][side][i] for i in stay]
+    return {k: sorted(v) for k, v in dropped.items()}
+
+
 def restore_open(out: dict, seed: int) -> dict[str, int]:
     """thin_open이 뺀 쉬운 첫 턴 시나리오를 되살린다(모듈 독스트링) → 쪽마다 되살린 줄 수. 되살린 줄은 그 쪽 끝에 붙는다"""
     cut = out.get("open_cut") or {}

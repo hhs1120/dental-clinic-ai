@@ -211,7 +211,7 @@ assistant-eval:
 # 샘플 종이 차트 PNG(demo/paper_charts/, 설치된 Chrome으로 찍는다) — 업스테이지 호출 없음
 paper-charts: frontend/node_modules
 	uv run python demo/paper_charts/make.py
-# AI 비서 무료 도구 단계 채점(evaluation/finetune/tools/stage_eval.py, 튜닝 설계 §3·§7) — dev 턴마다 앞 턴은 A 답으로 넣고 도구 단계만 ALIAS=로 돌려 evaluation/finetune/tools/out/stage_<LABEL>.jsonl에(LABEL 없으면 별칭). 로컬(mlx) 별칭만 — 과금 별칭은 --yes-paid로 직접. SPLIT=dev2는 확장 평가셋(A 줄은 dev2 실행 기록, 결과는 stage_<LABEL>_dev2.jsonl)
+# AI 비서 무료 도구 단계 채점(evaluation/finetune/tools/stage_eval.py, 튜닝 설계 §3·§7) — dev 턴마다 앞 턴은 A 답으로 넣고 도구 단계만 ALIAS=로 돌려 evaluation/finetune/tools/out/stage_<LABEL>.jsonl에(LABEL 없으면 별칭). 로컬(mlx) 별칭만 — 과금 별칭은 --yes-paid로 직접. SPLIT=dev2는 확장 평가셋(A 줄은 dev2 실행 기록, 결과는 stage_<LABEL>_dev2.jsonl). 초안 근거 검사는 기본으로 걸고, NO_GROUND=1이면 빼고 모델만(근거 검사 전 표와 같은 조건 — LABEL을 따로)
 tool-stage-eval:
 	@test -z "$(filter-out dev dev2,$(SPLIT))" || { echo "SPLIT은 dev·dev2만 — test·test2는 사람이 python -m으로"; exit 1; }
-	uv run --group finetune python -m evaluation.finetune.tools.stage_eval --alias $(ALIAS) $(if $(LABEL),--label $(LABEL)) $(if $(SPLIT),--split $(SPLIT))
+	uv run --group finetune python -m evaluation.finetune.tools.stage_eval --alias $(ALIAS) $(if $(LABEL),--label $(LABEL)) $(if $(SPLIT),--split $(SPLIT)) $(if $(NO_GROUND),--no-ground)

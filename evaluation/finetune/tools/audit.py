@@ -72,7 +72,12 @@
 보고(검사 아님): 앞 답 길이·목록 비율·카드 종류를 dev A와 나란히, 종류별 표는 data/audit_kinds.txt(줄 종류별 수,
 뼈대 턴 종류별 뼈대·변형·남긴 변형·줄·버린 이유)
 
-  python -m evaluation.finetune.tools.audit
+GRPO 문제 묶음(--grpo — grpo_pool이 만든 풀·검증 줄): 줄 단위 검사만 — grpo·known·ordinal·homonym·draft_target·reserved·
+recover·done_after의 "요청 없는 초안"·tokens 비율. 풀 + grpo_train을 합쳐 conflict와 contrast의 0이어야 하는 쪽.
+분포 하한(coverage·enums·params·contrast 하한·dev_shapes·첫 턴 하한·simple·tools·cards)은 SFT 분포용이라 보지 않는다. 더해서
+검증 줄과 풀의 뼈대가 겹치지 않고, C 줄(gr-)의 이번 말이 dev2 문장과 닮지 않고 dev2 구절을 담지 않는다
+
+  python -m evaluation.finetune.tools.audit [--grpo]
 """
 
 import json
@@ -1459,7 +1464,77 @@ def check_simple(grpo: list[dict], names: dict[str, str] | None = None) -> list[
     return bad
 
 
+def sft_of(g: dict) -> dict:
+    """GRPO 줄 → 같은 줄의 SFT 줄 모양(프롬프트 + 목표 호출 메시지 — examples._rows·shared.qwen_tools.to_qwen과 같다)"""
+    t = g["target"]
+    call = {"type": "function", "function": {"name": t["name"], "arguments": t["args"]}}
+    msg = {"role": "assistant", "content": "", "tool_calls": [call]}
+    return {"id": g["id"], "messages": [*g["prompt"], msg], "tools": g["tools"]}
+
+
+def _jsonl(path: Path) -> list[dict]:
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(x) for x in f if x.strip()]
+
+
+def grpo_main() -> int:
+    """--grpo — GRPO 문제 묶음 점검(모듈 독스트링)"""
+    from evaluation.finetune.tools import grpo_pool
+    from evaluation.finetune.tools.skeletons import similar
+
+    grpo = _jsonl(grpo_pool.POOL) + _jsonl(grpo_pool.HOLD)
+    rows = [sft_of(g) for g in grpo]
+    conn = sqlite3.connect(f"file:{output_paths()['source']}?mode=ro", uri=True)
+    names = dict(conn.execute("SELECT chart_no, name FROM emr_patients"))
+    procs = proc_words(conn)
+    conn.close()
+    skeletons = json.loads(SKELETONS.read_text(encoding="utf-8"))
+    if grpo_pool.SKELETONS.exists():
+        skeletons += json.loads(grpo_pool.SKELETONS.read_text(encoding="utf-8"))
+    pool_ids = {g["id"] for g in _jsonl(grpo_pool.POOL)}
+    both = _jsonl(DATA / "grpo_train.jsonl") + [g for g in grpo if g["id"] in pool_ids]
+    sits = situations(both, procs)
+    zero = [x for x in check_contrast(contrast_counts(sits)) if x.endswith("≠ 0")]
+    sk_of = grpo_pool._sk
+    hold_sk = {sk_of(g["id"]) for g in grpo if g["id"] not in pool_ids}
+    dev2 = grpo_pool._dev2_texts()
+    phrases = grpo_pool.dev2_phrases(dev2, procs)
+    leak = [
+        f"{r['id']} {why}"
+        for r in rows
+        if r["id"].startswith("gr-")
+        for why in (
+            ["dev2 문장과 닮음"] * similar(_said(r), dev2)
+            + [f"dev2 구절 {p}" for p in [grpo_pool.has_phrase(_said(r), phrases)] if p]
+        )
+    ]
+    checks = {
+        "grpo": check_grpo(grpo),
+        "known": check_known(rows),
+        "ordinal": check_ordinal(rows, names),
+        "homonym": check_homonym(grpo),
+        "draft_target": check_draft_target(grpo, fail_args(skeletons), draft_whens(skeletons)),
+        "reserved": check_reserved(rows, avoid_patients(taken_keys())),
+        "recover": check_recover(rows),
+        "done_after": [x for x in check_done_after(rows) if "요청 없는 초안" in x],
+        "tokens": [x for x in check_tokens(rows, grpo) if "토큰을 넘어" not in x],
+        "conflict": check_conflict(sits),
+        "contrast_zero": zero,
+        "hold_pool": sorted({sk_of(i) for i in pool_ids} & hold_sk),
+        "dev2": leak,
+    }
+    print(f"풀 {len(pool_ids)}줄 · 검증 {len(grpo) - len(pool_ids)}줄")
+    for name, bad in checks.items():
+        print(
+            f"[{'OK ' if not bad else 'FAIL'}] {name}"
+            + (f" {len(bad)}건:\n    " + "\n    ".join(bad[:8]) if bad else "")
+        )
+    return 1 if any(checks.values()) else 0
+
+
 def main(argv=None) -> int:
+    if "--grpo" in (sys.argv[1:] if argv is None else argv):
+        return grpo_main()
     rows = [
         json.loads(x)
         for x in (DATA / "sft_train.jsonl").read_text(encoding="utf-8").splitlines()

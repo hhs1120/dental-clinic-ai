@@ -715,25 +715,47 @@ def build(
     done_keep: int | None = DONE_KEEP,
     simple: bool = False,
     jobs: int = 1,
+    pool_mode: str | None = None,
 ) -> dict:
     """뼈대 + 말투({뼈대 id: {output, cards}}, current_entries) → {scenarios, sft: {train, valid}, grpo: {train, valid},
     dropped: 이유별 버린 변형 수, recovered: 회복 예 변형 수, thinned: 쪽마다 줄인 결과 뒤 끝 줄 수(thin_done,
     done_keep None이면 줄이지 않음), chars: 남은 예마다 입력(메시지 + 도구 설명) 문자 수, simplified: simple이면
     5차 단순화(simplify.apply) 결과 — 아니면 None}.
     jobs > 1이면 도구 실행(tool_results)과 대본 잡기(capture)만 일꾼 jobs개가 나눠 돌린다 — 고르기·난수는 여기서 같은
-    차례로 하고 잡은 결과는 원래 차례로 받아 센다(workers). 결과는 jobs와 상관없이 같다"""
+    차례로 하고 잡은 결과는 원래 차례로 받아 센다(workers). 결과는 jobs와 상관없이 같다.
+    pool_mode(GRPO 문제 묶음 — 튜닝 설계 §6.2, grpo_pool):
+    - "A": 보강 11단계 뒤 뼈대(FIX11_TAGS)에서 SFT 빌드가 변형 상한(FIX11_VARIANTS)으로 버린 통과 변형만 — 같은 차례·
+      같은 거르기에서 그 갈래만 뒤집는다(SFT가 쓴 변형·다른 뼈대는 건너뜀). 분할은 SFT 빌드와 같다
+    - "C": 뼈대 전부의 변형 전부, 보강 11단계 거르기(빈 시간 묻기로 읽힘·예약 말 없음)를 모든 뼈대에, 분할은
+      GRPO6_VALID_STAGE 난수, 앞 대화 모양은 뼈대마다 따로 만든 난수
+    둘 다 줄이기 뽑기(thin_open·thin_done·simplify의 턴 줄이기·되살리기)와 같은 말 valid 빼기는 하지 않고 줄 단위로
+    빼는 것(late_drops·simplify.drop_rows)만 한다"""
     pool = workers.pool(jobs, source_db=source_db, app_db=app_db, clinic=clinic)
     try:
-        return _build(skeletons, cache, app_db, source_db, clinic, seed, done_keep, simple, pool)
+        return _build(
+            skeletons, cache, app_db, source_db, clinic, seed, done_keep, simple, pool, pool_mode
+        )
     finally:
         if pool is not None:
             pool.shutdown(cancel_futures=True)
 
 
-def _build(skeletons, cache, app_db, source_db, clinic, seed, done_keep, simple, pool) -> dict:
+def _build(
+    skeletons, cache, app_db, source_db, clinic, seed, done_keep, simple, pool, pool_mode=None
+) -> dict:
     turns_of = {sk["id"]: sk["plan"][2:] for sk in skeletons}
-    tiers, valid, recover, more = _splits(skeletons, turns_of, seed)
-    fresh = set().union(*tiers)
+    if pool_mode == "C":
+        tiers = [set() for _ in FRESH_TAGS]
+        valid = pick_valid(skeletons, seed, GRPO6_VALID_STAGE)
+        recover, more = set(), set()
+        fresh = {sk["id"] for sk in skeletons}
+    else:
+        tiers, valid, recover, more = _splits(skeletons, turns_of, seed)
+        fresh = set().union(*tiers)
+
+    def wanted(sk) -> bool:  # 풀 A는 보강 11단계 뒤 뼈대만 본다
+        return pool_mode != "A" or bool(FIX11_TAGS & set(sk.get("tags", ())))
+
     out = {
         "scenarios": [],
         "sft": {"train": [], "valid": []},
@@ -780,7 +802,7 @@ def _build(skeletons, cache, app_db, source_db, clinic, seed, done_keep, simple,
     def drop(sk, why, n=1):
         later.append(lambda: drop_now(sk, why, n))
 
-    ran = tool_results(skeletons, cache, pool) if pool is not None else None
+    ran = tool_results([sk for sk in skeletons if wanted(sk)], cache, pool) if pool else None
     rng = random.Random(f"{seed}:{HISTORY_STAGE}")
     prep_more = pick_prep_more(skeletons, fresh, seed) if simple else {}  # 5차 단순화와 같이
     fix11_used: Counter = Counter()  # 보강 11단계 뼈대마다 쓴 변형 수
@@ -789,8 +811,12 @@ def _build(skeletons, cache, app_db, source_db, clinic, seed, done_keep, simple,
     names = [r[0] for r in conn.execute("SELECT name FROM source.emr_procedures")]
     procs_all = (*names, *sks.PROC_AMBIGUOUS, *sks.PROC_UNKNOWN)  # audit.proc_words와 같은 시술 말
     for sk in skeletons:
+        if not wanted(sk):
+            continue
         entry = cache.get(sk["id"])
         count(sk, "skeletons")
+        # 보강 11단계 거르기를 쓰는 뼈대 — 풀 C는 뼈대 전부
+        fix11 = simple and (bool(FIX11_TAGS & set(sk.get("tags", ()))) or pool_mode == "C")
         if entry is None:
             drop(sk, "말투 없음(뼈대)")
             continue
@@ -825,8 +851,7 @@ def _build(skeletons, cache, app_db, source_db, clinic, seed, done_keep, simple,
             # 난수·줄이기 뽑기 밖이라 앞 줄이 그대로
             extra = 2 <= v <= prep_more.get(sk["id"], 0)
             if (
-                simple
-                and FIX11_TAGS & set(sk.get("tags", ()))
+                fix11
                 and any(
                     kinds.ask_intent(u, [], procs_all) == "look"
                     for t, u in zip(sk["turns"], users, strict=True)
@@ -836,8 +861,7 @@ def _build(skeletons, cache, app_db, source_db, clinic, seed, done_keep, simple,
                 drop(sk, "보강 11단계 예약 말이 빈 시간 묻기로 읽힘")
                 continue
             if (
-                simple
-                and FIX11_TAGS & set(sk.get("tags", ()))
+                fix11
                 and any(
                     not asks_draft(u)
                     for t, u in zip(sk["turns"], users, strict=True)
@@ -846,14 +870,20 @@ def _build(skeletons, cache, app_db, source_db, clinic, seed, done_keep, simple,
             ):  # 초안 턴인데 예약 요청 말(asks_draft)이 없는 말투("예약 부탁해요") — 기존 규칙과 같게 버린다
                 drop(sk, "보강 11단계 초안 턴에 예약 말 없음")
                 continue
-            if simple and FIX11_TAGS & set(sk.get("tags", ())):
-                # 모양을 메우는 뼈대라 거르기를 지난 변형 앞 FIX11_VARIANTS개면 된다(학습 시간)
+            if fix11 and pool_mode != "C":
+                # 모양을 메우는 뼈대라 거르기를 지난 변형 앞 FIX11_VARIANTS개면 된다(학습 시간). 풀 A는 거꾸로 — SFT가
+                # 쓴 앞 변형을 건너뛰고 상한 뒤의 통과 변형만
                 if fix11_used[sk["id"]] >= FIX11_VARIANTS:
-                    drop(sk, "보강 11단계 변형 줄임")
-                    continue
-                fix11_used[sk["id"]] += 1
+                    if pool_mode != "A":
+                        drop(sk, "보강 11단계 변형 줄임")
+                        continue
+                else:
+                    fix11_used[sk["id"]] += 1
+                    if pool_mode == "A":
+                        continue
             if (
-                v > 1
+                not pool_mode
+                and v > 1
                 and sk["type"] in THIN_TYPES
                 and not set(sk.get("tags", ())) & KEEP_TAGS
                 and not extra
@@ -956,7 +986,8 @@ def _build(skeletons, cache, app_db, source_db, clinic, seed, done_keep, simple,
             side,
             sk["id"] in fresh or extra,
             wrong,
-            extra,
+            # 풀 C의 한 턴짜리 뼈대(문서 질문)는 첫 턴이 가르치는 턴이다 — 쉬운 첫 턴이어도 남긴다
+            extra or (pool_mode == "C" and len(turns_of[sk["id"]]) == 1),
         )
 
     for item in later:
@@ -978,6 +1009,10 @@ def _build(skeletons, cache, app_db, source_db, clinic, seed, done_keep, simple,
             except RuntimeError:
                 got = None
         finish(got, *rest)
+    if pool_mode:  # 줄이기 뽑기 없이 줄 단위로 빼는 것만
+        out["late"] = late_drops(out)
+        out["simplified"] = {"dropped": simplify.drop_rows(out)}
+        return out
     out["opened"] = thin_open(out, strata, opens, seed)
     out["look_back"] = {}
     out["thinned"] = thin_done(out, strata, done_keep, seed, after, pinned, out["look_back"])
@@ -1019,6 +1054,7 @@ FIX11_TAGS = {
     sks.FIX12,
     sks.FIX13,
 }  # 보강 11단계와 같은 거르기·변형 상한을 쓰는 단계(보강 12단계는 같은 방식)
+GRPO6_VALID_STAGE = "tool_train_valid_grpo6"  # GRPO 전용 뼈대(풀 C)끼리 분할
 FIX11_VARIANTS = (
     2  # 보강 11단계 뼈대에서 쓰는 말투 변형 수(5차 리뷰 반영분 — 줄 수·학습 시간을 맞춘다)
 )

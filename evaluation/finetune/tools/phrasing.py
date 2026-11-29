@@ -230,8 +230,9 @@ def _ok_turn(v) -> bool:
     )
 
 
-def variant_problems(job: dict, variant, earlier: list[dict], texts=()) -> list[str]:
-    """변형 하나의 문제 — earlier는 앞서 통과한 변형(같은 문장 검사), texts는 dev·test 문장(닮음 검사)"""
+def variant_problems(job: dict, variant, earlier: list[dict], texts=(), extra=None) -> list[str]:
+    """변형 하나의 문제 — earlier는 앞서 통과한 변형(같은 문장 검사), texts는 dev·test 문장(닮음 검사). extra(job,
+    variant) → 문제 목록이면 그 검사도 더한다(GRPO 전용 말투 — grpo_pool)"""
     turns = job["checks"]["turns"]
     got = variant.get("turns") if isinstance(variant, dict) else None
     if not isinstance(got, list) or len(got) != len(turns):
@@ -264,8 +265,10 @@ def variant_problems(job: dict, variant, earlier: list[dict], texts=()) -> list[
         out += [f"턴 {n}: {e}" for e in intent_problems(seed, tools, user)]
         if missing := [c["name"] for c in t["cards"] if not said(reply, c["name"])]:
             out.append(f"턴 {n}: 답에 카드 이름 없음({', '.join(missing)})")
-        if extra := numbers(reply) - numbers(" ".join([*t["result_brief"], user])):
-            out.append(f"턴 {n}: 답에 결과 밖 숫자 {sorted(extra)}")
+        if more := numbers(reply) - numbers(" ".join([*t["result_brief"], user])):
+            out.append(f"턴 {n}: 답에 결과 밖 숫자 {sorted(more)}")
+    if extra is not None and not out:
+        out += extra(job, variant)
     return out
 
 
@@ -298,11 +301,11 @@ def _job_seeds_tools(job: dict) -> list[tuple[str, list[str]]]:
     return list(zip(seeds, tools, strict=True))
 
 
-def _judge(job: dict, output, texts) -> tuple[list[dict], list[str]]:
+def _judge(job: dict, output, texts, extra=None) -> tuple[list[dict], list[str]]:
     """(통과 변형, 버린 변형의 문제)"""
     kept, errors = [], []
     for i, v in enumerate(output["variants"], 1):
-        if errs := variant_problems(job, v, kept, texts):
+        if errs := variant_problems(job, v, kept, texts, extra):
             errors += [f"변형 {i} {e}" for e in errs]
         else:
             kept.append(v)
@@ -313,19 +316,19 @@ def _shape_ok(output) -> bool:
     return isinstance(output, dict) and isinstance(output.get("variants"), list)
 
 
-def problems(job: dict, output, texts=()) -> list[str]:
+def problems(job: dict, output, texts=(), extra=None) -> list[str]:
     """작업 검사 — 빈 목록이면 통과(통과 변형 MIN_VARIANTS개 이상). 실패면 버린 변형마다 문제"""
     if not _shape_ok(output):
         return ["출력이 {variants: [...]} 아님"]
-    kept, errors = _judge(job, output, texts)
+    kept, errors = _judge(job, output, texts, extra)
     if len(kept) >= MIN_VARIANTS:
         return []
     return [f"통과 변형 {len(kept)}개 — {MIN_VARIANTS}개 미만", *errors]
 
 
-def passing(job: dict, output, texts=()) -> list[dict]:
+def passing(job: dict, output, texts=(), extra=None) -> list[dict]:
     """통과한 변형 — 캐시에 이것만 남긴다"""
-    return _judge(job, output, texts)[0] if _shape_ok(output) else []
+    return _judge(job, output, texts, extra)[0] if _shape_ok(output) else []
 
 
 # ── 내보내기·들여오기·검사 ───────────────────────────────────
@@ -384,7 +387,7 @@ def _jobs(root: Path) -> dict[str, dict]:
     return {j["key"]: j for j in read_jsonl(path)} if path.exists() else {}
 
 
-def import_results(root: Path = LLM_DIR, texts=()) -> dict[str, int]:
+def import_results(root: Path = LLM_DIR, texts=(), extra=None) -> dict[str, int]:
     """결과 파일 전부를 검사해 캐시에 넣고 지운다 — {ok, failed, unknown, duplicate, bad}(llm_jobs.import_results와
     같은 뜻). 들여온 작업은 작업 파일에서 뺀다(fill-api·split이 다시 채우지 않게 — 실패는 다음 export가 다시 낸다)"""
     jobs = _jobs(root)
@@ -405,7 +408,8 @@ def import_results(root: Path = LLM_DIR, texts=()) -> dict[str, int]:
             report["duplicate"] += len(rows)
             continue
         judged = [
-            (r, [r["error"]] if "error" in r else problems(job, r["output"], texts)) for r in rows
+            (r, [r["error"]] if "error" in r else problems(job, r["output"], texts, extra))
+            for r in rows
         ]
         r, errors = next((x for x in judged if not x[1]), judged[0])
         report["duplicate"] += len(rows) - 1
@@ -418,7 +422,9 @@ def import_results(root: Path = LLM_DIR, texts=()) -> dict[str, int]:
             | {
                 "status": status,
                 "source": r["source"],
-                "output": None if errors else {"variants": passing(job, r["output"], texts)},
+                "output": None
+                if errors
+                else {"variants": passing(job, r["output"], texts, extra)},
                 "errors": errors,
                 "cards": [t["cards"] for t in job["checks"]["turns"]],
             }
@@ -431,7 +437,7 @@ def import_results(root: Path = LLM_DIR, texts=()) -> dict[str, int]:
     return report
 
 
-def check(root: Path, path: Path, texts=()) -> dict[str, list[str]]:
+def check(root: Path, path: Path, texts=(), extra=None) -> dict[str, list[str]]:
     """결과 파일 하나를 들여오지 않고 검사만 — {키(형식이 깨진 줄은 '줄 N'): 문제}"""
     jobs, out = _jobs(root), {}
     for n, r, bad in _results(path):
@@ -444,7 +450,7 @@ def check(root: Path, path: Path, texts=()) -> dict[str, list[str]]:
             if job is None
             else [r["error"]]
             if "error" in r
-            else problems(job, r["output"], texts)
+            else problems(job, r["output"], texts, extra)
         )
         if errors:
             out[r["key"]] = errors

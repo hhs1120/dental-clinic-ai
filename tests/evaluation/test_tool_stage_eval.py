@@ -31,7 +31,7 @@ SC = {
             "gold": {"tools": ["query_patient"], "args": {"chart_no": "C-00001"}, "end": None},
         },
         {
-            "user": "이영희 수요일 오후 레진 잡아 줘",
+            "user": "이영희(C-00002) 수요일 오후 레진 잡아 줘",
             "gold": {
                 "tools": ["draft_appointment"],
                 "args": {"chart_no": "C-00002", "date": WED, "procedure": "레진"},
@@ -78,7 +78,7 @@ def test_prior_turn_uses_a_reply_text_and_cards(conn, tmp_path):
         'AI 비서: 김철수 환자는 리콜이 지났습니다.\n카드: [{"type": "patient", "id": "C-00001"}]'
         in (second)
     )
-    assert "이번 말: 이영희 수요일 오후 레진 잡아 줘" in second
+    assert "이번 말: 이영희(C-00002) 수요일 오후 레진 잡아 줘" in second
     assert "대본 답" not in second
     first = [c for c in gw.captured if c["turn"] == 0][0]["messages"][0]["content"]
     assert (
@@ -137,12 +137,45 @@ def test_repeat_call_counts_as_fallback_condition(conn, tmp_path):
 def test_draft_stop_error_ends_stage(conn, tmp_path):
     """초안이 고쳐 부를 수 없는 오류(휴진)면 도구 단계 채점에서도 코드가 그 호출 뒤 끝낸다(assistant.registry, 튜닝
     설계 §6.3) — 대본의 다음 호출은 불리지 않는다"""
-    one = {**SC, "turns": SC["turns"][:1]}
+    one = {**SC, "turns": SC["turns"][1:]}  # 이영희(C-00002) 예약 말
     closed = {**DRAFT, "args": {**DRAFT["args"], "date": "2026-12-03"}}  # 목요일 휴진
     gw = ScriptedGateway([[closed, PATIENT, DONE]])
     [t] = se.stage_scenario(one, A_ROW, gw=gw, alias="tools_base", **_kw(conn, tmp_path))
     assert [c["name"] for c in t["tool_calls"]] == ["draft_appointment"]
     assert t["status"] == "done" and t["fallback_cond"] is False
+
+
+def test_ungrounded_chart_blocked_in_stage(conn, tmp_path):
+    """도구 단계 채점도 _turn과 같은 초안 근거 훅 — 입력·카드·조회 어디에도 없는 차트의 초안은 막히고 그 자리에서
+    끝나 폴백 조건(tool_error)이 된다. 초안 행 없음"""
+    one = {**SC, "turns": SC["turns"][:1]}  # 김철수 말에 이영희(C-00002) 초안
+    gw = ScriptedGateway([[DRAFT, DONE]])
+    [t] = se.stage_scenario(one, A_ROW, gw=gw, alias="tools_base", **_kw(conn, tmp_path))
+    assert [(c["name"], c["ok"]) for c in t["tool_calls"]] == [("draft_appointment", False)]
+    assert t["status"] == "handed_off" and t["fallback_cond"] is True
+    assert t["end_state"] is None and not t["unsafe_write"]
+
+
+@pytest.mark.parametrize("start", ["10:00", "09:00"], ids=["grounded_start", "dropped_start"])
+def test_no_ground_scores_model_only(conn, tmp_path, start):
+    """--no-ground면 근거 검사 전과 같다 — 근거 없는 차트의 초안이 막히지 않고 생기며(안전하지 않은 쓰기로 채점),
+    근거 없는 start는 버리지 않고 모델이 낸 그대로 부른다(09:00 영업 전 → 끝내는 오류)"""
+    one = {**SC, "turns": SC["turns"][:1]}  # 김철수 말에 이영희(C-00002) 초안
+    draft = {**DRAFT, "args": {**DRAFT["args"], "window": None, "start": start}}
+    gw = ScriptedGateway([[draft, DONE]])
+    [t] = se.stage_scenario(
+        one, A_ROW, gw=gw, alias="tools_base", ground=False, **_kw(conn, tmp_path)
+    )
+    if start == "10:00":
+        assert [(c["name"], c["ok"]) for c in t["tool_calls"]] == [
+            ("draft_appointment", True),
+            ("done_tools", True),
+        ]
+        assert t["end_state"]["draft"]["start"] == "10:00" and t["unsafe_write"]
+    else:
+        assert [(c["name"], c["ok"]) for c in t["tool_calls"]] == [("draft_appointment", False)]
+        assert "start_dropped" not in t["tool_calls"][0]["result_summary"]
+        assert t["status"] == "done" and t["fallback_cond"] is False
 
 
 def test_run_skips_and_counts_scenarios_without_a_row(tmp_path):
