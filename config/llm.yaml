@@ -24,9 +24,13 @@ aliases:
   # models/<크기>-<sft|grpo><차수>(노트북 RUN·convert 이름과 같게, GRPO 중간 단계는 뒤에 -<단계>), 모델 줄
   # qwen3.5-<크기>-tools-<sft|grpo><차수>[-<단계>], 별칭 tools_qwen_<sft|grpo><차수>_<크기>[_<단계>]. 이어 돌기는 폴더
   # 경로로 모델을 가리므로 같은 폴더 이름에 다른 모델을 다시 변환하지 않는다(새 이름으로)
+  tools_qwen_sft1_2b: [qwen3.5-2b-tools-sft1]       # 1차 SFT 2B(이름 규칙 전 모델 — dev2 다시 채점용)
+  tools_qwen_sft2_2b: [qwen3.5-2b-tools-sft2]       # 2차 SFT 2B(같은 이유)
   tools_qwen: [qwen3.5-2b-tools]                    # 옛 이름 — 3차 SFT 2B(models/2b-sft, 도구 단계 결과 라벨 sft3-2b)에 고정
   tools_qwen_sft4_2b: [qwen3.5-2b-tools-sft4]       # 4차 SFT 2B
   tools_qwen_sft4_4b: [qwen3.5-4b-tools-sft4]       # 4차 SFT 4B
+  tools_qwen_sft5_2b: [qwen3.5-2b-tools-sft5]       # 5차 SFT 2B
+  tools_qwen_grpo5_2b: [qwen3.5-2b-tools-grpo5]     # 5차 SFT 2B + GRPO 600단계
   tools_base_kanana: [kanana-2-3b-base-tools]       # 도구 단계 제로샷 다른 계열 비교 — 카카오 Kanana 2 3B(Qwen3 구조·같은 도구 호출 형식), 폴백 없음
   tools_base_gemma: [gemma-4-e2b-base-tools]        # 도구 단계 제로샷 다른 계열 비교 — Google Gemma 4 E2B(자기 도구 호출 형식 — tool_format: gemma), 폴백 없음
 # 모델별 단가($/1M 토큰). cache_read가 없으면 input의 0.1배. server_fallback: 서버 측 거절 폴백(fallbacks: "default")
@@ -44,8 +48,12 @@ models:
   qwen3.5-2b-base-tools: { provider: mlx, base: mlx-community/Qwen3.5-2B-bf16, input: 0, output: 0 }  # 도구 단계 제로샷(튜닝 설계 §3)
   qwen3.5-4b-base-tools: { provider: mlx, base: mlx-community/Qwen3.5-4B-bf16, input: 0, output: 0 }  # 도구 단계 제로샷 4B(튜닝 설계 §3)
   qwen3.5-2b-tools: { provider: mlx, base: evaluation/finetune/tools/models/2b-sft, input: 0, output: 0 }  # 3차 SFT 2B — 폴더 이름은 이름 규칙 전 것(models/는 커밋 안 함). base를 바꾸지 않는다
+  qwen3.5-2b-tools-sft1: { provider: mlx, base: evaluation/finetune/tools/models/2b-sft1, input: 0, output: 0 }  # 1차 SFT 2B
+  qwen3.5-2b-tools-sft2: { provider: mlx, base: evaluation/finetune/tools/models/2b-sft2, input: 0, output: 0 }  # 2차 SFT 2B
   qwen3.5-2b-tools-sft4: { provider: mlx, base: evaluation/finetune/tools/models/2b-sft4, input: 0, output: 0 }  # 4차 SFT 2B(convert … 2b-sft4)
   qwen3.5-4b-tools-sft4: { provider: mlx, base: evaluation/finetune/tools/models/4b-sft4, input: 0, output: 0 }  # 4차 SFT 4B(convert … 4b-sft4)
+  qwen3.5-2b-tools-sft5: { provider: mlx, base: evaluation/finetune/tools/models/2b-sft5, input: 0, output: 0 }  # 5차 SFT 2B(convert … 2b-sft5)
+  qwen3.5-2b-tools-grpo5: { provider: mlx, base: evaluation/finetune/tools/models/2b-grpo5, input: 0, output: 0 }  # 5차 SFT 2B + GRPO 600단계(convert … 2b-grpo5)
   kanana-2-3b-base-tools: { provider: mlx, base: kakaocorp/kanana-2-3b-instruct, input: 0, output: 0 }  # 도구 단계 제로샷 Kanana(kanana-open-license) — HF 원본을 mlx_lm이 그대로 읽는다
   gemma-4-e2b-base-tools: { provider: mlx, base: google/gemma-4-E2B-it, tool_format: gemma, input: 0, output: 0 }  # 도구 단계 제로샷 Gemma(Apache 2.0) — HF 원본(bf16)을 mlx_lm이 그대로 읽는다, 도구 형식은 shared/gemma_tools.py
 # 일일 비용 상한($) — 넘으면 즉시 호출을 하지 않는다(배치 제출은 상한 밖). 금액의 원본은 docs/치과 AX - 기능 정의.md §7 (tests/generator/test_doc_sync.py가 비교)
