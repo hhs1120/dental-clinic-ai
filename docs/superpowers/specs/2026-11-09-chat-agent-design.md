@@ -1,4 +1,4 @@
-# ③ 물어보기 설계 — 질문하기·검색 요약·문서함
+# ③ 물어보기 설계 — 챗 에이전트·검색 요약·문서함
 
 원본: `docs/치과 AX - 기능 정의.md` §4 ③(목적·검색 대상·화면·API·완료 기준)·§9 "③ 챗 착수 시" 줄, `docs/치과 AX - 앱 설계.md` §2(`ax_llm_calls`)·§3(검색·`ax_search_logs`·인용 확인·도구)·§3b(하네스)·§7.1(LLM)·§9(`/ask`), `docs/치과 AX - 평가 설계.md` §3(문항·채점·지표·단순 RAG 기준선), `docs/치과 AX - AI 실험 기록.md` §4(남은 차트 실패)·§6(청크 겹침). 이 문서는 그 규칙을 코드로 옮길 때 새로 정한 것만 적는다.
 
@@ -16,13 +16,13 @@
 
 ## 범위 — 브랜치 셋, 이 문서는 앞의 둘
 
-1. **`feat/chat-agent`**: 질문하기 에이전트(도구 6개·SSE·인용 확인·숫자 후검증·거절), `ax_search_logs`, `POST /chat`, 질문하기 탭, `eval_hooks.chat`·단순 RAG 기준선·새 지표 둘, 마지막 단계로 청크 겹침 비교
+1. **`feat/chat-agent`**: 챗 에이전트(도구 6개·SSE·인용 확인·숫자 후검증·거절), `ax_search_logs`, `POST /chat`, `eval_hooks.chat`·단순 RAG 기준선·새 지표 둘, 마지막 단계로 청크 겹침 비교
 2. **`feat/search-summary-docs`**: 기록 검색 AI 요약 + "이걸로 질문하기"·"근거 더 보기" 연결, 문서함(`GET /documents`·`/documents/{id}`, 탭)
 3. **`feat/doc-draft`**: 문서 초안 에이전트 — 착수할 때 따로 설계한다(기능 정의 §9 "③ 문서 초안 착수 시")
 
 각 브랜치는 앞 PR이 머지된 뒤 main에서 딴다.
 
-안 하는 것: 멀티턴, 토큰 스트리밍(진행 이벤트만), 문서 초안(브랜치 3), `backend`가 `master` 값을 읽는 방법(앱 설계 §8 — ④·⑤·⑧ 착수 때. 기존 `query_tools.SCALING`은 그대로 둔다), 검색 지표 실험(이미 끝남 — 실험 기록 §1~§5), `search_docs`의 `doc_type` 필터(내 결정 — `source_types`의 문서/사례 구분으로 충분하다고 보고 기능 정의 §9의 이 항목을 "안 씀"으로 닫는다).
+안 하는 것: 멀티턴, 토큰 스트리밍(진행 이벤트만), 문서 초안(브랜치 3), 검색 지표 실험(이미 끝남 — 실험 기록 §1~§5), `search_docs`의 `doc_type` 필터(내 결정 — `source_types`의 문서/사례 구분으로 충분하다고 보고 기능 정의 §9의 이 항목을 "안 씀"으로 닫는다).
 
 실패로 볼 것: 검색·조회하지 않은 청크를 인용한 답이 화면에 나가는 것, 도구 결과·질문에 없는 숫자가 든 답이 화면에 나가는 것, 공지형 질문에 옛 값만으로 답하는 것, 거절형이 아닌 질문을 `refuse`하는 비율이 기준선보다 크게 느는 것, 차트 결과에 환자 이름이 나오는 것, 평가 실행이 운영 로그(`is_eval=0`)에 섞이는 것.
 
@@ -59,7 +59,7 @@
 ### `query_charts`
 
 - **인자**(`backend/query_tools.py` `ChartArgs`, Pydantic): `procedure`(시술 이름 또는 별칭, 필수), `prev_procedure?`(바로 앞에 같은 환자가 받은 시술), `min_gap_days?`·`max_gap_days?`(앞 시술과의 간격), `same_tooth?`(앞 시술과 같은 치아, 기본 거짓), `date_from?/date_to?`, `chart_no?`, `limit?`(기본 10)
-- **시술 이름 해석**: `source.sqlite` `emr_procedures`의 `name`·`aliases`에서 찾는다(새 상수를 박지 않는다 — 앱 설계 §8을 풀지 않고 비켜 간다). 여러 시술에 걸리는 별칭은 후보 목록을 돌려주고 결과는 비운다(실험 기록 §4·§5 별칭 오탐과 같은 이유)
+- **시술 이름 해석**: `source.sqlite` `emr_procedures`의 `name`·`aliases`에서 찾는다(새 상수를 박지 않는다). 여러 시술에 걸리는 별칭은 후보 목록을 돌려주고 결과는 비운다(실험 기록 §4·§5 별칭 오탐과 같은 이유)
 - **반환**: `{count, results: [{id: "chart:<treatment_id>", chart_no, performed_at, procedure, tooth_no, dx_code, note, prev: {procedure, performed_at, gap_days}?}]}` — 환자 이름 없음(차트 서술은 비식별, 앱 설계 §3). `event_date ≤ TODAY` 강제
 - **경계**: 간격은 같은 환자의 `emr_treatments.performed_at` 날짜 차이(일). "닷새도 안 돼서" = `max_gap_days=4`처럼 해석은 모델이 하고 도구는 숫자만 받는다
 
@@ -74,7 +74,7 @@
 
 - **`POST /chat`** `{question}` → SSE. 이벤트: `step`(도구 이름·한 줄 요약 — "문서 찾는 중", "환자 조회 중"), `answer`(`{status, text, sources[]}` — `sources`는 `cited_ids`를 기록 검색 카드 형식(`backend/search_cards.py`)으로), `error`. 한 질문이 끝나면 스트림을 닫는다
 - **동시 쓰기**: 앱 DB 연결에 WAL + `busy_timeout`을 켠다(`backend/db.py`). SSE 요청이 쓰는 동안 다른 화면의 쓰기가 막히지 않게. `save-demo`가 생기면 `-wal` 파일도 함께 복사해야 한다는 것을 앱 설계 §6에 적는다
-- **질문하기 탭**(`/ask`, 와이어프레임 `index-v2.html` `askChat`): 질문 입력 → 진행 단계 표시 → 답변 카드(답 + 출처 카드, 차트 출처는 차트 번호). 거절·실패는 고정 문구. 탭을 바꿔도 입력 유지(기능 정의 §4 ③). "근거 더 보기"·"이걸로 질문하기" 연결은 브랜치 2
+- **화면**: 챗은 화면 탭이 아니라 AI 비서가 문서 질문에 부르는 하위 에이전트다(`ask_records`, 기능 정의 §4 ③). `POST /chat`·`GET /chat/{log_id}`는 남는다
 
 ### 평가
 
@@ -101,4 +101,4 @@
 
 ## 빌더에게 남긴 것
 
-함수 내부 구조, SSE 구현 방식(FastAPI `StreamingResponse` 등), 진행 이벤트 문구, 프롬프트 문장, 화면 세부(와이어프레임 따름), `CHAT_MAX_USD` 값, Voyage 기록 시점, 테스트 구성(가짜 게이트웨이 스크립트는 `tests/backend/test_followup.py`의 `Script` 방식 참고).
+함수 내부 구조, SSE 구현 방식(FastAPI `StreamingResponse` 등), 진행 이벤트 문구, 프롬프트 문장, 화면 세부, `CHAT_MAX_USD` 값, Voyage 기록 시점, 테스트 구성(가짜 게이트웨이 스크립트는 `tests/backend/test_followup.py`의 `Script` 방식 참고).

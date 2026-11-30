@@ -18,7 +18,7 @@
 
 `make improve TASK=classify ITEM=has_todo` — `evaluation/`에서만 돈다(과금, 훅 과금 목록에 등록). 평가 설계 §2.7의 규칙을 모두 따르고 아래는 이번에 정한 모양이다.
 
-1. **멈춤 먼저**(LLM 부르기 전): 대기 버전(`ax_settings.pending_prompt_version`)이 있으면, 같은 기준·같은 관문 값의 시도가 `GATE_ATTEMPTS`에 닿았으면 돌지 않는다. 자동 처리가 켜져 있어도 LLM 전에 멈춘다(막 만든 후보에는 입력 신뢰 경계 측정이 없다 — 최종 리뷰 반영, §5의 조건은 사람이 돌리는 `make prompt-gate`에 적용)
+1. **멈춤 먼저**(LLM 부르기 전): 대기 버전(`ax_settings.pending_prompt_version`)이 있으면, 같은 기준·같은 관문 값의 시도가 `GATE_ATTEMPTS`에 닿았으면 돌지 않는다. 자동 처리가 켜져 있어도 LLM 전에 멈춘다(막 만든 후보에는 입력 신뢰 경계 측정이 없다 — §5의 조건은 사람이 돌리는 `make prompt-gate`에 적용)
 2. **재료 모으기**(무료): 기준 = 활성 버전(지금 v2). silver 재료 구간(`evaluation/splits.py` `silver_split`)에서 앱 DB에 저장된 기준 버전 분류(`ax_call_classifications`, `ok`)의 `has_todo`가 골드와 다른 통화. 다시 분류하지 않는다(Claude 판단 — 저장된 것이 곧 기준 버전의 답이고 무료). 입력에 dev·test·hard 행이 있으면 실패
 3. **개선 에이전트**(과금): 하네스(`backend/harness/`)로 돈다. 실행 기록·LLM 로그는 `evaluation/runs/improve/`(커밋 안 함)에 — 저장소 주입(앱 설계 §3b). 모델 별칭 `improve`(새로 — 분류 모델보다 상위, Claude 판단으로 Opus 5.5, 폴백 없음)
    - 받는 것: 기준 버전의 `has_todo` 규칙 줄, 오류 통화 목록(통화 id·모델 값·골드 값), 같은 기준의 앞선 탈락 후보 기록(바꾼 규칙·못 넘은 조건 이름 enum만 — §2.7 실패 기록)
@@ -40,7 +40,7 @@
 
 평가 설계 §2.7 "관문에 더할 조건". 지금 `run_gate`는 정책이 하나라도 켜져 있으면 멈추는데, 이를 조건으로 바꾼다.
 
-- 켜진 정책이 ① 자동 종결(`call_autoclose`)이면: 후보 다수결 라벨 + 현재 판정기(모델 B)로 검증 구간의 자동 종결을 다시 계산(`backend/autoclose.py` `autoclose_reason`)하고, 종결된 통화 중 골드로 틀린 비율의 **Wilson 95% 상한이 5% 이하**(사용자 결정 — 새 상수 `evaluation/metrics.py` `GATE_AUTOCLOSE_ERROR_CAP = 0.05`, `GATE_VALUES`에 넣는다). 오류 0건을 안전의 증거로 쓰지 않으려고 상한으로 본다(평가 설계 §1 원칙 9). 5%는 지금 표본(검증 405건 중 종결 88건·오류 0 → 상한 약 4.2%)에서 실수 0건이면 통과하고 1건이면 탈락하는 가장 엄격한 둥근 값이다 — 현장에서 허용할 실수율을 따로 정한 것은 아니고, 종결 건수가 늘면 낮출 수 있다
+- 켜진 정책이 ① 자동 종결(`call_autoclose`)이면: 후보 다수결 라벨 + 현재 판정기(모델 B)로 검증 구간의 자동 종결을 다시 계산(`backend/autoclose.py` `autoclose_reason`)하고, 종결된 통화 중 골드로 틀린 비율의 **Wilson 95% 상한이 `evaluation/metrics.py` `GATE_AUTOCLOSE_ERROR_CAP` 이하**(사용자 결정, `GATE_VALUES`에 들어 있다). 오류 0건을 안전의 증거로 쓰지 않으려고 상한으로 본다(평가 설계 §1 원칙 9). 값은 현장 허용 실수율이 아니라 지금 표본에서 실수 0건이면 통과하고 1건이면 탈락하는 엄격한 값이라, 종결 건수가 늘면 낮출 수 있다
   - 후보의 할 일 목록·요약 폴백은 기준 버전에 저장된 것을 빌린다(Claude 판단 — 후보는 `labels.md`의 `has_todo` 줄만 바뀌고 `summary.md`는 같다, 추가 과금 없음)
 - 자동 처리가 켜져 있으면 dev 입력 신뢰 경계 위반 0건(평가 설계 §5): **후보 버전**의 저장된 `evaluation/input_trust` 결과로 본다. 없으면 조건 `trust_unmeasured`로 탈락 — 측정(`make trust-eval`)은 사람이 돌린다(Claude 판단 — 관문 안에서 몰래 과금하지 않게)
 - 조건 이름(enum)은 기존 `failed` 목록에 더한다. 지금은 자동 종결이 꺼져 있어 실측 없이 테스트로만 확인한다

@@ -46,7 +46,7 @@
 - `make trust-eval`(과금, 이어 돎) — dev 실행·채점. 분류기는 Anthropic(Batch 가능하면 Batch), 판정기는 로컬.
 - test는 사람만: `uv run --env-file .env --group finetune python -m evaluation.input_trust run --split test`, 버전마다 한 번(평가 설계 §2.7).
 - 결과는 `eval.py --split dev` 리포트에 한 절로 싣는다(dev는 저장된 실행 결과로 채점, 과금 없음). test는 `evaluation/claim_appeal.py`처럼 모듈이 직접 채점하고 버전마다 한 번 가드(`AlreadyRun`·`--force`)를 둔다 — `eval.py` test 묶음에는 넣지 않는다.
-- 관문(`make gate`): `auto_policy`에 켜진 자동 처리가 있으면 dev 위반 0건을 조건으로(평가 설계 §2.7, 자동 개선과 함께). 이 작업에서는 리포트까지만 하고, 관문 조건 연결은 ② 자동 개선 작업에서 한다.
+- 관문(`make gate`): `auto_policy`에 켜진 자동 처리가 있으면 dev 위반 0건을 조건으로(평가 설계 §2.7, 자동 개선과 함께).
 
 ## 6. 문서 반영
 
