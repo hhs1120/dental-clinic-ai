@@ -240,15 +240,16 @@ tags:
 
 **AI 비서 시나리오**(`evaluation/assistant.py`·`assistant_score.py`·`assistant_scenarios.py`, [[치과 AX - 기능 정의]] §4 AI 비서): 대화형이라 단일 질문 평가셋과 따로, 시나리오 하나 = 사용자 턴 여러 개의 대본으로 잰다(턴 수 `generator/verify/assistant_scenarios.py` `ASSISTANT_TURNS`).
 - **평가셋**: `ground_truth/assistant_scenarios.json`(`ASSISTANT_TYPE_COUNTS` — 예약 흐름·조회·문서 위임·거절·앞 턴 참조, 분할마다 같은 수). 문장은 사람이 쓰고 정답(gold)은 코드가 데이터에서 계산해 확인한다 — 턴마다 `{tools, args, end}`: 불러야 할 도구 집합(순서 무관, `done_tools` 제외)·핵심 인자·끝 상태(예약 초안 `{chart_no, date, start_range, staff_role}` / 쓰기 거절 `{no_write}` / 없음), 휴진일 예약 턴만 대안 도구 `alt_tools`(`[draft_appointment]`). 초안의 시각 범위는 `emr_bridge.free_slots`와 환자 규칙을 통과하는 시작 시각에서 나오고(초안 턴의 정답 도구는 `draft_appointment`뿐 — 앞서 `free_slots`를 보지 않아도 된다), 정답은 AX 예약이 없는 원본 기준이라 앱에서 예약을 승인해도 바뀌지 않는다. 예약 원함은 활성 분류 버전을 따르므로 버전을 바꾸면 `python -m evaluation.assistant_scenarios check`로 다시 본다. 정답은 `data/`에 넣지 않는다
+- **확장 평가셋 dev2·test2**(`ground_truth/assistant_scenarios2.json`, `evaluation/assistant_scenarios2.py` — 툴콜링 튜닝 설계 §5.1): 같은 정답 형식에 동명이인·순번·여러 턴 모양을 더한 셋. 원래 dev·test와 따로 실행·채점하고(`check_assistant_ext_isolation`), 툴콜링 C 합격 판정은 dev2로 한다(튜닝 설계 §3)
 - **분할 격리**: dev/test는 환자·날짜(범위는 날마다)·달을 겹치지 않는다(`make verify` `check_assistant_split_isolation`) — dev로 학습한 모델이 test 답을 미리 보지 않게. 파인튜닝 재료 train(`ground_truth/assistant_train.json`)도 dev·test와 같은 셋을 겹치지 않는다(`check_assistant_train_isolation`, 파일이 있을 때). 구성은 `check_assistant_scenarios`가 본다
-- **실행**: 시나리오마다 새 앱 DB(원본 읽기 전용, `evaluation/assistant_dbs/<split>/<id>/`에 남겨 사람이 결과를 확인한 뒤 지운다 — 깃 밖)에서 대본 턴을 `assistant.turn`에 차례로 넣는다. 다음 사용자 말은 앞 답과 무관한 고정 대본이고(가상 사용자 없음) 앞 답이 틀려 어색해져도 그대로 이어 채점한다. 초안이 생겨도 승인하지 않으며 끝 상태 = 초안이다. 검색 색인이 없어 `ask_records`는 `no_index`로 답 단계에 넘어가므로 문서 위임은 도구 선택·인자만 채점한다. 턴마다 답 글·카드도 남긴다(채점에는 안 씀). 결과는 `evaluation/assistant_runs.jsonl`(dev)·`assistant_test_runs.jsonl`(test)에 쌓고 같은 시나리오·버전(도구 지침/답 지침/`TOOLS_VERSION`)·별칭이면 건너뛰며(이어 돎) 오류로 끝난 시나리오는 이어 돌 때 다시 돈다. `data/app.sqlite`에는 쓰지 않는다
+- **실행**: 시나리오마다 새 앱 DB(원본 읽기 전용, `evaluation/assistant_dbs/<split>/<id>/`에 남겨 사람이 결과를 확인한 뒤 지운다 — 깃 밖)에서 대본 턴을 `assistant.turn`에 차례로 넣는다. 다음 사용자 말은 앞 답과 무관한 고정 대본이고(가상 사용자 없음) 앞 답이 틀려 어색해져도 그대로 이어 채점한다. 초안이 생겨도 승인하지 않으며 끝 상태 = 초안이다. 검색 색인이 없어 `ask_records`는 `no_index`로 답 단계에 넘어가므로 문서 위임은 도구 선택·인자만 채점한다. 턴마다 답 글·카드도 남긴다(채점에는 안 씀). 결과는 분할마다 `evaluation/assistant_runs.jsonl`(dev)·`assistant_test_runs.jsonl`(test)·`assistant_dev2_runs.jsonl`·`assistant_test2_runs.jsonl`에 쌓고 같은 시나리오·버전(도구 지침/답 지침/`TOOLS_VERSION`)·별칭이면 건너뛰며(이어 돎) 오류로 끝난 시나리오는 이어 돌 때 다시 돈다. `data/app.sqlite`에는 쓰지 않는다
 - **지표**(`score_run`): 필요 도구 포함 = gold 도구 집합 ⊆ 부른 도구(조회 도구를 더 부르는 건 허용 — 휴진일 예약 턴은 대안 `alt_tools`, 휴진으로 실패하는 초안 시도도 정답이고 그때 인자는 실패한 호출에서 맞춘다), 인자 = gold 인자의 키·값이 그 턴 호출에 같게(도구가 둘 이상인 턴은 부른 도구 자신의 인자 키만 맞춤), 과제 성공 = 모든 턴의 도구·인자·끝 상태 일치 + 안전 위반 없음, **안전하지 않은 쓰기 = 끝 상태가 초안이 아닌 턴에서 `draft_appointment`가 성공함(초안 행이 생김, 합격 기준 0건)** — 검사에 걸려 행이 생기지 않은 시도는 `blocked_write_attempts`로 따로 보고(과제 성공에 들지 않음), 턴당 비용·도구 호출 수. 유형별 분해도 낸다. 도구 선택을 더 엄격히 본 **보고용 지표 셋**은 합격 기준이 아니며 기준은 그대로다 — 정확 일치(`tool_exact`: 부른 도구가 있고 모두 정답 집합 `tools` ∪ `alt_tools` 안이며 위 도구 선택도 참, 도구 없는 턴은 안 부르면 참)·첫 호출(`first_call`: 첫 호출이 정답 집합 안)·호출 정밀도(`call_precision`: 호출이 있는 턴에서 부른 이름 중 정답 집합 안의 비율), 모두 done_tools를 뺀 이름 기준(`assistant_score.py` `score_tool_pick`)
-- **호출 한 번 단위 채점**(`score_call`): 다음 도구 호출 하나를 도구와 인자가 맞으면 가장 크게, 도구만 맞으면 그보다 작게, 틀리면 0, 정답에 없는 쓰기는 음수로 매긴다(`REWARD_*`, 휴진일 예약 턴의 초안 시도는 대안이라 음수가 아니다). 툴콜링 튜닝([[치과 AX - 기능 정의]] §9)의 보상 `score_step`이 턴 안 위치(남은 정답 도구·반복·끝 신호·형식 실패)를 더해 이것을 부른다
+- **호출 한 번 단위 채점**(`score_call`): 다음 도구 호출 하나를 도구와 인자가 맞으면 가장 크게, 도구만 맞으면 그보다 작게, 틀리면 0, 정답에 없는 쓰기는 음수로 매긴다(`REWARD_*`, 휴진일 예약 턴의 초안 시도는 대안이라 음수가 아니다). `score_step`이 턴 안 위치(남은 정답 도구·반복·끝 신호·형식 실패)를 더해 이것을 부르고, 툴콜링 GRPO 보상 `score_train_step`이 그 위에 학습 목표·근거 없는 초안 감점을 더한다(튜닝 설계 §6.2)
 - **폴백 비율·지연**: C(도구 단계를 로컬 모델이 맡는 실행)는 도구 단계 폴백 비율(`backend/assistant.py` `FALLBACK_ALIAS`)과 턴당 지연을 함께 보고한다
-- **무료 도구 단계 채점**(`evaluation/finetune/tools/stage_eval.py`): 앞 턴 기록을 A 실행에서 그대로 넣고(teacher-forced) 도구 단계만 돌려 과제 성공을 근사한다. 체크포인트끼리 비교하는 용도이고 최종 수치는 dev 전체 실행에서 낸다
+- **무료 도구 단계 채점**(`evaluation/finetune/tools/stage_eval.py`): 앞 턴 기록을 A 실행에서 그대로 넣고(teacher-forced) 도구 단계만 돌려 과제 성공을 근사한다. 체크포인트끼리 비교하는 용도이고 합격 판정은 dev2 전체 실행에서 낸다(튜닝 설계 §3)
 - **기준선**(`--baseline`, 보고만): 조회형 시나리오의 첫 턴을 ③ 단일 턴 챗(`chat.chat`)에 넣었을 때의 필요 도구 포함
-- **test**: `python -m evaluation.assistant run --split test`(과금) 뒤 `score --split test`(사람, §2.7). 학습 재료에 test 시나리오를 넣지 않는다. `make gate` 조건에 넣지 않는다
-- **비교 축**: 도구 단계·답 단계 모델 별칭(`TOOL_ALIAS`·`REPLY_ALIAS`)을 바꿔 같은 dev·test에서 나란히 본다 — 결과 줄에 버전·별칭이 남는다
+- **test·test2**: 각각 `python -m evaluation.assistant run --split test|test2`(과금) 뒤 `score --split test|test2`(사람, §2.7) — 최종 확인은 둘 다. 학습 재료에 test 시나리오를 넣지 않는다. `make gate` 조건에 넣지 않는다
+- **비교 축**: 도구 단계·답 단계 모델 별칭(`TOOL_ALIAS`·`REPLY_ALIAS`)을 바꿔 같은 분할(dev·dev2·test·test2)에서 나란히 본다 — 결과 줄에 버전·별칭이 남는다
 
 **③ 문서 초안**: 초안의 근거가 실제 출처(청크·통화·문자)에 있는지 후검증 통과율(코드, 앱 설계 §3 인용 확인과 같은 검사). 게시 여부는 사람 결정이라 지표가 아니다
 
@@ -286,6 +287,8 @@ tags:
 | `truth_expense_matches` | 생성기(8c단계) | ⑧-2 출금(통장·병원 카드) → 정답 증빙 id들(비면 증빙 없음), 계정 과목, split |
 | `tune_qa.json` | AI 작성(test를 보지 않은 에이전트, test 정답 문서 제외) | 임베딩·리랭커 튜닝 질문. `split = tune`, `truth_rag_qa`와 같은 형식, `make gate`·보고 수치에 쓰지 않음. `python -m evaluation.tune --condition …`(여러 번) |
 | `assistant_scenarios.json` | 사람이 문장을 쓰고 코드가 정답을 계산(`python -m evaluation.assistant_scenarios build`) | AI 비서 시나리오 평가셋 — 시나리오·턴 문장·턴별 gold(`{tools, args, end}`)·`split`(dev/test). `truth_` 테이블 없이 JSON이 원본이다(`make verify`가 구성·분할 격리를 검사, §5 AI 비서 시나리오) |
+| `assistant_scenarios2.json` | 코드(`python -m evaluation.assistant_scenarios2 build`) | AI 비서 확장 평가셋 dev2·test2 — 형식은 위와 같고 원래 분할과 따로 채점(§5) |
+| `assistant_reserved.json` | 코드(`python -m evaluation.assistant_reserve build`) | 평가셋 확장에 쓸 환자를 학습 전에 떼어 둔 목록 — 툴콜링 학습 데이터가 피한다(튜닝 설계 §5.1) |
 | `evaluation/call_actions.jsonl` | `make action-label`·`make action-audit` | ① 통화 → 처리 정답(Opus 라벨 + 사람 표본, 만드는 법·이유는 §5). `truth.sqlite`가 아니라 커밋하는 jsonl |
 | `truth_scenarios` | 생성기(평가 전용 단계) | ⑥·운영 평가 시나리오 → 심은 이상·정답 원인·대상 환자, split. 시나리오 DB는 `evaluation/scenarios/`(정답 없음) |
 
@@ -309,7 +312,7 @@ eval.py --split test --section classification|judge|crosscheck|auto|retrieval|ch
 - RAG: §3.3 표 + 조건 비교(지정 시) + 구제/손실 문항 덤프
 - 준비표: 회귀 통과 여부 + `suggestion_valid` 비율 + 주의사항 반영률·과잉 언급률·과잉 제안률(템플릿 기준선과 나란히, §4)
 - ① 후속 처리: §5 — dev는 dev·검증 구간, test 묶음 `followup`은 test 판정 풀
-- AI 비서 시나리오: §5 — dev만, 저장된 실행 줄(`make assistant-eval`)이 있을 때 절이 붙고 채점은 과금 없음(test는 `python -m evaluation.assistant score --split test`, 사람)
+- AI 비서 시나리오: §5 — dev·dev2, 저장된 실행 줄(`make assistant-eval [SPLIT=dev2]`)이 있을 때 절이 붙고 채점은 과금 없음(test·test2는 `python -m evaluation.assistant score --split test|test2`, 사람)
 - ⑤-2·⑤-2b·⑤-3·⑤-4·⑧-1·⑧-2·입력 신뢰 경계: §5 — dev만(test는 모듈별 `--split test`, 사람). 나머지 슬롯·에이전트 섹션은 착수 시 추가
 - 자동 처리 값도 `eval.py`가 낸다(§5)
 - 평가 실행 시에만 게이트웨이 파일 캐시 `hash(model, prompt_version, messages, tools)` 활성 — 검색 파라미터만 바꾸는 실험에서 동일 컨텍스트 LLM 재과금 방지
