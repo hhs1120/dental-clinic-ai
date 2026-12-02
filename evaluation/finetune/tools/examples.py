@@ -222,7 +222,8 @@ def current_entries(
 ) -> dict[str, dict]:
     """뼈대마다 지금 작업(1차 잡기 → phrasing.job_input)의 해시와 맞는 통과 줄 → {뼈대 id: {output, cards}}.
     캐시의 시도 번호는 (건, prompt_hash, input_hash)마다라 다시 뽑은 뼈대의 옛 줄을 고르지 않게 해시로만 찾는다.
-    cards는 지금 작업의 것(턴마다). taken(카드에서 뺄 환자)은 phrasing.job_inputs에 그대로 — None이면 5차 계산"""
+    cards는 지금 작업의 것(턴마다). taken(카드에서 뺄 환자)은 phrasing.job_inputs에 그대로 — None이면 5차 계산.
+    key는 그 캐시 줄의 열쇠(ctx_check.overlay가 덮어쓰기 열쇠를 맞춘다, 4B RL 설계 §2.4)"""
     found = Cache(cache)
     system = phrasing.PROMPT.read_text(encoding="utf-8")
     inputs, _errors = phrasing.job_inputs(
@@ -230,13 +231,14 @@ def current_entries(
     )
     out = {}
     for x in inputs:
-        output, _next = found.find(
-            x["item"], *phrasing.job_hashes(x["payload"], x["checks"], system)
-        )
+        hashes = phrasing.job_hashes(x["payload"], x["checks"], system)
+        output, _next = found.find(x["item"], *hashes)
         if output is not None:
+            ok = next(e for e in found.tries[(x["item"], *hashes)] if e["status"] == "ok")
             out[x["item"]] = {
                 "output": output,
                 "cards": [t["cards"] for t in x["checks"]["turns"]],
+                "key": ok["key"],
             }
     return out
 
@@ -718,6 +720,7 @@ def build(
     jobs: int = 1,
     pool_mode: str | None = None,
     taken: set[str] | None = None,
+    apart: set[str] | None = None,
 ) -> dict:
     """뼈대 + 말투({뼈대 id: {output, cards}}, current_entries) → {scenarios, sft: {train, valid}, grpo: {train, valid},
     dropped: 이유별 버린 변형 수, recovered: 회복 예 변형 수, thinned: 쪽마다 줄인 결과 뒤 끝 줄 수(thin_done,
@@ -733,7 +736,12 @@ def build(
     둘 다 줄이기 뽑기(thin_open·thin_done·simplify의 턴 줄이기·되살리기)와 같은 말 valid 빼기는 하지 않고 줄 단위로
     빼는 것(late_drops·simplify.drop_rows)만 한다.
     taken: 앞 답 목록·카드가 피할 환자 — None이면 5차 계산(skeletons.avoid_patients) 그대로, 6차 단계는 자기 피할
-    집합을 넘긴다(4B RL 설계 §9.1)"""
+    집합을 넘긴다(4B RL 설계 §9.1)
+    apart(6차 덧붙이기 — 4B RL 설계 §2.1·§2.2, valid로 보낼 뼈대 id 집합): 뼈대마다 따로 다룬다 — 앞 대화 모양은
+    뼈대(변형)마다 따로 만든 난수(NEW_HISTORY_STAGE), 분할은 apart 그대로, 회복 예·더 쓰는 변형(PREP_MORE)은 고르지 않고
+    쉬운 첫 턴 줄도 남긴다. 전체 집합에서 고르는 줄이기(thin_open·thin_done·simplify 뽑기·같은 말 valid 빼기)는 하지
+    않고 줄 단위로 빼는 것(late_drops·simplify.drop_rows)만 한다 — 그래서 뼈대 하나의 줄은 함께 빌드한 다른 뼈대와
+    상관없이 같다. 흔한 층 줄이기는 round6.cap_rows가 맡는다"""
     pool = workers.pool(jobs, source_db=source_db, app_db=app_db, clinic=clinic)
     try:
         return _build(
@@ -748,6 +756,7 @@ def build(
             pool,
             pool_mode,
             taken,
+            apart,
         )
     finally:
         if pool is not None:
@@ -766,9 +775,15 @@ def _build(
     pool,
     pool_mode=None,
     taken=None,
+    apart=None,
 ) -> dict:
     turns_of = {sk["id"]: sk["plan"][2:] for sk in skeletons}
-    if pool_mode == "C":
+    if apart is not None:  # 6차 덧붙이기 — 뼈대마다 따로(build 독스트링)
+        tiers = [set() for _ in FRESH_TAGS]
+        valid = set(apart)
+        recover, more = set(), set()
+        fresh = {sk["id"] for sk in skeletons}
+    elif pool_mode == "C":
         tiers = [set() for _ in FRESH_TAGS]
         valid = pick_valid(skeletons, seed, GRPO6_VALID_STAGE)
         recover, more = set(), set()
@@ -1010,8 +1025,9 @@ def _build(
             side,
             sk["id"] in fresh or extra,
             wrong,
-            # 풀 C의 한 턴짜리 뼈대(문서 질문)는 첫 턴이 가르치는 턴이다 — 쉬운 첫 턴이어도 남긴다
-            extra or (pool_mode == "C" and len(turns_of[sk["id"]]) == 1),
+            # 풀 C의 한 턴짜리 뼈대(문서 질문)는 첫 턴이 가르치는 턴이다 — 쉬운 첫 턴이어도 남긴다. 6차
+            # 덧붙이기는 쉬운 첫 턴도 남긴다(흔한 층은 round6.cap_rows가 줄인다)
+            extra or apart is not None or (pool_mode == "C" and len(turns_of[sk["id"]]) == 1),
         )
 
     for item in later:
@@ -1033,7 +1049,7 @@ def _build(
             except RuntimeError:
                 got = None
         finish(got, *rest)
-    if pool_mode:  # 줄이기 뽑기 없이 줄 단위로 빼는 것만
+    if pool_mode or apart is not None:  # 줄이기 뽑기 없이 줄 단위로 빼는 것만
         out["late"] = late_drops(out)
         out["simplified"] = {"dropped": simplify.drop_rows(out)}
         return out

@@ -315,6 +315,7 @@ def test_current_entries_match_hashes_not_attempt(conn, tmp_path):
     got = ex.current_entries([sk], cache, conn, **kw)
     assert got[sk["id"]]["output"]["variants"][0]["turns"][0]["user"] == "지금"
     assert got[sk["id"]]["cards"] == [t["cards"] for t in x["checks"]["turns"]]
+    assert got[sk["id"]]["key"] == "k1"  # ctx_check.overlay가 맞추는 캐시 줄 열쇠
     ph.write_jsonl(cache, [line(2, "old", "옛 뼈대")])
     assert ex.current_entries([sk], cache, conn, **kw) == {}
 

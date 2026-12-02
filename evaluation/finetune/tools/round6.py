@@ -11,9 +11,16 @@
   재생성은 FIX_ROUNDS번까지(넘으면 멈추고 사람에게)
 - 피할 환자(§9.1): 6차 단계는 stage_avoid(5차 격리 키 + holdout 환자)를 쓴다. 5차 단계의 피할 집합은 그대로
 - id r6-NNN(다시 채움 먼저, 보강이 잇는다), 출처 칸 refill(5차 뼈대 id)·fix(층)·slot(생성기 자리)
+- 6차 SFT 줄(build, §2.1·§2.4): 5차 줄은 5차 빌드 결과 파일에서 줄을 걸러 가져온다(글자 그대로 — 시험 전용 달에 닿는
+  뼈대와 문맥 검사에 걸린 변형의 줄만 뺀다). r6 뼈대와 다시 채운 5차 변형은 examples.build(apart — 뼈대마다 따로
+  만든 난수, 전체 집합 줄이기 없음)로 따로 빌드해 붙인다(r6는 stage_avoid, 5차 변형은 5차 피할 집합 그대로). 말투는
+  r6 캐시(llm/r6/cache.jsonl)·5차 캐시(읽기만)에 ctx_check 덮어쓰기 캐시를 얹는다. 그 뒤 train에 흔한 층 상한
+  SFT6_CAP(audit_kept → cap_rows), audit 하한 칸이 모자라면(audit.shortfall) 한 번 되살린다(restore). 그래도
+  모자라면 파일은 쓰고 실패(exit 1)로 알린다 — 올리기 전 관문은 `audit --data r6`
 
   python -m evaluation.finetune.tools.round6 skeletons [--round 1|2]   # data/r6/skeletons_r6.json + 수
   python -m evaluation.finetune.tools.round6 export|split|import       # r6 뼈대 말투(phrasing과 같은 흐름, llm/r6/)
+  python -m evaluation.finetune.tools.round6 build [--jobs N]          # data/r6/{sft,grpo}_{train,valid}.jsonl·coverage.json
 """
 
 import argparse
@@ -26,7 +33,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from evaluation.assistant_reserve import _seed, holdout_patients
-from evaluation.finetune.tools import audit, kinds, phrasing, workers
+from evaluation.finetune.tools import audit, examples, kinds, phrasing, simplify, workers
 from evaluation.finetune.tools import skeletons as sks
 from evaluation.finetune.tools.grpo_pick import TOP, signal
 from generator.paths import ROOT, output_paths
@@ -51,6 +58,9 @@ __all__ = [
 
 R6 = R6_DIR  # data/r6 — 커밋 안 함(verify check_r6_months가 같은 폴더를 읽는다)
 R6_SKELETONS = R6 / "skeletons_r6.json"
+BOOST_FILE = (
+    R6 / "boost.json"
+)  # 보강 대상 층 → 채울 줄 수(skeletons가 쓰고 audit --data r6이 읽는다, §2.5)
 LLM_ROOT = phrasing.LLM_DIR / "r6"  # r6 뼈대 말투 작업·캐시 — 5차 llm/cache.jsonl은 읽지 않는다
 POOL_4B = Path(__file__).parent / "out" / "pick_pool_4b-base.jsonl"  # 학습 전 4B 결과(§2.3)
 GRPO_TRAIN = Path(__file__).parent / "data" / "grpo_train.jsonl"  # 5차 줄(층·갈래를 읽는다)
@@ -58,6 +68,14 @@ SFT6_REFILL_STAGE = "tool_train_sft6_refill"  # 다시 채움 난수 단계(§2.
 SFT6_FIX_STAGE = "tool_train_sft6_fix"  # 보강 난수 단계(§2.3) — 둘째 재생성은 뒤에 ":2"
 FIX_ROUNDS = 2  # 보강 뼈대 재생성 상한(§2.3 — 넘으면 사람에게)
 BOOST_ROW_CAP = 1131  # 보강 줄 합 상한(§2.3 — 85층을 다 채울 때)
+SFT6_CAP = 300  # 흔한 층(kinds.pick_kind)마다 train 줄 상한(§2.1)
+SFT6_CAP_STAGE = "tool_train_sft6_cap"  # 상한 안에서 남길 줄 고르는 난수 단계(§2.1 ②)
+SFT6_VALID_STAGE = (
+    "tool_train_valid_sft6"  # r6 뼈대끼리 분할(종류별 상한은 남은 5차 뼈대까지 합쳐 센다)
+)
+SFT6_SET = "sft6"  # 문맥 검사(ctx_check) 세트 이름(§2.4)
+CTX_ROWS = R6 / "ctx_sft6.jsonl"  # 문맥 검사(§2.4)에 넘기는 train + valid GRPO 줄
+ROW_FILES = tuple(f"{k}_{s}.jsonl" for k in ("sft", "grpo") for s in ("train", "valid"))
 SLOT_TRIES = (
     4  # 뼈대 자리 하나에 MAX_TRIES의 이 배수까지 — 갈래·턴 종류가 맞는 것만 남겨 더 버린다
 )
@@ -328,6 +346,226 @@ def holdout_missing() -> str | None:
     )
 
 
+def boost_strata() -> set[str]:
+    """보강 대상 층(§2.3) — BOOST_FILE(skeletons가 쓴 대상)과 r6 뼈대의 fix 칸을 합친다. 둘 다 없으면 빈 집합"""
+    out = set()
+    if BOOST_FILE.exists():
+        out |= set(json.loads(BOOST_FILE.read_text(encoding="utf-8")))
+    if R6_SKELETONS.exists():
+        out |= {
+            s["fix"] for s in json.loads(R6_SKELETONS.read_text(encoding="utf-8")) if "fix" in s
+        }
+    return out
+
+
+# ── 6차 SFT 줄(§2.1·§2.4) ───────────────────────────────────
+
+
+def audit_kept(rows: list[dict], procs: tuple[str, ...] = ()) -> set[str]:
+    """상한이 먼저 남길 줄 id(§2.1 ①) — 하한이 있는 칸마다 하한만큼 id 차례로: contrast 칸은 줄 하나씩
+    audit.contrast_counts([(상황, 줄)])로 귀속(셈 로직은 audit 한 벌), coverage는 뼈대 턴 종류마다 뼈대
+    MIN_KIND_SKELETONS개에서 한 줄씩 + MIN_KIND_ROWS까지. 비율 검사(simple)는 되살리기(restore)가 맡는다"""
+    floors = audit.contrast_floors()
+    cells: dict[str, list[str]] = defaultdict(list)
+    for s, g in audit.situations(rows, procs):
+        for label, n in audit.contrast_counts([(s, g)]).items():
+            if n and label in floors:
+                cells[label].append(g["id"])
+    keep = {i for label, n in floors.items() for i in sorted(cells[label])[:n]}
+    by_kind: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for g in rows:
+        by_kind[audit._base_kind(g["meta"]["turn_kind"])][audit._skeleton(g["id"])].append(g["id"])
+    for per in by_kind.values():
+        order = sorted(per)
+        chosen = [min(per[sk]) for sk in order[: audit.MIN_KIND_SKELETONS]]
+        rest = sorted(i for sk in order for i in per[sk] if i not in chosen)
+        keep |= set(chosen) | set(rest[: max(0, audit.MIN_KIND_ROWS - len(chosen))])
+    return keep
+
+
+def cap_rows(
+    rows: list[dict],
+    procs: tuple[str, ...],
+    keep: set[str],
+    seed: int,
+    cap: int = SFT6_CAP,
+) -> tuple[list[dict], list[dict]]:
+    """흔한 층 상한(§2.1) → (남긴 줄, 뺀 줄), 둘 다 rows 차례. 층(kinds.pick_kind)이 cap을 넘으면 keep 줄을 모두 남기고
+    남은 자리(cap − keep 수, 0 이상)를 층 안 뼈대에 고르게 — 뼈대마다 이미 남긴 줄 수가 적은 뼈대부터 한 줄씩(줄 많은
+    뼈대의 변형부터 줄어든다), 뼈대 차례와 뼈대 안 줄 차례는 SFT6_CAP_STAGE + 층 난수. keep이 cap보다 많으면 keep만"""
+    strata: dict[str, list[int]] = defaultdict(list)
+    for i, g in enumerate(rows):
+        strata[kinds.pick_kind(g, procs)].append(i)
+    gone: set[int] = set()
+    for k in sorted(strata):
+        idx = strata[k]
+        if len(idx) <= cap:
+            continue
+        fixed = [i for i in idx if rows[i]["id"] in keep]
+        by_sk: dict[str, list[int]] = defaultdict(list)
+        for i in idx:
+            if rows[i]["id"] not in keep:
+                by_sk[audit._skeleton(rows[i]["id"])].append(i)
+        used = Counter(audit._skeleton(rows[i]["id"]) for i in fixed)
+        rng = random.Random(f"{seed}:{SFT6_CAP_STAGE}:{k}")
+        order = sorted(by_sk)
+        rng.shuffle(order)
+        ranked = []
+        for pos, sk in enumerate(order):
+            mine = by_sk[sk][:]
+            rng.shuffle(mine)
+            ranked += [(used[sk] + j, pos, i) for j, i in enumerate(mine)]
+        room = max(0, cap - len(fixed))
+        chosen = {i for *_, i in sorted(ranked)[:room]}
+        gone |= {i for _r, _p, i in ranked} - chosen
+    kept = [g for i, g in enumerate(rows) if i not in gone]
+    return kept, [g for i, g in enumerate(rows) if i in gone]
+
+
+def restore(
+    kept: list[dict],
+    dropped: list[dict],
+    failures: dict[str, int],
+    procs: tuple[str, ...] = (),
+    names: dict[str, str] | None = None,
+) -> list[dict]:
+    """상한으로 뺀 줄 중 실패한 칸(audit.shortfall — 칸 → 모자란 수)이 세는 줄을 모자란 만큼 되살린다(§2.1 ③, 그 층의
+    상한을 넘어도 된다) → 되살린 줄(dropped 차례). 칸마다 id 차례로 고르고, 뼈대 수 칸(coverage_sk)은 남긴 줄에 없는
+    뼈대에서 한 줄씩, 턴 비율 칸(simple:once)은 남긴 줄에 없는 턴에서 한 줄씩. 손으로 고르지 않는다"""
+    cells = {
+        g["id"]: audit.row_cells(s, g, procs, names) for s, g in audit.situations(dropped, procs)
+    }
+    have_sk: dict[str, set] = defaultdict(set)
+    for g in kept:
+        have_sk[audit._base_kind(g["meta"]["turn_kind"])].add(audit._skeleton(g["id"]))
+    have_turns = {simplify.turn_key(g) for g in kept}
+    back: set[str] = set()
+    for cell, need in sorted(failures.items()):
+        got, seen = 0, set()
+        for g in sorted(dropped, key=lambda g: g["id"]):
+            if got >= need:
+                break
+            if cell not in cells[g["id"]] or g["id"] in back:
+                continue
+            if cell.startswith("coverage_sk:"):
+                unit = audit._skeleton(g["id"])
+                if unit in have_sk[cell.split(":", 1)[1]] or unit in seen:
+                    continue
+            elif cell == "simple:once":
+                unit = simplify.turn_key(g)
+                if unit in have_turns or unit in seen:
+                    continue
+            else:
+                unit = g["id"]
+            seen.add(unit)
+            back.add(g["id"])
+            got += 1
+    return [g for g in dropped if g["id"] in back]
+
+
+def five_lines(path: Path, drop_skeletons: set[str], drop_variants: set[str]) -> list[str]:
+    """5차 줄 파일 → 남길 줄(글자 그대로, 줄 끝 포함) — 시험 전용 달에 닿는 뼈대와 문맥 검사에 걸린 변형의 줄만 뺀다
+    (§2.1·§2.2·§2.4, 바탕은 5차 빌드 결과)"""
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines(keepends=True):
+        if not line.strip():
+            continue
+        rid = json.loads(line)["id"]
+        if audit._skeleton(rid) in drop_skeletons or rid.rsplit(":", 1)[0] in drop_variants:
+            continue
+        out.append(line)
+    return out
+
+
+def refilled(base: dict, over: dict) -> set[str]:
+    """덮어쓰기 캐시를 얹은 말투(over)가 base와 다른 변형 열쇠(뼈대 id-변형 번호) — ctx_check로 다시 채운 변형"""
+    out = set()
+    for item, entry in over.items():
+        if entry is base.get(item):
+            continue
+        old = base[item]["output"]["variants"]
+        for v, x in enumerate(entry["output"]["variants"], 1):
+            if x != old[v - 1]:
+                out.add(f"{item}-{v}")
+    return out
+
+
+def coverage_of(old_skeletons: list[dict], five_grpo: list[dict], *outs: dict) -> dict:
+    """6차 줄의 뼈대 턴 종류 표(audit check_coverage가 읽는 모양) — 남은 5차 뼈대는 턴 종류마다 뼈대 수, 변형·남긴
+    변형은 남은 5차 줄의 서로 다른 변형 수(버린 이유는 5차 빌드에만 있어 비운다), r6 빌드 결과(outs)의 coverage를 더한다"""
+    cov: dict[str, dict] = {}
+
+    def slot(k):
+        return cov.setdefault(
+            k, {"skeletons": 0, "variants": 0, "kept": 0, "rows": 0, "dropped": Counter()}
+        )
+
+    for sk in old_skeletons:
+        for k in {kinds.turn_kind(sk, t) for t in range(len(sk["plan"]) - 2)}:
+            slot(k)["skeletons"] += 1
+    variants: dict[str, set] = defaultdict(set)
+    for g in five_grpo:
+        variants[g["meta"]["turn_kind"]].add(g["id"].split(":")[0])
+        slot(g["meta"]["turn_kind"])["rows"] += 1
+    for k, vs in variants.items():
+        slot(k)["variants"] += len(vs)
+        slot(k)["kept"] += len(vs)
+    for out in outs:
+        for k, v in out["coverage"].items():
+            c = slot(k)
+            for key in ("skeletons", "variants", "kept", "rows"):
+                c[key] += v[key]
+            c["dropped"].update(v["dropped"])
+    return {k: v | {"dropped": dict(v["dropped"])} for k, v in sorted(cov.items())}
+
+
+def assemble(
+    five: dict[str, list[str]],
+    new: dict,
+    *,
+    seed: int,
+    coverage: dict,
+    procs: tuple[str, ...] = (),
+    names: dict[str, str] | None = None,
+    boost=(),
+    cap: int = SFT6_CAP,
+) -> dict:
+    """5차 남은 줄(파일 이름 → 글자 그대로 줄) + 새 줄(new — {sft|grpo: {train|valid: [줄]}}) → 6차 줄 파일.
+    새 valid 줄 중 이번 말이 train에도 있는 것은 뺀다(examples.drop_shared_valid와 같은 규칙, 5차 valid 줄은 그대로).
+    train에 상한(audit_kept → cap_rows) → 하한 칸이 모자라면(audit.shortfall) 한 번 되살린다(restore) →
+    {files: {파일 이름: 줄 목록(글)}, capped, restored, need(되살린 뒤에도 모자란 칸)}"""
+    parsed = {name: [json.loads(x) for x in lines] for name, lines in five.items()}
+    train_said = {examples._said(r) for r in parsed["sft_train.jsonl"] + new["sft"]["train"]}
+    stay = [i for i, r in enumerate(new["sft"]["valid"]) if examples._said(r) not in train_said]
+    new_valid = {k: [new[k]["valid"][i] for i in stay] for k in ("sft", "grpo")}
+    grpo = parsed["grpo_train.jsonl"] + new["grpo"]["train"]
+    kept, dropped = cap_rows(grpo, procs, audit_kept(grpo, procs), seed, cap)
+    need = audit.shortfall(kept, coverage, procs, names, boost)
+    back = restore(kept, dropped, need, procs, names) if need else []
+    final = {g["id"] for g in kept} | {g["id"] for g in back}
+    if back:
+        need = audit.shortfall(
+            [g for g in grpo if g["id"] in final], coverage, procs, names, boost
+        )
+
+    def text(rows):
+        return [json.dumps(r, ensure_ascii=False) + "\n" for r in rows]
+
+    files = {}
+    for k in ("sft", "grpo"):
+        name = f"{k}_train.jsonl"
+        lines = [x for x, r in zip(five[name], parsed[name], strict=True) if r["id"] in final]
+        files[name] = lines + text([r for r in new[k]["train"] if r["id"] in final])
+        files[f"{k}_valid.jsonl"] = five[f"{k}_valid.jsonl"] + text(new_valid[k])
+    return {
+        "files": files,
+        "capped": len(dropped) - len(back),
+        "restored": len(back),
+        "dropped_valid": len(new["sft"]["valid"]) - len(stay),
+        "need": need,
+    }
+
+
 def write_skeletons(rows: list[dict], path: Path = R6_SKELETONS) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -392,6 +630,9 @@ def skeletons_cmd(round_: int, jobs: int) -> int:
     leaked = [s["id"] for s in out if touches(s)]
     out = prev + [s for s in out if s["id"] not in leaked]
     write_skeletons(out)
+    BOOST_FILE.write_text(
+        json.dumps(targets, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
+    )
     print(f"r6 뼈대 {len(out)}개 → {R6_SKELETONS}")
     print(
         f"다시 채움 {sum('refill' in s for s in out)}/{len(touched)}"
@@ -404,6 +645,119 @@ def skeletons_cmd(round_: int, jobs: int) -> int:
     )
     print(f"정답 계산에서 버린 수 {len(errors)} · 시험 달 닿아 버린 수 {len(leaked)}")
     print(f"뽑다 버린 수 {sum(rejects.values())}:", dict(rejects.most_common(12)))
+    return 0
+
+
+def build_cmd(jobs: int) -> int:
+    """6차 SFT 줄(모듈 독스트링) → R6/{sft,grpo}_{train,valid}.jsonl·coverage.json·tool_params.json. 5차 산출물은
+    읽기만 한다. holdout이 없거나 r6 뼈대가 없으면 멈춘다. 문맥 검사 판정이 아직 없어도 돈다(첫 빌드)"""
+    from evaluation.finetune.tools import ctx_check as cc
+
+    if why := holdout_missing():
+        print(why)
+        return 2
+    if not R6_SKELETONS.exists():
+        print(f"r6 뼈대 없음: {R6_SKELETONS} — round6 skeletons·export·import 먼저")
+        return 1
+    paths, clinic = output_paths(), load_clinic()
+    kw = {"app_db": paths["app"], "source_db": paths["source"], "clinic": clinic}
+    old = json.loads(sks.OUT.read_text(encoding="utf-8"))
+    new_sks = json.loads(R6_SKELETONS.read_text(encoding="utf-8"))
+    touched = {sk["id"] for sk in old if touches(sk)}
+    flagged = set(cc._flags(LLM_ROOT, SFT6_SET, R6))  # 한 번이라도 걸린 변형
+    gone = cc.dropped(LLM_ROOT, SFT6_SET)  # 두 번 걸린 변형 — 뺀다
+    five = {n: five_lines(examples.DATA / n, touched, flagged) for n in ROW_FILES}
+    five_ids = {
+        json.loads(x)["id"]
+        for n in ("grpo_train.jsonl", "grpo_valid.jsonl")
+        for x in (examples.DATA / n).read_text(encoding="utf-8").splitlines()
+        if x.strip()
+    }
+    five_valid = {
+        audit._skeleton(json.loads(x)["id"])
+        for x in (examples.DATA / "grpo_valid.jsonl").read_text(encoding="utf-8").splitlines()
+        if x.strip()
+    }
+    kept_old = [sk for sk in old if sk["id"] not in touched]
+    seed = _seed()
+    conn = sks.gold_conn(paths["source"], paths["app"])
+    try:
+        procs = audit.proc_words(conn)
+        names = {r[0]: r[1] for r in conn.execute("SELECT chart_no, name FROM emr_patients")}
+        avoid = sks.avoid_patients(stage_avoid(sks.taken_keys()))  # 6차 단계 피할 환자(§9.1)
+        base = examples.current_entries(
+            new_sks, LLM_ROOT / "cache.jsonl", conn, **kw, jobs=jobs, taken=avoid
+        )
+        over = cc.overlay(base, cc.CHECK_CACHE)
+        bad = gone | (flagged - refilled(base, over))  # 걸렸는데 다시 채우지 않은 변형도 뺀다
+        valid = examples.pick_valid(new_sks, seed, SFT6_VALID_STAGE, kept_old, five_valid)
+        out_r6 = examples.build(
+            new_sks, over, seed=seed, simple=True, jobs=jobs, taken=avoid, apart=valid, **kw
+        )
+        # 다시 채운 5차 변형 — 5차 피할 집합 그대로, 5차에 있던 줄 자리만(5차 줄이기 결정을 따른다)
+        hit = {k.rsplit("-", 1)[0] for k in flagged}
+        redo = [sk for sk in kept_old if sk["id"] in hit]
+        out_5, again = {k: {"train": [], "valid": []} for k in ("sft", "grpo")}, set()
+        if redo:
+            base5 = examples.current_entries(redo, examples.CACHE, conn, **kw, jobs=jobs)
+            over5 = cc.overlay(base5, cc.CHECK_CACHE)
+            again = (refilled(base5, over5) & flagged) - gone
+            out_5 = examples.build(
+                redo, over5, seed=seed, simple=True, jobs=jobs, apart=five_valid, **kw
+            )
+    finally:
+        conn.close()
+
+    def keep(rid: str, five_side: bool) -> bool:
+        key = rid.rsplit(":", 1)[0]
+        return (key in again and rid in five_ids) if five_side else key not in bad
+
+    new = {k: {s: [] for s in ("train", "valid")} for k in ("sft", "grpo")}
+    for out, five_side in ((out_5, True), (out_r6, False)):
+        for s in ("train", "valid"):
+            ids = [g["id"] for g in out["grpo"][s]]
+            for k in ("sft", "grpo"):
+                new[k][s] += [r for r, i in zip(out[k][s], ids, strict=True) if keep(i, five_side)]
+    five_grpo = [json.loads(x) for n in ("grpo_train.jsonl", "grpo_valid.jsonl") for x in five[n]]
+    coverage = coverage_of(kept_old, five_grpo, out_r6)
+    got = assemble(
+        five, new, seed=seed, coverage=coverage, procs=procs, names=names, boost=boost_strata()
+    )
+    R6.mkdir(parents=True, exist_ok=True)
+    for name, lines in got["files"].items():
+        (R6 / name).write_text("".join(lines), encoding="utf-8")
+    CTX_ROWS.write_text(  # 문맥 검사 입력 — train + valid(ctx_check export sft6)
+        "".join(got["files"]["grpo_train.jsonl"] + got["files"]["grpo_valid.jsonl"]),
+        encoding="utf-8",
+    )
+    (R6 / "coverage.json").write_text(
+        json.dumps(coverage, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
+    )
+    (R6 / "tool_params.json").write_text(
+        json.dumps(examples.tool_params_listing(), ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    n = {name: len(lines) for name, lines in got["files"].items()}
+    print(f"6차 줄 → {R6}: {n}")
+    print(
+        f"5차 남은 줄 {len(five['grpo_train.jsonl'])}+{len(five['grpo_valid.jsonl'])}"
+        f"(닿는 뼈대 {len(touched)} · 걸린 변형 {len(flagged)} · 뺀 변형 {len(gone)})"
+        f" · 다시 채운 5차 변형 {len(again)} · r6 뼈대 {len(new_sks)}"
+        f"(valid {len(valid)}, 버린 변형 {sum(out_r6['dropped'].values())})"
+    )
+    print(
+        f"흔한 층 상한 {SFT6_CAP}: 뺀 줄 {got['capped']} · 되살린 줄 {got['restored']}"
+        f" · train과 같은 말이라 뺀 새 valid {got['dropped_valid']}"
+    )
+    if got["need"]:
+        print(
+            "audit 하한이 되살린 뒤에도 모자람(올리지 않는다 — 같은 갈래에서 뼈대를 다시 뽑는다):",
+            dict(sorted(got["need"].items())[:12]),
+        )
+        return 1
+    print(
+        f"다음: ctx_check export {SFT6_SET} {CTX_ROWS} → 판정 → 다시 채움 → build → audit --data r6"
+    )
     return 0
 
 
@@ -436,12 +790,16 @@ def main(argv=None) -> int:
             sp.add_argument(
                 "--round", type=int, default=1, help=f"보강 재생성 차례(≤{FIX_ROUNDS})"
             )
+    sp = sub.add_parser("build")
+    sp.add_argument("--jobs", type=int, default=workers.default_jobs())
     sp = sub.add_parser("split")
     sp.add_argument("--size", type=int, default=phrasing.CHUNK_SIZE)
     sub.add_parser("import")
     args = parser.parse_args(argv)
     if args.cmd == "skeletons":
         return skeletons_cmd(args.round, args.jobs)
+    if args.cmd == "build":
+        return build_cmd(args.jobs)
     if args.cmd == "export":
         if why := holdout_missing():
             print(why)

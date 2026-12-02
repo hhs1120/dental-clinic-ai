@@ -4,6 +4,7 @@
 
 import hashlib
 import json
+import re
 from collections import Counter
 
 import pytest
@@ -276,7 +277,7 @@ def test_boost_cap():
         r6.check_cap({"a": r6.BOOST_ROW_CAP, "b": 1})
 
 
-@pytest.mark.parametrize("cmd", ["skeletons", "export"])
+@pytest.mark.parametrize("cmd", ["skeletons", "export", "build"])
 def test_cli_refuses_without_holdout(tmp_path, monkeypatch, capsys, cmd):
     from evaluation import assistant_reserve
 
@@ -291,3 +292,289 @@ def test_cli_refuses_without_holdout(tmp_path, monkeypatch, capsys, cmd):
     monkeypatch.setattr(r6, "_inputs", boom)
     assert r6.main([cmd]) != 0
     assert "holdout" in capsys.readouterr().out
+
+
+# ── audit 6차 검사(§2.5)·하한 칸 구조 함수(§2.1 ③) — 생성 코드보다 먼저 ─────────────
+
+
+def _err_row(tried, rid="tr-001-1:3", kind="k"):
+    """시술 오류 뒤 끝 줄 — 맞는 이름이 없으면 "시술 오류·맞는 이름 없음 → 끝" 짝을 센다(test_tool_kinds와 같은 모양)"""
+    from tests.evaluation.test_tool_kinds import _grpo
+
+    r = _grpo("잡아 줘", "done_tools", prior=[("draft_appointment", {})], kind=kind)
+    r["prompt"][2]["tool_calls"][0]["function"]["arguments"] = {"procedure": tried}
+    body = {"error": ["unknown_procedure"], "names": ["레진", "스케일링"]}
+    r["prompt"][3]["content"] = "<external_data>\n" + json.dumps(body, ensure_ascii=False)
+    return r | {"id": rid, "tools": []}
+
+
+NOMATCH = "시술 오류·맞는 이름 없음 → 끝"
+
+
+def test_audit_reserved_includes_holdout(monkeypatch):
+    from evaluation.finetune.tools import audit
+
+    monkeypatch.setattr(audit, "taken_keys", lambda: {"patient": set()})
+    monkeypatch.setattr(audit, "avoid_patients", lambda keys: {"C-00007"})
+    monkeypatch.setattr(audit, "holdout_patients", lambda: {"C-09999"})
+    assert audit.reserved_set() == {"C-00007", "C-09999"}
+    row = audit.sft_of(_err_row("충치 치료"))
+    leak = json.loads(json.dumps(row))
+    leak["messages"][1]["content"] = leak["messages"][1]["content"].replace(
+        "가나다 — 예약 원함", "가나다 — 예약 원함 C-09999"
+    )
+    assert audit.check_reserved([row], audit.reserved_set()) == []
+    assert len(audit.check_reserved([leak], audit.reserved_set())) == 1
+
+
+def test_audit_boost_strata_reach_rare_max():
+    from evaluation.finetune.tools import audit
+
+    row = _err_row("충치 치료")
+    stratum = kinds.pick_kind(row)
+    rows = [row | {"id": f"tr-{i:03d}-1:1"} for i in range(kinds.RARE_MAX - 1)]
+    bad = audit.check_boost(rows, {stratum, "없는 층"})
+    assert len(bad) == 2 and any("없는 층" in b for b in bad)
+    rows.append(row | {"id": "tr-999-1:1"})
+    assert audit.check_boost(rows, {stratum}) == []
+
+
+def test_shortfall_matches_contrast_and_coverage_failures():
+    """구조 함수(실패 칸 → 모자란 수)는 규칙을 바꾸지 않는다 — check_contrast의 하한 실패마다 칸이 있고 수가 맞다"""
+    from evaluation.finetune.tools import audit
+
+    rows = [_err_row("충치 치료", rid=f"tr-00{i}-1:1") for i in range(3)]
+    sits = audit.situations(rows)
+    need = audit.shortfall(rows, {})
+    assert need[f"contrast:{NOMATCH}"] == audit.MIN_ASK_END - 3
+    lower = [x for x in audit.check_contrast(audit.contrast_counts(sits)) if " < " in x]
+    for x in lower:
+        label, n, floor = re.fullmatch(r"(.+) (\d+) < (\d+)", x).groups()
+        assert need[f"contrast:{label}"] == int(floor) - int(n)
+    assert not any(k.startswith("contrast:") and "≠" in k for k in need)
+    assert f"contrast:{NOMATCH}" in audit.row_cells(*sits[0])
+    cov = {"k": {"skeletons": 1, "variants": 1, "kept": 1, "dropped": {}}}
+    need = audit.shortfall(rows, cov)
+    assert need["coverage:k"] == audit.MIN_KIND_ROWS - 3
+    assert need.get("coverage_sk:k", 0) == max(0, audit.MIN_KIND_SKELETONS - 3)
+    assert bool(audit.check_coverage(rows, cov)) == ("coverage:k" in need)
+    need = audit.shortfall(rows, {}, boost={kinds.pick_kind(rows[0])})
+    assert need[f"boost:{kinds.pick_kind(rows[0])}"] == kinds.RARE_MAX - 3
+
+
+def test_audit_data_r6_reads_r6_folder(tmp_path, monkeypatch):
+    """audit --data r6는 R6 줄 파일을 읽고 5차 줄 파일(sft/grpo_train·valid·coverage)을 열지 않는다. 뼈대는
+    skeletons.json·skeletons_r6.json 둘 다 읽는다"""
+    import sqlite3
+
+    from evaluation.finetune.tools import audit
+
+    five, r6dir = tmp_path / "five", tmp_path / "r6"
+    five.mkdir()
+    r6dir.mkdir()
+    (five / "skeletons.json").write_text(json.dumps([{"id": "tr-001", "plan": []}]), "utf-8")
+    (r6dir / "skeletons_r6.json").write_text(json.dumps([{"id": "r6-001", "plan": []}]), "utf-8")
+    g = _err_row("충치 치료", rid="r6-001-1:1")
+    g["tools"] = [{"type": "function", "function": {"name": "done_tools", "parameters": {}}}]
+    (r6dir / "grpo_train.jsonl").write_text(json.dumps(g, ensure_ascii=False) + "\n", "utf-8")
+    sft = json.dumps(audit.sft_of(g), ensure_ascii=False)
+    (r6dir / "sft_train.jsonl").write_text(sft + "\n", "utf-8")
+    (r6dir / "tool_params.json").write_text("{}", "utf-8")
+    (r6dir / "coverage.json").write_text("{}", "utf-8")
+    db = tmp_path / "source.sqlite"
+    with sqlite3.connect(db) as c:
+        c.execute("CREATE TABLE emr_patients (chart_no TEXT, name TEXT)")
+        c.execute("CREATE TABLE emr_procedures (name TEXT)")
+    monkeypatch.setattr(audit, "DATA", five)
+    monkeypatch.setattr(audit, "SKELETONS", five / "skeletons.json")
+    monkeypatch.setattr(r6, "R6", r6dir)
+    monkeypatch.setattr(r6, "R6_SKELETONS", r6dir / "skeletons_r6.json")
+    monkeypatch.setattr(r6, "BOOST_FILE", r6dir / "boost.json")
+    monkeypatch.setattr(audit, "output_paths", lambda: {"source": db})
+    monkeypatch.setattr(audit, "dev_inputs", dict)
+    monkeypatch.setattr(audit, "dev2_inputs", dict)
+    monkeypatch.setattr(audit, "MODELS", tmp_path / "no-models")
+    monkeypatch.setattr(audit, "reserved_set", set)
+    seen = []
+    real = audit.fail_args
+    monkeypatch.setattr(audit, "fail_args", lambda sks_: seen.extend(sks_) or real(sks_))
+    assert audit.main(["--data", "r6"]) in (0, 1)
+    assert {s["id"] for s in seen} == {"tr-001", "r6-001"}
+    assert (r6dir / "audit_kinds.txt").exists() and not (five / "audit_kinds.txt").exists()
+    assert sorted(p.name for p in five.iterdir()) == [
+        "skeletons.json"
+    ]  # 5차 줄 파일은 없다 — 열면 실패
+
+
+# ── 6차 SFT 줄(§2.1·§2.2·§2.4) ─────────────────────────────
+
+
+def _look_row(rid):
+    """다른 층의 줄 — 첫 턴 빈 시간 묻기"""
+    from tests.evaluation.test_tool_kinds import _grpo
+
+    return _grpo("내일 비는 시간 있어?", "free_slots", history=(), kind="k2") | {
+        "id": rid,
+        "tools": [],
+    }
+
+
+def test_audit_kept_floor_rows_by_id():
+    from evaluation.finetune.tools import audit
+
+    rows = [_err_row("충치 치료", rid=f"tr-{i:03d}-1:1") for i in range(30)]
+    keep = r6.audit_kept(rows)
+    first = {f"tr-{i:03d}-1:1" for i in range(audit.MIN_ASK_END)}
+    assert first <= keep  # contrast 칸 하한만큼 id 차례로
+    assert len(keep) < len(rows)
+    assert r6.audit_kept(rows) == keep  # 정해진 차례
+
+
+def test_cap_keeps_audit_rows_first_then_spreads_skeletons():
+    a = [_err_row("충치 치료", rid=f"tr-001-{v}:1") for v in range(1, 11)]
+    b = [_err_row("충치 치료", rid=f"tr-002-{v}:1") for v in (1, 2)]
+    c = [_err_row("충치 치료", rid=f"tr-003-{v}:1") for v in (1, 2)]
+    other = [_look_row(f"tr-009-{v}:1") for v in range(1, 4)]
+    rows = a + b + c + other
+    assert kinds.pick_kind(a[0]) != kinds.pick_kind(other[0])
+    kept, dropped = r6.cap_rows(rows, (), {"tr-001-5:1"}, seed=1, cap=6)
+    ids = {g["id"] for g in kept}
+    assert "tr-001-5:1" in ids  # keep 줄은 남는다
+    assert {g["id"] for g in b + c + other} <= ids  # 적은 뼈대·상한 밑 층은 그대로
+    assert sum(g["id"].startswith("tr-001") for g in kept) == 2  # 많은 뼈대의 변형부터 줄인다
+    assert len(kept) + len(dropped) == len(rows)
+    assert [g["id"] for g in kept] == [g["id"] for g in rows if g["id"] in ids]  # 차례 그대로
+    assert r6.cap_rows(rows, (), {"tr-001-5:1"}, seed=1, cap=6) == (kept, dropped)
+    many = {g["id"] for g in a[:8]}  # keep이 상한보다 많으면 keep만
+    kept, _ = r6.cap_rows(rows, (), many, seed=1, cap=6)
+    assert {g["id"] for g in kept if not g["id"].startswith("tr-009")} == many
+    assert r6.SFT6_CAP == 300
+
+
+def test_restore_brings_back_failed_cell_rows():
+    kept = [_look_row("tr-009-1:1")]
+    dropped = [_err_row("충치 치료", rid=f"tr-{i:03d}-1:1") for i in range(5)] + [
+        _look_row("tr-009-2:1")
+    ]
+    back = r6.restore(kept, dropped, {f"contrast:{NOMATCH}": 2})
+    assert [g["id"] for g in back] == ["tr-000-1:1", "tr-001-1:1"]
+    assert r6.restore(kept, dropped, {}) == []
+    # 뼈대 수 칸은 남긴 줄에 없는 뼈대에서 한 줄씩
+    same = [_err_row("충치 치료", rid=f"tr-007-{v}:1") for v in (1, 2)]
+    back = r6.restore([], same + dropped[:1], {"coverage_sk:k": 2})
+    assert {g["id"] for g in back} == {"tr-000-1:1", "tr-007-1:1"}
+
+
+def _five_files(tmp_path):
+    """5차 줄 파일 대역 — tr-001(달 밖)·tr-002(시험 전용 달에 닿음), tr-001 변형 2는 문맥 검사에 걸림"""
+    from evaluation.finetune.tools import audit
+
+    data = tmp_path / "data"
+    data.mkdir()
+    skel = [
+        sk("2025-11-10", ["2025-11-12"]) | {"id": "tr-001"},
+        sk("2026-01-21", ["2026-01-22"]) | {"id": "tr-002"},
+    ]
+    (data / "skeletons.json").write_text(json.dumps(skel), encoding="utf-8")
+    ids = {
+        "train": ["tr-001-1:1", "tr-001-1:2", "tr-001-2:1", "tr-002-1:1"],
+        "valid": ["tr-001-3:1", "tr-002-2:1"],
+    }
+    for side, rids in ids.items():
+        grpo = [_err_row("충치 치료", rid=i) for i in rids]
+        for g in grpo:
+            g["meta"]["score"] = 0.1 + 0.2  # 다시 쓰면 글자가 바뀔 수 있는 값
+        (data / f"grpo_{side}.jsonl").write_text(
+            "".join(json.dumps(g, ensure_ascii=False) + "\n" for g in grpo), encoding="utf-8"
+        )
+        (data / f"sft_{side}.jsonl").write_text(
+            "".join(json.dumps(audit.sft_of(g), ensure_ascii=False) + "\n" for g in grpo),
+            encoding="utf-8",
+        )
+    return data, skel
+
+
+def _assemble(data, new=None, cap=r6.SFT6_CAP):
+    five = {n: r6.five_lines(data / n, {"tr-002"}, {"tr-001-2"}) for n in r6.ROW_FILES}
+    new = new or {k: {"train": [], "valid": []} for k in ("sft", "grpo")}
+    return r6.assemble(five, new, seed=1, coverage={}, cap=cap)
+
+
+def test_r6_build_keeps_five_rows_bytes(tmp_path):
+    data, _ = _five_files(tmp_path)
+    before = {n: _sha(data / n) for n in r6.ROW_FILES}
+    got = _assemble(data)
+    for n in r6.ROW_FILES:
+        src_lines = (data / n).read_text(encoding="utf-8").splitlines(keepends=True)
+        kept = got["files"][n]
+        assert set(kept) <= set(src_lines)  # 글자 그대로
+        ids = [json.loads(x)["id"] for x in kept]
+        assert not any(
+            i.startswith(("tr-002", "tr-001-2:")) for i in ids
+        )  # 닿는 뼈대·걸린 변형만 빠짐
+        want = [
+            x for x in src_lines if not json.loads(x)["id"].startswith(("tr-002", "tr-001-2:"))
+        ]
+        assert kept == want
+    assert {n: _sha(data / n) for n in r6.ROW_FILES} == before  # 5차 파일은 그대로
+
+
+def test_r6_build_has_no_probe_month_or_holdout(tmp_path, monkeypatch):
+    from evaluation.finetune.tools import audit
+
+    data, skel = _five_files(tmp_path)
+    tools = tmp_path / "tools"
+    r6dir = tools / "data" / "r6"
+    r6dir.mkdir(parents=True)
+    (tools / "data" / "skeletons.json").write_text(json.dumps(skel), encoding="utf-8")
+    monkeypatch.setattr(v, "TOOLS_DIR", tools)
+    monkeypatch.setattr(v, "R6_DIR", r6dir)
+    for n in r6.ROW_FILES:  # 거르지 않은 5차 줄이면 달 검사가 잡는다
+        (r6dir / n).write_text((data / n).read_text(encoding="utf-8"), encoding="utf-8")
+    assert v.check_r6_months(None, None)
+    new_row = _err_row("충치 치료", rid="r6-001-1:1")
+    (r6dir / "skeletons_r6.json").write_text(
+        json.dumps([sk("2025-11-10", ["2025-11-13"]) | {"id": "r6-001"}]), encoding="utf-8"
+    )
+    new = {
+        "sft": {"train": [audit.sft_of(new_row)], "valid": []},
+        "grpo": {"train": [new_row], "valid": []},
+    }
+    got = _assemble(data, new)
+    for n, lines in got["files"].items():
+        (r6dir / n).write_text("".join(lines), encoding="utf-8")
+    assert "r6-001-1:1" in (r6dir / "grpo_train.jsonl").read_text(encoding="utf-8")
+    assert v.check_r6_months(None, None) == []
+    sft = [json.loads(x) for x in got["files"]["sft_train.jsonl"]]
+    assert audit.check_reserved(sft, {"C-09999"}) == []  # holdout 환자 없음
+
+
+def test_build_apart_rows_do_not_depend_on_other_skeletons(conn, tmp_path, monkeypatch):
+    """6차 덧붙이기(examples.build apart) — 뼈대 하나의 줄은 함께 빌드한 다른 뼈대와 상관없이 같고, 분할은 apart 그대로,
+    쉬운 첫 턴 줄도 남는다(F1 — 공용 난수·전체 집합 줄이기를 쓰지 않는다)"""
+    from tests.evaluation import test_tool_examples as tex
+
+    none = {k: set() for k in ("patient", "day", "month", "reserved", "reserved_more")}
+    monkeypatch.setattr(ex.sks, "taken_keys", lambda: none)
+    conn.commit()
+    skels = tex._sks(conn)
+    kw = {
+        "app_db": tmp_path / "a.sqlite",
+        "source_db": tmp_path / "s.sqlite",
+        "clinic": tex.CLINIC,
+    }
+    cache = {e["item"]: e for e in tex._cache(skels)}
+    full = ex.build(skels, cache, seed=7, simple=True, apart={skels[0]["id"]}, **kw)
+    part = ex.build(skels[3:6], cache, seed=7, simple=True, apart=set(), **kw)
+
+    def text(rows, ids):
+        rows = [r for r in rows if tex._skeleton(r) in ids]
+        return re.sub(r'created_at\\?": ?\\?"[^"\\]*', "", json.dumps(rows, ensure_ascii=False))
+
+    ids = {s["id"] for s in skels[3:6]}
+    assert text(part["grpo"]["train"], ids)  # 줄이 있다
+    assert text(full["grpo"]["train"], ids) == text(part["grpo"]["train"], ids)
+    assert {tex._skeleton(r) for r in full["grpo"]["valid"]} == {skels[0]["id"]}
+    lookup = next(s["id"] for s in skels if s["type"] == "lookup")
+    both = full["grpo"]["train"] + full["grpo"]["valid"]
+    assert any(tex._skeleton(r) == lookup and r["meta"]["turn"] == 0 for r in both)  # 쉬운 첫 턴
