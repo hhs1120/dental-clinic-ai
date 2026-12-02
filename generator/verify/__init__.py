@@ -30,6 +30,8 @@ from generator.verify.assistant_scenarios import (
     check_assistant_scenarios,
     check_assistant_split_isolation,
     check_assistant_train_isolation,
+    check_probe_isolation,
+    check_r6_months,
     split_overlap,
 )
 from generator.verify.calls import (
@@ -254,6 +256,8 @@ __all__ = [
     "check_assistant_train_isolation",
     "check_assistant_ext_scenarios",
     "check_assistant_ext_isolation",
+    "check_probe_isolation",
+    "check_r6_months",
     "split_overlap",
     "ADJUST_REASONS",
     "APPOINTMENT_TRIGGERS",
@@ -604,6 +608,8 @@ REQUIRED = [
     check_assistant_train_isolation,
     check_assistant_ext_scenarios,
     check_assistant_ext_isolation,
+    check_probe_isolation,
+    check_r6_months,
 ]
 
 

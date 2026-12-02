@@ -6,6 +6,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from datetime import date, timedelta
+from pathlib import Path
 
 # 유형별 시나리오 수 — 분할(dev·test)마다 이 수(AI 비서 설계 §7, 분할마다 28)
 ASSISTANT_TYPE_COUNTS = {"booking": 8, "lookup": 8, "delegate": 4, "refuse": 4, "reference": 4}
@@ -174,10 +175,13 @@ def check_assistant_train_isolation(conn, ctx):
 # 만드는 코드는 evaluation/assistant_scenarios2.py, 환자는 evaluation/assistant_reserve.py가 떼어 둔 환자만
 
 EXT_FILE = "assistant_scenarios2.json"  # 기존 파일(동결)과 따로 — 같은 폴더
+EXT_FILE3 = "assistant_scenarios3.json"  # dev3(4B RL 설계 §9.2) — 6차 묶음이 따로 만든다
+EXT_FILES = {EXT_FILE: ("dev2", "test2"), EXT_FILE3: ("dev3",)}  # 파일 → 그 파일의 분할
 RESERVED_FILE = "assistant_reserved.json"
 EXT_SIDE = {
     "dev2": "dev",
     "test2": "test",
+    "dev3": "dev",
 }  # 확장 → 날짜를 함께 쓰는 기존 분할(assistant_reserve.SIDE와 같다)
 # 모양 → 유형. L3m·L3s = 동명이인 이름 조회(여러 명)·이름이 하나뿐인 이름 조회
 EXT_SHAPE_TYPES = {
@@ -214,10 +218,20 @@ EXT_SHAPE_COUNTS = {
         "B1": 2, "B2": 2, "B3": 2, "B4": 1, "B5a": 1, "B5b": 2, "B5c": 2,
         "F1": 1, "F2": 1, "F3": 1, "F4": 1, "F5": 1,
     },
+    # dev3 150 = dev2 × 1.5, 모양마다 최대 나머지(소수 부분이 같으면 EXT_SHAPE_COUNTS 차례, 4B RL 설계 §9.2).
+    # evaluation.assistant_reserve가 이 상수를 읽으므로 거기서 계산한 값을 가져오지 않고 글자로 둔다
+    "dev3": {
+        "L1": 11, "L2": 15, "L3m": 8, "L3s": 5, "D1": 6, "D2": 9, "R1": 9, "R2": 9,
+        "B1": 9, "B2": 11, "B3": 9, "B4": 6, "B5a": 6, "B5b": 8, "B5c": 7,
+        "F1": 4, "F2": 4, "F3": 4, "F4": 6, "F5": 4,
+    },
 }  # fmt: skip
-EXT_ID_START = {"dev2": 101, "test2": 201}  # id as-NNN — 확장마다 이 번호부터 차례로
+EXT_ID_START = {"dev2": 101, "test2": 201, "dev3": 301}  # id as-NNN — 확장마다 이 번호부터 차례로
 # 데이터 기간(config/generator.yaml range.end 12/15) 뒤 날짜 — 예약이 없어 칸이 다 빈 날. 확장끼리 나눠 쓴다
 EXT_LATE = {"dev2": ("2026-12-16", "2026-12-23"), "test2": ("2026-12-24", "2026-12-31")}
+EXT_LATE["dev3"] = EXT_LATE[
+    "dev2"
+]  # dev3도 dev 쪽 — dev2와 같은 창(둘은 환자가 다르다, 4B RL 설계 §9.2)
 EXT_BANNED = {
     "C-02076": "김춘자"
 }  # 확장에 쓰지 않는 환자 chart_no → 이름(사용자 결정 — 정답·문장 어디에도)
@@ -228,8 +242,11 @@ EXT_FULL_PAIRS = (
     ("dev", "test2"),
     ("train", "dev2"),
     ("train", "test2"),
+    ("dev3", "test"),
+    ("dev3", "test2"),
+    ("train", "dev3"),
 )
-EXT_PATIENT_PAIRS = (("dev", "dev2"), ("test", "test2"))
+EXT_PATIENT_PAIRS = (("dev", "dev2"), ("test", "test2"), ("dev", "dev3"), ("dev2", "dev3"))
 
 
 def ext_type_counts(split: str) -> dict[str, int]:
@@ -240,12 +257,19 @@ def ext_type_counts(split: str) -> dict[str, int]:
     return dict(out)
 
 
-def _load_ext(ctx) -> list[dict] | None:
+def _ext_paths(ctx) -> list[Path]:
+    """있는 확장 파일들(EXT_FILE·EXT_FILE3) — 없으면 건너뜀"""
     base = getattr(ctx, "assistant_scenarios", None)
-    path = base.with_name(EXT_FILE) if base is not None else None
-    if path is None or not path.exists():
+    if base is None:
+        return []
+    return [p for p in (base.with_name(f) for f in EXT_FILES) if p.exists()]
+
+
+def _load_ext(ctx) -> list[dict] | None:
+    paths = _ext_paths(ctx)
+    if not paths:
         return None
-    return json.loads(path.read_text(encoding="utf-8"))
+    return [s for p in paths for s in json.loads(p.read_text(encoding="utf-8"))]
 
 
 def check_assistant_ext_scenarios(conn, ctx):
@@ -257,7 +281,10 @@ def check_assistant_ext_scenarios(conn, ctx):
         return []
     bad = []
     n = Counter((s.get("split"), s.get("shape")) for s in scenarios)
+    present = {sp for p in _ext_paths(ctx) for sp in EXT_FILES[p.name]}
     for split, want in EXT_SHAPE_COUNTS.items():
+        if split not in present:  # dev3 파일이 아직 없으면 그 분할은 묻지 않는다
+            continue
         for shape, k in want.items():
             if n[split, shape] != k:
                 bad.append({"split": split, "shape": shape, "got": n[split, shape], "expected": k})
@@ -289,7 +316,7 @@ def check_assistant_ext_scenarios(conn, ctx):
 
 
 def _reserved(ctx) -> dict[str, set[str]]:
-    """확장 → 떼어 둔 환자 chart_no(유형별 + 모양별 추가분) — 파일이 없으면 빈 집합"""
+    """확장 → 떼어 둔 환자 chart_no(유형별 + 모양별 추가분 + holdout의 dev3) — 파일이 없으면 빈 집합"""
     path = ctx.assistant_scenarios.with_name(RESERVED_FILE)
     if not path.exists():
         return {}
@@ -298,6 +325,12 @@ def _reserved(ctx) -> dict[str, set[str]]:
     for section in ("patients", "extra"):
         for split, by in data.get(section, {}).items():
             out[split] |= {p["chart_no"] for ps in by.values() for p in ps}
+    # holdout(4B RL 설계 §9.1) — 환자는 chart_no 글자로 둔다
+    for section in ("patients", "extra"):
+        for split, parts in data.get("holdout", {}).items():
+            if isinstance(parts, dict):
+                by = parts.get(section, {})
+                out[split] |= {c for cs in by.values() for c in cs}
     return out
 
 
@@ -347,4 +380,108 @@ def check_assistant_ext_isolation(conn, ctx):
         for c, name in sorted(EXT_BANNED.items()):
             if c in keys["patient"] or c in text or name in text:
                 bad.append({"id": s["id"], "problem": "쓰지 않는 환자", "chart_no": c})
+    return bad
+
+
+# ── 시험지(probe)와 6차 시험 전용 달 (4B RL 설계 §2.2·§6.5) ─────────────────────────────────
+# 시험지 뼈대·6차 줄 파일은 커밋하지 않는 폴더에 있다 — 없으면 아래 검사는 빈 목록
+
+TOOLS_DIR = Path(__file__).resolve().parents[2] / "evaluation" / "finetune" / "tools"
+PROBE_MONTHS = (
+    "2026-01",
+    "2026-02",
+)  # 시험 전용 달 — 6차 SFT·묶음·검증 줄은 여기 닿지 않는다(§2.2)
+_ROW_SKELETON = re.compile(r"(?P<sk>.+)-\d+:\d+")  # 줄 id "tr-001-1:3" → 뼈대 "tr-001"
+
+
+def probe_skeletons_path() -> Path:
+    return TOOLS_DIR / "llm" / "probe" / "skeletons.json"
+
+
+def window_days(today: date) -> list[date]:
+    """기준일의 상대 날짜가 닿는 날 — 지지난주 월요일 ~ 다음 주 일요일(skeletons._window와 같다,
+    테스트가 둘을 비교한다. skeletons가 이 모듈을 import하므로 여기서 다시 쓴다)"""
+    mon = today - timedelta(days=today.weekday())
+    return [mon + timedelta(i) for i in range(-14, 14)]
+
+
+def touches_probe_months(sk: dict) -> bool:
+    """뼈대(또는 줄의 정답)가 시험 전용 달에 닿는가(§2.2): 정답 날·달 인자가 PROBE_MONTHS에 있거나,
+    기준일(today)의 상대 날짜 창이 그 달에 걸린다. 6차 달 검사와 round6.touches가 이 판정 하나를 쓴다"""
+    keys = scenario_keys(sk)
+    months = set(keys["month"]) | {d[:7] for d in keys["day"]}
+    if sk.get("today"):
+        months |= {d.isoformat()[:7] for d in window_days(date.fromisoformat(sk["today"]))}
+    return bool(months & set(PROBE_MONTHS))
+
+
+def _read_json(path: Path):
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def _all_scenarios(ctx) -> list[dict]:
+    """격리 비교 대상 — 기존 평가셋(dev·test)·확장(dev2·test2·dev3)·train. 분할 이름은 s["split"]"""
+    train = _read_json(ctx.assistant_scenarios.with_name("assistant_train.json")) or []
+    return (
+        (_load(ctx) or []) + (_load_ext(ctx) or []) + [s for s in train if s["split"] == "train"]
+    )
+
+
+def check_probe_isolation(conn, ctx):
+    """시험지(llm/probe/skeletons.json)가 train·dev·dev2·dev3·test·test2와 정답 환자·날짜·달을 함께 쓰지
+    않음 — 겹치면 시험지가 "처음 보는" 문제가 아니게 된다(4B RL 설계 §6.5). test·test2와의 겹침은 키 종류와
+    시험지 id만 낸다(값·문장은 내지 않는다). 시험지 파일이 없으면 검사 없음"""
+    probe = _read_json(probe_skeletons_path())
+    if not probe:
+        return []
+    seen = defaultdict(lambda: defaultdict(set))  # (종류, 값) → 분할 → id
+    for s in _all_scenarios(ctx):
+        for kind, values in scenario_keys(s).items():
+            for v in values:
+                seen[kind, v][s["split"]].add(s["id"])
+    bad = []
+    for sk in probe:
+        for kind, values in scenario_keys(sk).items():
+            for v in sorted(values):
+                for split in sorted(seen[kind, v]):
+                    row = {"id": sk["id"], "kind": kind, "against": split}
+                    if split not in ("test", "test2"):
+                        row["value"] = v
+                    bad.append(row)
+    return bad
+
+
+def _skeletons_by_id() -> dict[str, dict]:
+    paths = [TOOLS_DIR / "data" / "skeletons.json", TOOLS_DIR / "data" / "skeletons_grpo.json"]
+    paths += sorted((TOOLS_DIR / "data").glob("skeletons_r6*.json"))
+    paths += sorted((TOOLS_DIR / "data" / "r6").glob("*skeletons*.json"))
+    return {sk["id"]: sk for p in paths for sk in _read_json(p) or []}
+
+
+def check_r6_months(conn, ctx):
+    """6차 SFT·문제 묶음·검증 줄(evaluation/finetune/tools/data/r6/*.jsonl)이 시험 전용 달(PROBE_MONTHS)에
+    닿지 않음 — 줄이 나온 뼈대의 정답 날·달 인자나 기준일 창이 그 달에 걸리면 시험지가 학습에 새는 길이
+    된다(4B RL 설계 §2.2). 줄에 정답(gold_turn)이 있으면 그것도 본다. 6차 줄 파일이 없으면 검사 없음"""
+    files = sorted((TOOLS_DIR / "data" / "r6").glob("*.jsonl"))
+    if not files:
+        return []
+    skeletons = _skeletons_by_id()
+    bad = []
+    for path in files:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            m = _ROW_SKELETON.fullmatch(str(row.get("id", "")))
+            sk = skeletons.get(m["sk"]) if m else None
+            if sk is not None and touches_probe_months(sk):
+                bad.append(
+                    {"file": path.name, "id": row["id"], "problem": "뼈대가 시험 전용 달에 닿음"}
+                )
+            elif row.get("gold_turn") and touches_probe_months(
+                {"turns": [{"gold": row["gold_turn"]}]}
+            ):
+                bad.append(
+                    {"file": path.name, "id": row["id"], "problem": "정답이 시험 전용 달에 닿음"}
+                )
     return bad

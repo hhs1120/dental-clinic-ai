@@ -39,6 +39,7 @@ from generator.paths import output_paths
 from generator.verify.assistant_scenarios import (
     EXT_BANNED,
     EXT_FILE,
+    EXT_FILES,
     EXT_ID_START,
     EXT_LATE,
     EXT_SHAPE_COUNTS,
@@ -1881,7 +1882,7 @@ def main(argv=None) -> int:
         conn.close()
     if args.cmd == "build":
         target.write_text(_dump(scenarios), encoding="utf-8")
-        for split in EXT_SIDE:
+        for split in EXT_FILES[EXT_FILE]:
             info = summary([s for s in scenarios if s["split"] == split])
             if split != "dev2":  # test2는 수만
                 info = {k: info[k] for k in ("scenarios", "shapes", "turns", "draft", "no_write")}
@@ -1899,7 +1900,7 @@ def main(argv=None) -> int:
     bad += [f"verify 구성: {v}" for v in check_assistant_ext_scenarios(None, ctx)]
     iso = check_assistant_ext_isolation(None, ctx)
     bad += [f"verify 격리 {len(iso)}건"] if iso else []
-    for split in EXT_SIDE:
+    for split in EXT_FILES[EXT_FILE]:
         part = [s for s in scenarios if s["split"] == split]
         problems = spread_problems(spread(part)) + (
             template_problems(part) if split == "dev2" else []

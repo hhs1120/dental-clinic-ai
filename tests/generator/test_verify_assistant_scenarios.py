@@ -3,6 +3,7 @@
 
 import json
 from dataclasses import replace
+from datetime import date
 
 from generator import verify
 from generator.verify import assistant_scenarios as av
@@ -141,7 +142,8 @@ def _ext_scenario(sid, split, shape, n):
 
 def _ext_valid():
     out = []
-    for split, want in av.EXT_SHAPE_COUNTS.items():
+    for split in av.EXT_FILES[av.EXT_FILE]:  # dev2·test2 — dev3는 자기 파일(EXT_FILE3)
+        want = av.EXT_SHAPE_COUNTS[split]
         sid = av.EXT_ID_START[split]
         for shape, k in want.items():
             for _ in range(k):
@@ -258,3 +260,179 @@ def test_ext_late_days_reserved_and_banned(tmp_path):
         (d2[2]["id"], "떼어 두지 않은 환자"),
         (d2[3]["id"], "쓰지 않는 환자"),
     }
+
+
+# ── dev3(4B RL 설계 §9.2)·시험지 격리·6차 시험 전용 달(§2.2·§6.5) ───────────────────────────────
+
+
+def test_dev3_shape_counts_sum_and_ratio():
+    # dev2 × 1.5 최대 나머지, 소수 부분이 같으면 EXT_SHAPE_COUNTS 차례
+    assert av.EXT_SHAPE_COUNTS["dev3"] == {
+        "L1": 11, "L2": 15, "L3m": 8, "L3s": 5, "D1": 6, "D2": 9, "R1": 9, "R2": 9,
+        "B1": 9, "B2": 11, "B3": 9, "B4": 6, "B5a": 6, "B5b": 8, "B5c": 7,
+        "F1": 4, "F2": 4, "F3": 4, "F4": 6, "F5": 4,
+    }  # fmt: skip
+    assert av.ext_type_counts("dev3") == {
+        "lookup": 39,
+        "delegate": 15,
+        "reference": 18,
+        "booking": 56,
+        "refuse": 22,
+    }
+    assert sum(av.EXT_SHAPE_COUNTS["dev3"].values()) == 150
+    assert av.EXT_ID_START["dev3"] == 301 and av.EXT_SIDE["dev3"] == "dev"
+    assert av.EXT_LATE["dev3"] == av.EXT_LATE["dev2"]
+    assert ("dev3", "test") in av.EXT_FULL_PAIRS and ("train", "dev3") in av.EXT_FULL_PAIRS
+    assert ("dev2", "dev3") in av.EXT_PATIENT_PAIRS
+
+
+def _dev3_valid():
+    """dev3 — C-5xxxx, dev 날짜(12/2)를 함께 쓴다(dev2와 같은 쪽)"""
+    out, sid = [], av.EXT_ID_START["dev3"]
+    for shape, k in av.EXT_SHAPE_COUNTS["dev3"].items():
+        for _ in range(k):
+            s = _ext_scenario(sid, "dev2", shape, 5000 + sid)
+            s["split"] = "dev3"
+            out.append(s)
+            sid += 1
+    return out
+
+
+def _dev3_check(tmp_path, check, ext=None, holdout=True):
+    ext2 = _ext_valid()
+    ext3 = _dev3_valid() if ext is None else ext
+    (tmp_path / "assistant_scenarios.json").write_text(
+        json.dumps(_valid(), ensure_ascii=False), encoding="utf-8"
+    )
+    (tmp_path / av.EXT_FILE).write_text(json.dumps(ext2, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / av.EXT_FILE3).write_text(json.dumps(ext3, ensure_ascii=False), encoding="utf-8")
+    reserved = _ext_reserved(ext2)
+    if holdout:
+        reserved["holdout"] = {
+            "dev3": {
+                "patients": {
+                    "booking": sorted({c for s in ext3 for c in av.scenario_keys(s)["patient"]})
+                },
+                "extra": {},
+            },
+            "probe": [],
+        }
+    (tmp_path / "assistant_reserved.json").write_text(json.dumps(reserved), encoding="utf-8")
+    return check(None, replace(CTX, assistant_scenarios=tmp_path / "assistant_scenarios.json"))
+
+
+def test_dev3_file_passes_and_is_checked_by_its_own_counts(tmp_path):
+    assert _dev3_check(tmp_path, verify.check_assistant_ext_scenarios) == []
+    assert _dev3_check(tmp_path, verify.check_assistant_ext_isolation) == []
+    ext3 = _dev3_valid()
+    ext3[0]["shape"] = "L2"
+    bad = _dev3_check(tmp_path, verify.check_assistant_ext_scenarios, ext3)
+    assert {(v["split"], v["shape"]) for v in bad if "expected" in v} >= {
+        ("dev3", "L1"),
+        ("dev3", "L2"),
+    }
+
+
+def test_dev3_patient_must_be_in_holdout_and_not_shared_with_dev2(tmp_path):
+    ext3 = _dev3_valid()
+    ext2_chart = av.scenario_keys(_ext_valid()[0])["patient"].pop()
+    ext3[0]["turns"][0]["gold"]["args"] = {"chart_no": ext2_chart}  # dev2와 같은 환자
+    bad = _dev3_check(tmp_path, verify.check_assistant_ext_isolation, ext3)
+    assert ("patient", ext2_chart) in {(v.get("kind"), v.get("value")) for v in bad}
+    # holdout 없이는 떼어 두지 않은 환자
+    bad = _dev3_check(tmp_path, verify.check_assistant_ext_isolation, holdout=False)
+    assert {v["problem"] for v in bad} == {"떼어 두지 않은 환자"}
+
+
+def test_dev3_file_absent_skips_its_counts(tmp_path):
+    ext = _ext_valid()
+    assert _ext_check(tmp_path, ext, verify.check_assistant_ext_scenarios) == []
+
+
+# 시험지(probe)·6차 파일 위치는 TOOLS_DIR 아래 — 테스트는 임시 폴더로 바꿔 쓴다
+def _sk(sid, today, days=(), month=None, chart=None):
+    turns = []
+    for d in days:
+        args = {"date": d}
+        if chart:
+            args["chart_no"] = chart
+        turns.append({"user": "x", "gold": {"tools": ["prep_rows"], "args": args, "end": None}})
+    if month:
+        args = {"month": month}
+        turns.append({"user": "x", "gold": {"tools": ["recon_days"], "args": args, "end": None}})
+    return {"id": sid, "today": today, "turns": turns}
+
+
+def _tools(tmp_path, monkeypatch):
+    monkeypatch.setattr(av, "TOOLS_DIR", tmp_path)
+    (tmp_path / "llm" / "probe").mkdir(parents=True)
+    (tmp_path / "data" / "r6").mkdir(parents=True)
+    return tmp_path
+
+
+def test_probe_months_and_window_match_skeletons_window():
+    from evaluation.finetune.tools import skeletons
+
+    assert av.PROBE_MONTHS == ("2026-01", "2026-02")
+    for d in (date(2025, 12, 29), date(2026, 1, 21), date(2026, 3, 9), date(2026, 7, 10)):
+        assert av.window_days(d) == skeletons._window(d)
+
+
+def test_touches_probe_months():
+    t = av.touches_probe_months
+    assert t(_sk("a", "2026-01-21", days=["2026-01-22"]))
+    assert t(_sk("a", "2025-12-29", days=["2025-12-30"]))  # 창(다음 주)이 1월에 걸림
+    assert t(_sk("a", "2025-11-10", month="2026-02"))
+    assert not t(_sk("a", "2025-11-10", days=["2025-11-12"]))
+    assert not t(_sk("a", "2026-04-20", days=["2026-04-21"]))
+
+
+def test_probe_isolation_flags_shared_patient_day_month(tmp_path, monkeypatch):
+    root = tmp_path / "tools"
+    root.mkdir()
+    _tools(root, monkeypatch)
+    probe = [_sk("pb-1", "2026-01-21", days=["2026-01-22"], chart="C-90001")]
+    (root / "llm" / "probe" / "skeletons.json").write_text(json.dumps(probe), encoding="utf-8")
+    gt = tmp_path / "gt"
+    gt.mkdir()
+    # 깨끗한 상태 — dev/test 정답과 환자·날·달 모두 다르다
+    assert _dev3_check(gt, verify.check_probe_isolation) == []
+    # 시험지 환자·날·달이 test 정답과 겹침 — dev3 시나리오 하나를 시험지에 맞춘다
+    base = _valid()
+    test_s = next(s for s in base if s["split"] == "test")
+    test_s["turns"][1]["gold"]["args"] = {"date": "2026-01-22", "chart_no": "C-90001"}
+    (gt / "assistant_scenarios.json").write_text(json.dumps(base), encoding="utf-8")
+    bad = verify.check_probe_isolation(
+        None, replace(CTX, assistant_scenarios=gt / "assistant_scenarios.json")
+    )
+    kinds = {(v["kind"], v["against"]) for v in bad}
+    assert {("patient", "test"), ("day", "test")} <= kinds
+    assert all("value" not in v for v in bad if v["against"] in ("test", "test2"))  # 키만 센다
+
+
+def test_probe_isolation_no_files_skips(tmp_path, monkeypatch):
+    _tools(tmp_path, monkeypatch)
+    (tmp_path / "gt").mkdir()
+    ctx = replace(CTX, assistant_scenarios=tmp_path / "gt" / "assistant_scenarios.json")
+    assert verify.check_probe_isolation(None, ctx) == []
+    assert verify.check_r6_months(None, ctx) == []
+
+
+def test_r6_months_flags_rows_touching_probe_months(tmp_path, monkeypatch):
+    _tools(tmp_path, monkeypatch)
+    data = tmp_path / "data"
+    sks = [
+        _sk("tr-001", "2025-11-10", days=["2025-11-12"]),
+        _sk("tr-002", "2025-12-29", days=["2025-12-30"]),  # 창이 1월에 걸림
+        _sk("tr-003", "2025-11-10", month="2026-02"),
+    ]
+    (data / "skeletons.json").write_text(json.dumps(sks), encoding="utf-8")
+    rows = [{"id": f"tr-00{i}-1:2", "x": 1} for i in (1, 2, 3)]
+    (data / "r6" / "sft_train.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows), encoding="utf-8"
+    )
+    (tmp_path / "gt").mkdir()
+    ctx = replace(CTX, assistant_scenarios=tmp_path / "gt" / "assistant_scenarios.json")
+    bad = verify.check_r6_months(None, ctx)
+    assert {v["id"] for v in bad} == {"tr-002-1:2", "tr-003-1:2"}
+    assert all(v["file"] == "sft_train.jsonl" for v in bad)
