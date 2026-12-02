@@ -365,7 +365,10 @@ def _sk(sid, today, days=(), month=None, chart=None):
 
 def _tools(tmp_path, monkeypatch):
     monkeypatch.setattr(av, "TOOLS_DIR", tmp_path)
-    (tmp_path / "llm" / "probe").mkdir(parents=True)
+    monkeypatch.setattr(av, "R6_DIR", tmp_path / "data" / "r6")
+    monkeypatch.setattr(
+        av, "PROBE_SKELETONS_FILE", tmp_path / "data" / "r6" / "skeletons_probe.json"
+    )
     (tmp_path / "data" / "r6").mkdir(parents=True)
     return tmp_path
 
@@ -392,7 +395,7 @@ def test_probe_isolation_flags_shared_patient_day_month(tmp_path, monkeypatch):
     root.mkdir()
     _tools(root, monkeypatch)
     probe = [_sk("pb-1", "2026-01-21", days=["2026-01-22"], chart="C-90001")]
-    (root / "llm" / "probe" / "skeletons.json").write_text(json.dumps(probe), encoding="utf-8")
+    (root / "data" / "r6" / "skeletons_probe.json").write_text(json.dumps(probe), encoding="utf-8")
     gt = tmp_path / "gt"
     gt.mkdir()
     # 깨끗한 상태 — dev/test 정답과 환자·날·달 모두 다르다
@@ -436,3 +439,53 @@ def test_r6_months_flags_rows_touching_probe_months(tmp_path, monkeypatch):
     bad = verify.check_r6_months(None, ctx)
     assert {v["id"] for v in bad} == {"tr-002-1:2", "tr-003-1:2"}
     assert all(v["file"] == "sft_train.jsonl" for v in bad)
+
+
+def test_r6_months_skips_probe_rows_and_flags_unresolved(tmp_path, monkeypatch):
+    _tools(tmp_path, monkeypatch)
+    r6 = tmp_path / "data" / "r6"
+    probe_sk = [_sk("pb-1", "2026-01-21", days=["2026-01-22"])]
+    (r6 / "skeletons_probe.json").write_text(json.dumps(probe_sk), encoding="utf-8")
+    (r6 / "probe.jsonl").write_text(json.dumps({"id": "pb-1-1:2"}), encoding="utf-8")
+    (tmp_path / "data" / "skeletons.json").write_text(
+        json.dumps([_sk("tr-001", "2025-11-10", days=["2025-11-12"])]), encoding="utf-8"
+    )
+    rows = [{"id": "tr-001-1:2"}, {"id": "tr-999-1:2"}, {"id": "엉뚱한 id"}]
+    (r6 / "sft_train.jsonl").write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    (r6 / "grpo_train_hard_x.jsonl").write_text(json.dumps({"id": "tr-998-1:1"}), encoding="utf-8")
+    (tmp_path / "gt").mkdir()
+    ctx = replace(CTX, assistant_scenarios=tmp_path / "gt" / "assistant_scenarios.json")
+    bad = verify.check_r6_months(None, ctx)
+    assert {(v["file"], v["id"], v["problem"]) for v in bad} == {
+        ("sft_train.jsonl", "tr-999-1:2", "뼈대를 찾지 못함"),
+        ("sft_train.jsonl", "엉뚱한 id", "뼈대를 찾지 못함"),
+        ("grpo_train_hard_x.jsonl", "tr-998-1:1", "뼈대를 찾지 못함"),
+    }  # probe.jsonl은 대상 밖
+
+
+def test_probe_isolation_compares_months_folding_days(tmp_path, monkeypatch):
+    root = tmp_path / "tools"
+    root.mkdir()
+    _tools(root, monkeypatch)
+    probe = [_sk("pb-1", "2026-01-21", days=["2026-01-22"])]
+    (root / "data" / "r6" / "skeletons_probe.json").write_text(json.dumps(probe), encoding="utf-8")
+    gt = tmp_path / "gt"
+    gt.mkdir()
+    ctx = replace(CTX, assistant_scenarios=gt / "assistant_scenarios.json")
+
+    def run(arg_key, arg_val, split):
+        base = _valid()
+        s = next(x for x in base if x["split"] == split)
+        s["turns"][1]["gold"] = {"tools": ["prep_rows"], "args": {arg_key: arg_val}, "end": None}
+        (gt / "assistant_scenarios.json").write_text(json.dumps(base), encoding="utf-8")
+        return verify.check_probe_isolation(None, ctx)
+
+    # 시험지 날 ↔ 다른 분할의 달 인자
+    bad = run("month", "2026-01", "dev")
+    assert ("month", "dev") in {(v["kind"], v["against"]) for v in bad}
+    # 시험지 날 ↔ 다른 분할의 같은 달 다른 날
+    bad = run("date", "2026-01-05", "dev")
+    assert ("month", "dev") in {(v["kind"], v["against"]) for v in bad}
+    bad = run("date", "2026-01-05", "test")
+    assert ("month", "test") in {(v["kind"], v["against"]) for v in bad}
+    assert all("value" not in v for v in bad if v["against"] == "test")

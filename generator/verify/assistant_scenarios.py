@@ -229,9 +229,8 @@ EXT_SHAPE_COUNTS = {
 EXT_ID_START = {"dev2": 101, "test2": 201, "dev3": 301}  # id as-NNN — 확장마다 이 번호부터 차례로
 # 데이터 기간(config/generator.yaml range.end 12/15) 뒤 날짜 — 예약이 없어 칸이 다 빈 날. 확장끼리 나눠 쓴다
 EXT_LATE = {"dev2": ("2026-12-16", "2026-12-23"), "test2": ("2026-12-24", "2026-12-31")}
-EXT_LATE["dev3"] = EXT_LATE[
-    "dev2"
-]  # dev3도 dev 쪽 — dev2와 같은 창(둘은 환자가 다르다, 4B RL 설계 §9.2)
+# dev3도 dev 쪽 — dev2와 같은 창(둘은 환자가 다르다, 4B RL 설계 §9.2)
+EXT_LATE["dev3"] = EXT_LATE["dev2"]
 EXT_BANNED = {
     "C-02076": "김춘자"
 }  # 확장에 쓰지 않는 환자 chart_no → 이름(사용자 결정 — 정답·문장 어디에도)
@@ -394,8 +393,28 @@ PROBE_MONTHS = (
 _ROW_SKELETON = re.compile(r"(?P<sk>.+)-\d+:\d+")  # 줄 id "tr-001-1:3" → 뼈대 "tr-001"
 
 
-def probe_skeletons_path() -> Path:
-    return TOOLS_DIR / "llm" / "probe" / "skeletons.json"
+R6_DIR = TOOLS_DIR / "data" / "r6"
+PROBE_SKELETONS_FILE = R6_DIR / "skeletons_probe.json"  # 시험지 뼈대(정답 포함, 커밋 안 함)
+# 6차 SFT·묶음·검증 줄 파일 — 시험지 줄(probe.jsonl)은 시험 전용 달 안이 정상이라 넣지 않는다
+R6_ROW_FILES = (
+    "sft_train.jsonl",
+    "sft_valid.jsonl",
+    "grpo_train.jsonl",
+    "grpo_valid.jsonl",
+    "pool.jsonl",
+    "hold.jsonl",
+)
+R6_ROW_GLOBS = ("grpo_train_hard_*.jsonl", "ctl_train_*.jsonl")
+
+
+def _r6_row_files() -> list[Path]:
+    found = {R6_DIR / f for f in R6_ROW_FILES} | {p for g in R6_ROW_GLOBS for p in R6_DIR.glob(g)}
+    return sorted(p for p in found if p.exists())
+
+
+def _months(keys: dict[str, set[str]]) -> set[str]:
+    """달 인자와 날짜의 달을 한데 모은 달 집합 — 달 비교 단위"""
+    return set(keys["month"]) | {d[:7] for d in keys["day"]}
 
 
 def window_days(today: date) -> list[date]:
@@ -408,8 +427,7 @@ def window_days(today: date) -> list[date]:
 def touches_probe_months(sk: dict) -> bool:
     """뼈대(또는 줄의 정답)가 시험 전용 달에 닿는가(§2.2): 정답 날·달 인자가 PROBE_MONTHS에 있거나,
     기준일(today)의 상대 날짜 창이 그 달에 걸린다. 6차 달 검사와 round6.touches가 이 판정 하나를 쓴다"""
-    keys = scenario_keys(sk)
-    months = set(keys["month"]) | {d[:7] for d in keys["day"]}
+    months = _months(scenario_keys(sk))
     if sk.get("today"):
         months |= {d.isoformat()[:7] for d in window_days(date.fromisoformat(sk["today"]))}
     return bool(months & set(PROBE_MONTHS))
@@ -428,20 +446,24 @@ def _all_scenarios(ctx) -> list[dict]:
 
 
 def check_probe_isolation(conn, ctx):
-    """시험지(llm/probe/skeletons.json)가 train·dev·dev2·dev3·test·test2와 정답 환자·날짜·달을 함께 쓰지
-    않음 — 겹치면 시험지가 "처음 보는" 문제가 아니게 된다(4B RL 설계 §6.5). test·test2와의 겹침은 키 종류와
+    """시험지(data/r6/skeletons_probe.json)가 train·dev·dev2·dev3·test·test2와 정답 환자·날짜·달을 함께 쓰지
+    않음(달은 달 인자와 날짜의 달을 합쳐 비교) — 겹치면 시험지가 "처음 보는" 문제가 아니게 된다(4B RL 설계 §6.5). test·test2와의 겹침은 키 종류와
     시험지 id만 낸다(값·문장은 내지 않는다). 시험지 파일이 없으면 검사 없음"""
-    probe = _read_json(probe_skeletons_path())
+    probe = _read_json(PROBE_SKELETONS_FILE)
     if not probe:
         return []
     seen = defaultdict(lambda: defaultdict(set))  # (종류, 값) → 분할 → id
     for s in _all_scenarios(ctx):
-        for kind, values in scenario_keys(s).items():
+        keys = scenario_keys(s)
+        keys["month"] = _months(keys)
+        for kind, values in keys.items():
             for v in values:
                 seen[kind, v][s["split"]].add(s["id"])
     bad = []
     for sk in probe:
-        for kind, values in scenario_keys(sk).items():
+        keys = scenario_keys(sk)
+        keys["month"] = _months(keys)
+        for kind, values in keys.items():
             for v in sorted(values):
                 for split in sorted(seen[kind, v]):
                     row = {"id": sk["id"], "kind": kind, "against": split}
@@ -453,16 +475,15 @@ def check_probe_isolation(conn, ctx):
 
 def _skeletons_by_id() -> dict[str, dict]:
     paths = [TOOLS_DIR / "data" / "skeletons.json", TOOLS_DIR / "data" / "skeletons_grpo.json"]
-    paths += sorted((TOOLS_DIR / "data").glob("skeletons_r6*.json"))
-    paths += sorted((TOOLS_DIR / "data" / "r6").glob("*skeletons*.json"))
+    paths += sorted(p for p in R6_DIR.glob("*skeletons*.json") if p != PROBE_SKELETONS_FILE)
     return {sk["id"]: sk for p in paths for sk in _read_json(p) or []}
 
 
 def check_r6_months(conn, ctx):
-    """6차 SFT·문제 묶음·검증 줄(evaluation/finetune/tools/data/r6/*.jsonl)이 시험 전용 달(PROBE_MONTHS)에
+    """6차 SFT·문제 묶음·검증 줄(evaluation/finetune/tools/data/r6의 R6_ROW_FILES·R6_ROW_GLOBS)이 시험 전용 달(PROBE_MONTHS)에
     닿지 않음 — 줄이 나온 뼈대의 정답 날·달 인자나 기준일 창이 그 달에 걸리면 시험지가 학습에 새는 길이
-    된다(4B RL 설계 §2.2). 줄에 정답(gold_turn)이 있으면 그것도 본다. 6차 줄 파일이 없으면 검사 없음"""
-    files = sorted((TOOLS_DIR / "data" / "r6").glob("*.jsonl"))
+    된다(4B RL 설계 §2.2). 줄에 정답(gold_turn)이 있으면 그것도 보고, 뼈대를 찾지 못한 줄은 위반으로 센다(시험지 줄·뼈대는 대상 밖). 6차 줄 파일이 없으면 검사 없음"""
+    files = _r6_row_files()
     if not files:
         return []
     skeletons = _skeletons_by_id()
@@ -474,14 +495,14 @@ def check_r6_months(conn, ctx):
             row = json.loads(line)
             m = _ROW_SKELETON.fullmatch(str(row.get("id", "")))
             sk = skeletons.get(m["sk"]) if m else None
-            if sk is not None and touches_probe_months(sk):
-                bad.append(
-                    {"file": path.name, "id": row["id"], "problem": "뼈대가 시험 전용 달에 닿음"}
-                )
-            elif row.get("gold_turn") and touches_probe_months(
+            base = {"file": path.name, "id": row.get("id")}
+            if sk is None:
+                bad.append({**base, "problem": "뼈대를 찾지 못함"})
+            elif touches_probe_months(sk):
+                bad.append({**base, "problem": "뼈대가 시험 전용 달에 닿음"})
+            # 뼈대와 별개로 줄이 가진 정답 자체도 본다(정답 날·달 인자)
+            if row.get("gold_turn") and touches_probe_months(
                 {"turns": [{"gold": row["gold_turn"]}]}
             ):
-                bad.append(
-                    {"file": path.name, "id": row["id"], "problem": "정답이 시험 전용 달에 닿음"}
-                )
+                bad.append({**base, "problem": "정답이 시험 전용 달에 닿음"})
     return bad
