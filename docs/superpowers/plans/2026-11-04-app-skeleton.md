@@ -8,7 +8,7 @@
 
 **Tech Stack:** FastAPI, uvicorn, httpx(테스트) / Next.js 16 (App Router), TypeScript strict, Tailwind CSS v4, shadcn/ui, ESLint(`eslint-config-next` core-web-vitals), Prettier, npm.
 
-**Spec:** `docs/superpowers/specs/2026-11-03-app-skeleton-design.md`. 실행하는 사람은 이 계획과 설계안을 함께 읽는다. 표시 규칙의 원본은 `docs/치과 AX - 앱 설계.md` §3·§9, 화면 레이아웃·동작의 기준은 `docs/wireframe/index-v2.html`(시작 화면 `R.home` 1470행, 머리 띠 388행, 물어보기 `R.ask` 984행)이다.
+**Spec:** `docs/superpowers/specs/2026-11-03-app-skeleton-design.md`. 실행하는 사람은 이 계획과 설계안을 함께 읽는다. 표시 규칙의 원본은 `docs/치과 AX - 앱 설계.md` §3·§9, 화면 레이아웃·동작의 기준은 지금 앱 화면(`frontend/`)이다.
 
 ## Global Constraints
 
@@ -541,7 +541,7 @@ git commit  # chore: 프론트 세팅 — Next.js·Tailwind·shadcn·토큰, mak
 - 머리 띠(`bg-header`, 아래 테두리): 왼쪽에 로고(`AX` 사각형 + 병원 이름, `/`로 링크). 가운데에 메뉴(현재 항목은 `bg-accent text-accent-foreground font-bold`, `aria-current="page"`). 경로가 `/eval`·`/emr`이면 메뉴 대신 공간 이름과 "← 돌아가기" 버튼을 둔다. 버튼은 `history.length > 1`이면 `router.back()`, 아니면 `/`로 간다. 오른쪽에는 담당 파트 `Select`(원장/데스크/상담실장)와 `기준일 YYYY-MM-DD`를 둔다
 - 담당 파트는 `localStorage` 키 `ax.part`에 둔다. 읽기·쓰기 모두 `try/catch`로 감싼다. 첫 렌더에는 값 없이 그리고 `useEffect`에서 읽는다(하이드레이션 불일치 방지). 기본값은 `데스크`
 - 기준일·병원 이름은 `useClinic()`으로 가져온다. 불러오는 중이면 빈칸, 실패하면 `—`
-- 시작 화면(`/`, 머리 띠 없음): 와이어프레임 `R.home`의 배치를 따른다. 제목은 병원 이름(실패하면 `—`), 그 밑에 `Dental · 사내 시스템`. `Card` 타일 4개(2열, 600px 미만 1열)는 와이어프레임의 제목·설명·대상 문구 그대로이고, 링크는 `/today`·`/ask`·`/eval`·`/emr`이다
+- 시작 화면(`/`, 머리 띠 없음 — 지금 `/`는 AI 비서, [[치과 AX - 앱 설계]] §9): 제목은 병원 이름(실패하면 `—`), 그 밑에 `Dental · 사내 시스템`. `Card` 타일 4개(2열, 600px 미만 1열)의 링크는 `/today`·`/ask`·`/eval`·`/emr`이다
 - `ComingSoon`: 화면 이름 제목과 `준비 중입니다.` 한 줄
 
 - [ ] **Step 1: 위 파일들을 만든다**

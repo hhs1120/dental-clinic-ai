@@ -194,7 +194,7 @@ def test_empty_day(prep_conn): ...  # 예약 없는 날 cards 0, 예외 없음
 - Consumes: `GET /today`, `GET /labels`(`frontend/lib/calls-api.ts`의 기존 호출), `revertAuto`(`frontend/lib/calls-api.ts`), `readPart`(`frontend/lib/part.ts`)
 - Produces: 이동 경로(테스트가 고정) — 예약·신환 카드 `/prep`, 주의 `/prep?chip=alert`, 미확인 `/prep?chip=unconfirmed`, 할 일 `/calls`, 통화 줄 `/calls?call=<uid>`, 판정 대기 `/eval`, 근거 없는 질문 `/ask?tab=chat&draft=<질문>`(Task 5), 자동 처리 전체 보기 `/calls?tab=history`
 
-화면 순서(설계 §1, 시안 B): 카드 4개 → "사람이 볼 일"(급한 통화 전부 → 확인할 통화 → 예약 미확인 → 주의 환자 → 남은 통화 할 일 → 판정 대기 → 근거 없는 질문; 목록 줄은 0건이면 숨김, 숫자 줄도 0이면 숨김 — 모두 0이면 "오늘 남은 일이 없습니다") → "AI가 한 일" 한 줄 요약(`자동 처리 N건 · 오늘 준비표 N행 · 실패 n`, 꺼져 있으면 `자동 종결 꺼짐`) + 펼치기(기본 접힘): 자동 처리 목록과 `다시 열기`, 준비표·분류 실패·처리안 실패 줄에 `끝남`/`사람에게 넘김` 꼬리표. `다시 열기`는 누르는 즉시 꺼지고 끝나면 다시 조회.
+화면 순서(설계 §1): 카드 4개 → "사람이 볼 일"(급한 통화 전부 → 확인할 통화 → 예약 미확인 → 주의 환자 → 남은 통화 할 일 → 판정 대기 → 근거 없는 질문; 목록 줄은 0건이면 숨김, 숫자 줄도 0이면 숨김 — 모두 0이면 "오늘 남은 일이 없습니다") → "AI가 한 일" 한 줄 요약(`자동 처리 N건 · 오늘 준비표 N행 · 실패 n`, 꺼져 있으면 `자동 종결 꺼짐`) + 펼치기(기본 접힘): 자동 처리 목록과 `다시 열기`, 준비표·분류 실패·처리안 실패 줄에 `끝남`/`사람에게 넘김` 꼬리표. `다시 열기`는 누르는 즉시 꺼지고 끝나면 다시 조회.
 
 - [ ] **Step 1: Write the failing e2e** in `frontend/e2e/today.spec.ts` (`prep.spec.ts`의 `fakePrep` 꼴):
   - `카드와 줄을 누르면 그 화면으로` — 주의 카드 → URL `/prep?chip=alert`, 확인할 통화 줄 → `/calls?call=c-0450`

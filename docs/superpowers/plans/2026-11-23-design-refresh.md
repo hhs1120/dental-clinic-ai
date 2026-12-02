@@ -259,7 +259,7 @@ test("design: 카드 모서리 16px, 소제목 굵기 500", async ({ page }) => 
 
 **Files:**
 - Modify: `docs/superpowers/specs/2026-11-23-design-refresh-design.md` (구현하며 바뀐 판단만)
-- 대조용 시안(저장소 밖): `/private/tmp/claude-501/-Users-hhs-Desktop-pj2/c193c82f-e427-46be-8ffa-7fa786216a09/scratchpad/design-cmp/` — `*-c4-charcoal-linkpetrol.png`(라이트), `*-layout-dark.png`(다크), `detail/*-sel-white*.png`(선택 칸 A), `detail/assistant-dark-link-seafoam*.png`(다크 링크)
+- 대조용 시안: 그때 임시 폴더의 스크린숏(지금은 없음) — 판단 기준은 스펙 "실패로 보는 것"
 
 - [ ] **Step 1: 스크린숏** — `make dev`를 켠 채 오늘·청구 점검·AI 비서를 1440×960 라이트·다크로 찍는다(스크립트는 scratchpad에, Playwright는 `frontend/node_modules/@playwright/test/index.mjs` 절대 경로로)
 - [ ] **Step 2: 대조** — 시안과 나란히 놓고 스펙 "실패로 보는 것" 네 줄을 하나씩 본다: 급한 딱지가 시안보다 덜 보이지 않는가, 링크가 글씨와 구분되는가, 선택 메뉴가 보이는가, 옛 모양(회색·청록)이 남은 화면이 없는가. 남은 옛 모양은 `grep -rnE "bg-header|text-primary.*teal|#115e59" frontend` 로도 확인

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.11 · sqlite3 · 하네스(`backend/harness/`) · 게이트웨이(`shared/llm.py`) · FastAPI(SSE) · Next.js(Tailwind + shadcn, lucide-react) · pytest · Playwright
 
-**Spec:** `docs/superpowers/specs/2026-11-17-ax-assistant-design.md` (시안: `.superpowers/brainstorm/51528-1794895259/content/wireframe-v3.html`, 저장소 밖)
+**Spec:** `docs/superpowers/specs/2026-11-17-ax-assistant-design.md`
 
 ## Global Constraints
 

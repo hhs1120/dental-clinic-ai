@@ -150,7 +150,7 @@
 **Interfaces:**
 - Consumes: `GET /prep`, `POST /jobs/prep-regenerate`, `GET /jobs/{id}`(Task 4)
 - Produces: `PrepView`(URL에 `date`·`view=table|chair`·`chip`·`type`·`todo`·`open`), `PrepRow` 타입(Task 6이 씀)
-- 화면(스펙 §5, 와이어프레임 `prepTable`·`prepExpand`): 날짜 탭(인원수)·기준 시각·"다시 만들기"(작업 폴링, 끝나면 다시 조회) / 보기 전환 준비표|체어 보기 / 칩 필터(칩별 수) / 종류 필터 / 할 일 있는 환자만(= `suggestion.action == "suggest"`) / 몰리는 시간대 막대(시작 시각 시 단위) / 인쇄 버튼(`window.print`, 인쇄 때 필터·버튼 숨김) / 표: 시각·체어 · 환자(신환 딱지, 이름 → `/emr?chart=`) · 예정 시술 · 칩 · 제안(`none` → "그대로 진행", null → "제안 없음 — 후검증 실패", 안 만듦 → "아직 만들지 않음") · 지난 날짜 결과 / 펼침: 사실 목록 · 제안 · 근거 · 후검증
+- 화면(스펙 §5): 날짜 탭(인원수)·기준 시각·"다시 만들기"(작업 폴링, 끝나면 다시 조회) / 보기 전환 준비표|체어 보기 / 칩 필터(칩별 수) / 종류 필터 / 할 일 있는 환자만(= `suggestion.action == "suggest"`) / 몰리는 시간대 막대(시작 시각 시 단위) / 인쇄 버튼(`window.print`, 인쇄 때 필터·버튼 숨김) / 표: 시각·체어 · 환자(신환 딱지, 이름 → `/emr?chart=`) · 예정 시술 · 칩 · 제안(`none` → "그대로 진행", null → "제안 없음 — 후검증 실패", 안 만듦 → "아직 만들지 않음") · 지난 날짜 결과 / 펼침: 사실 목록 · 제안 · 근거 · 후검증
 - [ ] **Step 1: 실패하는 e2e** — API를 `page.route`로 가짜(고정 JSON 2~3행, `frontend/e2e/ask.spec.ts` `fakeSearch` 방식): `준비표 — 칩 필터로 줄이 준다`, `행을 펼치면 근거와 후검증이 보인다`, `제안 없음·그대로 진행 표시`, `예약 없는 날짜는 "예약 없음"`
 - [ ] **Step 2: 실패 확인** — `cd frontend && npx playwright test e2e/prep.spec.ts` → FAIL
 - [ ] **Step 3: 구현** — 기존 `components/schedule/schedule-view.tsx`의 URL 상태·`Loaded` 패턴, 부품은 `components/ui`
@@ -165,7 +165,7 @@
 
 **Interfaces:**
 - Consumes: `PrepRow`(Task 5), `useClinic`(기준일)
-- 화면(와이어프레임 `prepChair`·`chairCard`): 체어 고르기(1~5 + 상담실, 체어별 수, URL `chair`) / 왼쪽 순서(지금·다음 표시) / 오른쪽 한 장: 주의사항(관련만, 크게 + 행동 문구, 없으면 "주의사항 없음")·예정 시술·마지막 내원·남은 계획·제안. "지금" = 기준일이면 기준일 + 실제 시:분, 지난 날짜면 첫 예약. 1분마다 다시 계산
+- 화면(체어 보기): 체어 고르기(1~5 + 상담실, 체어별 수, URL `chair`) / 왼쪽 순서(지금·다음 표시) / 오른쪽 한 장: 주의사항(관련만, 크게 + 행동 문구, 없으면 "주의사항 없음")·예정 시술·마지막 내원·남은 계획·제안. "지금" = 기준일이면 기준일 + 실제 시:분, 지난 날짜면 첫 예약. 1분마다 다시 계산
 - [ ] **Step 1: 실패하는 e2e** — `체어 보기 — 체어를 바꾸면 그 체어 환자만`, `주의사항이 큰 칸에 행동과 함께`, `지금 전에는 첫 환자가 "다음"`(`page.clock`으로 시각 고정)
 - [ ] **Step 2: 실패 확인** — 같은 명령 → FAIL
 - [ ] **Step 3: 구현**
