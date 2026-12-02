@@ -261,7 +261,7 @@ tags:
 - 승인 뒤 예약표·미예약 환자·오늘 숫자에 반영, 평가 경로는 원본 그대로(pytest)
 - `eval.py --split dev`의 AI 비서 절(필요 도구 포함·인자·과제 성공·턴당 비용) 보고 — 관문 조건 아님. 턴당 호출·비용 상한은 `backend/assistant.py` `MAX_TOOL_CALLS`·`MAX_USD`(③ 값, dev 실측은 [[치과 AX - AI 실험 기록]] §39)
 
-**설계 근거**: 기능마다 화면은 이미 있어 AI 비서는 그 사이의 일만 맡는다 — 기존 화면 내용을 시작 화면에 다시 그리지 않는다(오늘 건수 한 줄과 오늘 화면 링크만). 쓰기를 연동 함수 하나로 모으면 원본 불변·고정 데이터와 맞고 실제 도입 때 바꿀 곳이 하나다. 한 턴을 도구 단계와 답 단계로 나눈 것은 도구 고르기만 다른 모델로 바꿔 같은 시나리오에서 나란히 재기 위해서다(다음 묶음, 아래 §9)
+**설계 근거**: 기능마다 화면은 이미 있어 AI 비서는 그 사이의 일만 맡는다 — 기존 화면 내용을 시작 화면에 다시 그리지 않는다(오늘 건수 한 줄과 오늘 화면 링크만). 쓰기를 연동 함수 하나로 모으면 원본 불변·고정 데이터와 맞고 실제 도입 때 바꿀 곳이 하나다. 한 턴을 도구 단계와 답 단계로 나눈 것은 도구 고르기만 다른 모델로 바꿔 같은 시나리오에서 나란히 재기 위해서다(툴콜링 튜닝, 아래 §9)
 
 ### ④ 진료 준비표 (MVP)
 
@@ -409,12 +409,12 @@ tags:
 - [ ] ① 자동 종결 켜기 보류 — `v2-imp1`에서 입력 신뢰 경계 위반 2/65(지시문에 할 일 목록 비워짐, [[치과 AX - AI 실험 기록]] §36). 분류 개선으로 0이 된 뒤 사람이 `make auto-policy KIND=call_autoclose ON=1`
 - [ ] ⑧ test 채점(사람, 버전을 정한 뒤) — test 달(`master.recon_test_months`) 실행 `make recon MONTHS=…`·`make expense-ai MONTHS=…`(과금, 채점은 저장된 실행을 읽고 없으면 오답) 뒤 ⑧-1 `python -m evaluation.recon score --split test`, ⑧-2 `python -m evaluation.expense score --split test`
 - [ ] AI 비서 test·test2 채점(사람, 버전을 정한 뒤 둘 다) — 각각 `python -m evaluation.assistant run --split test|test2`(과금) 뒤 `python -m evaluation.assistant score --split test|test2`
-- [ ] AI 비서 툴콜링 튜닝 A vs C — A는 Sonnet이 도구 고르기·답 쓰기를 모두, C는 도구 고르기를 Qwen SFT → GRPO(Colab)로 학습한 로컬 모델이 맡고 답 쓰기는 Sonnet. 같은 시나리오 평가셋에서 나란히 본다(`TOOL_ALIAS`·`REPLY_ALIAS`, 합격 기준·보상은 튜닝 설계 §3·§6.2). 기준선 A는 v5/v3/v6 dev 실행(도구 지침/답 지침/도구)([[치과 AX - AI 실험 기록]] §39), 튜닝 동안 `TOOLS_VERSION`·도구 지침은 고정. 설계 `docs/superpowers/specs/2026-11-18-tool-tuning-design.md`, 코드는 `evaluation/finetune/tools/`. 남은 것 — 다음 학습(모델 크기·데이터 차수·GRPO)은 사람이 정한다 → dev2 A·C 전체 실행(과금) → test·test2(사람) → 실험 기록 튜닝 절
+- [ ] AI 비서 툴콜링 튜닝 A vs C — A는 Sonnet이 도구 고르기·답 쓰기를 모두, C는 도구 고르기를 Qwen SFT → GRPO(Colab)로 학습한 로컬 모델이 맡고 답 쓰기는 Sonnet. 같은 시나리오 평가셋에서 나란히 본다(`TOOL_ALIAS`·`REPLY_ALIAS`, 합격 기준·보상은 튜닝 설계 §3·§6.2). 기준선 A는 v5/v3/v6 dev 실행(도구 지침/답 지침/도구)([[치과 AX - AI 실험 기록]] §39), 튜닝 동안 `TOOLS_VERSION`·도구 지침은 고정. 설계 `docs/superpowers/specs/2026-11-18-tool-tuning-design.md`, 코드는 `evaluation/finetune/tools/`. 남은 것 — 다음 학습(모델 크기·GRPO, 학습 데이터는 5차가 마지막)은 사람이 정한다 → dev2 A·C 전체 실행(과금) → test·test2(위 항목)
 - [ ] AI 비서에 종이 차트 이관 요청이 오면 이관 화면(`/chart-ocr`)으로 안내만 — 튜닝 머지 뒤 새 도구 지침·`TOOLS_VERSION`으로
 
 ### 후순위
 - [ ] `make nightly` 실측 — ⑧ 전체 달(`make expense-ai`·`make recon`, 앱 화면용)을 포함한 야간 1회를 돌려 §7 런타임 비용·하루 상한을 다시 정하고, `ax_settings.daily_usd_limit`을 게이트웨이에 연결한다(지금은 `config/llm.yaml`만 읽는다). 평가 달 밖(`split` NULL) ⑧-2 자동 확정 오류율의 채점 경로도 이때 정한다(`evaluation/expense.py`는 dev·test만). 첫 실행 추정은 `make nightly PLAN=1`
-- [ ] Qwen 4B QLoRA 비교 — 2B full이 생성 데이터에서 Haiku v2와 대등 이상(dev 목적 73/75)이고 판정기로 Haiku 오류 58/62를 잡아 크기를 키울 이유가 아직 없다([[치과 AX - AI 실험 기록]] §15). 할 때는 같은 재료로 half부터, 보강은 섞지 않고, Colab 등 GPU에서. 채점·변환 방법은 `docs/superpowers/specs/2026-11-09-qwen-judge-design.md` "4B 비교"
+- [ ] 판정기 Qwen 4B QLoRA 비교 — 2B full이 생성 데이터에서 Haiku v2와 대등 이상(dev 목적 73/75)이고 판정기로 Haiku 오류 58/62를 잡아 크기를 키울 이유가 아직 없다([[치과 AX - AI 실험 기록]] §15). 할 때는 같은 재료로 half부터, 보강은 섞지 않고, Colab 등 GPU에서. 채점·변환 방법은 `docs/superpowers/specs/2026-11-09-qwen-judge-design.md` "4B 비교"
 
 ### 조건부 메모(그때 본다)
 - 튜닝 질문을 다시 쓸 때 — `ground_truth/tune_qa.json` verify 검사, 재생성 때 id 확인

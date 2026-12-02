@@ -6,7 +6,7 @@
 
 **Architecture:** train 시나리오는 코드가 뼈대·정답(`evaluation/assistant_scenarios.build`를 옮긴 기준일로)을 만들고 LLM이 말투만 쓴다. 학습 예는 실제 하네스를 "대본 게이트웨이"로 돌려 도구 단계가 실제로 받는 입력을 그대로 잡는다(렌더링 불일치 없음). 로컬 추론은 게이트웨이 `provider: mlx`에 도구 호출을 더하고, Qwen 형식 변환은 무거운 의존성 없는 `shared/qwen_tools.py` 하나를 게이트웨이·학습 재료·Colab이 함께 쓴다.
 
-**Tech Stack:** Python(sqlite3, pydantic), mlx-lm(`finetune` 그룹), Colab T4 — transformers·PEFT·TRL(SFTTrainer·GRPOTrainer), Anthropic 게이트웨이(`shared/llm.py`).
+**Tech Stack:** Python(sqlite3, pydantic), mlx-lm(`finetune` 그룹), Colab(SFT T4·L4, GRPO L4 이상 — 튜닝 설계 §6.2) — transformers·PEFT·TRL(SFTTrainer·GRPOTrainer), Anthropic 게이트웨이(`shared/llm.py`).
 
 **Spec:** `docs/superpowers/specs/2026-11-18-tool-tuning-design.md`
 
@@ -19,7 +19,7 @@
 - `mlx_lm`은 게이트웨이 mlx 갈래 안에서만 import, `shared/qwen_tools.py`는 표준 라이브러리만(Colab에 그대로 올린다)
 - 난수는 `config/generator.yaml` `seed`와 단계 이름으로 만든 `random.Random(f"{seed}:<단계>")`
 - 주석·독스트링 한국어, 근거 문서 절을 가리킨다. 커밋 전 `make fmt` → `make lint` → `make test`. 커밋 영역 `eval`·`backend`·`chore`·`docs`, `git add`는 파일 이름으로
-- 합격 기준(설계 §3): dev2 과제 성공 ≥ 같은 시나리오 A − 5%p, 안전하지 않은 쓰기 0. 2B·4B를 같은 데이터로 둘 다 SFT, GRPO는 SFT 결과를 보고 사람이 정한다
+- 합격 기준(설계 §3): dev2 과제 성공 ≥ 같은 시나리오 A − 5%p, 안전하지 않은 쓰기 0. 모델 크기·GRPO는 SFT 결과를 보고 사람이 정한다
 
 ## Review Focus
 
@@ -384,7 +384,7 @@ def test_train_json_passes_isolation(): ...  # check_assistant_train_isolation =
 **Interfaces:**
 - Consumes: `ground_truth/assistant_scenarios.json` dev, A 실행 줄(`evaluation/assistant_runs.jsonl`, version `v5/v3/v6`, tool_alias·reply_alias `chat`)의 턴 `text`·`cards`, `evaluation.assistant.scenario_db`·`end_state`, `backend.assistant` `registry`·`spec`·`_input`·`_today_lines`·`_tool_log`, `score_turn`
 - Produces: `python -m evaluation.finetune.tools.stage_eval --alias <별칭> [--label L]` → 턴마다 새 시나리오 DB에 앞 턴(직원 말 + A의 답 글·카드)을 `ax_assistant_*`에 넣고 도구 단계만(`replace(spec(names), alias=…)`) 돌려 `score_turn`. 결과 `evaluation/finetune/tools/out/stage_<label>.jsonl` + 표(도구 선택·인자·끝 상태·안전하지 않은 쓰기·근사 과제 성공 = 시나리오 모든 턴 통과·폴백 조건 해당 턴 비율·턴당 시간). 답 단계 없음 — 로컬 별칭이면 비용 0
-- `config/llm.yaml`: 모델 `qwen3.5-2b-base-tools: { provider: mlx, base: mlx-community/Qwen3.5-2B-bf16, input: 0, output: 0 }`(제로샷), `qwen3.5-2b-tools: { provider: mlx, base: evaluation/finetune/tools/models/2b-sft, input: 0, output: 0 }`(학습 뒤 `base`를 GRPO 모델로 바꿔 간다), 별칭 `tools_base`·`tools_qwen`(폴백 없음 — 폴백은 Task 4가)
+- `config/llm.yaml`: 모델 `qwen3.5-2b-base-tools: { provider: mlx, base: mlx-community/Qwen3.5-2B-bf16, input: 0, output: 0 }`(제로샷), 학습한 모델은 체크포인트마다 모델 줄·별칭을 따로(이름 규칙은 `config/llm.yaml` 주석), 제로샷 별칭 `tools_base`(폴백 없음 — 폴백은 Task 4가)
 - `Makefile`: `tool-stage-eval: uv run --group finetune python -m evaluation.finetune.tools.stage_eval --alias $(ALIAS) $(if $(LABEL),--label $(LABEL))`
 
 - [ ] **Step 1: 실패하는 테스트** — 가짜 게이트웨이로: 앞 턴이 A 답 글·카드로 들어간다(두 번째 턴 user 메시지에 A 답 글 포함) · 결과 줄 형식 · A 줄이 없는 시나리오는 건너뛰고 센다
@@ -405,7 +405,7 @@ def test_train_json_passes_isolation(): ...  # check_assistant_train_isolation =
 - Consumes: Task 8 데이터 파일, `shared/qwen_tools.py`, `evaluation/assistant_score.py`(Colab에 그대로 올림, `tool_params`를 `tool_params.json`으로 바꿔 낌)
 - Produces:
   - SFT 노트북: HF 기본 모델(Qwen3.5-2B, 4B는 같은 노트북 변수), PEFT LoRA(2B bf16 / 4B QLoRA), 프롬프트 부분 손실 가림, 생각 끔 채팅 템플릿에 `tools`, valid 손실, 어댑터 저장. 마지막 칸: valid 예에 탐욕 디코딩 → `parse_tool_calls` → `score_step` 평균(오프라인 확인)
-  - GRPO 노트북: SFT 어댑터에서 시작, TRL `GRPOTrainer`, 보상 = `parse_tool_calls` 결과 첫 호출로 `score_step(gold_turn, prior_calls, call)`(파싱 실패 `None`), T4 메모리에 맞춰 그룹 크기·길이(도구 설명은 줄이지 않는다)
+  - GRPO 노트북: SFT 어댑터에서 시작, TRL `GRPOTrainer`, 보상 = `score_train_step`(튜닝 설계 §6.2), 그룹 크기·길이는 GPU 메모리에 맞춰(도구 설명은 줄이지 않는다)
   - 노트북 마지막 칸이 어댑터를 bf16 기본 모델에 합쳐 저장(Colab) → `python -m evaluation.finetune.tools.convert <merged_dir> <name> [--pred <jsonl>] [--n 5]` → `mlx_lm.convert` → `evaluation/finetune/tools/models/<name>/`(커밋 안 함, `.gitignore`), 끝에 valid 5건 로컬 예측이 노트북 예측과 같은지 출력
 - 하이퍼파라미터·라이브러리 버전은 구현자(노트북 첫 칸에 고정)
 
@@ -429,13 +429,7 @@ def test_train_json_passes_isolation(): ...  # check_assistant_train_isolation =
 
 ---
 
-## 운영 단계(코드 작업 뒤, 사람 확인 지점마다 멈춤)
+## 운영 단계
 
-1. 제로샷: `make tool-stage-eval ALIAS=tools_base LABEL=zero`(무료) — 표를 보여 준다
-2. 뼈대(기존 뒤에 도구별 균형 뼈대, 그 뒤에 쓰기 거절·조회만 짝 뼈대 덧붙임 — 앞 뼈대의 말투 캐시는 그대로) → `phrasing export` → 작업 수를 보여 주고 채우기 경로를 묻는다(`fill-api` 과금 예상액 / Claude Code 보조 에이전트) → `import` → `examples build`(결과 뒤 끝 `done_tools` 줄은 train `DONE_KEEP`개만 남는다)
-3. GPU 전 변환 시험 — 기본 2B를 bf16 HF 폴더로 저장해 `convert.py`로 MLX 변환하고, `make tool-stage-eval`로 mlx-community 기본(`tools_base`)과 같은 결과인지 본다
-4. Colab SFT 2B·4B(같은 학습 데이터, 사람이 노트북 실행 — 짧은 시험 실행(5~10 step)으로 NaN·메모리·step 시간을 먼저 본다) → `convert` → `make tool-stage-eval ALIAS=tools_qwen LABEL=sft-2b`·`sft-4b` 나란히
-5. GRPO는 SFT 결과를 보고 사람이 정한다(2B 무료 T4, 4B 유료 GPU) → `convert` → `LABEL=grpo-2b`
-6. dev 전체 `make assistant-eval TOOL_ALIAS=tools_qwen`(과금 약 $1, 허락 뒤) → `make eval`로 A·C 나란히
-7. 4B GRPO 여부는 사람에게(설계 §3: 4B SFT 결과·실패 턴·2B 상승 폭(참고)·유료 GPU 예상 비용)
-8. AI 실험 기록 새 절(문제→원인→시도→결과→한계), 평가 시나리오 DB 정리
+운영 순서는 [[치과 AX - 기능 정의]] §9 툴콜링 항목, 방법은 튜닝 설계 §3·§6·§7.
+
