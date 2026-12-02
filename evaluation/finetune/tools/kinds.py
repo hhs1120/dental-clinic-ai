@@ -16,6 +16,8 @@ import re
 
 DONE, DRAFT = "done_tools", "draft_appointment"
 CHART_RE = re.compile(r"C-\d{5}")
+# 드문 종류 하한 — colab_sft.ipynb의 RARE_MAX와 같게(4B RL 설계 §2.3, 테스트가 맞춰 본다)
+RARE_MAX = 20
 # 행동을 가르는 인자 — True면 값까지(enum), False면 있음만
 ACTION_ARGS = {
     "claim_items": {"kind": True},

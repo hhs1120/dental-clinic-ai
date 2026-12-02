@@ -597,3 +597,10 @@ def test_who_known_reads_only_the_input():
     assert kinds.who_known("3시로 잡아 줘", [card])
     assert kinds.who_known("3시로 잡아 줘", [slots | {"reply": kinds.FAILED}])
     assert kinds.points_at("첫 번째 분 예약") and not kinds.points_at("첫 칸으로 잡아 줘")
+
+
+def test_rare_max_matches_sft_notebook():
+    """드문 종류 하한이 SFT 노트북의 RARE_MAX와 같아야 audit·보강이 노트북과 같은 종류를 드물다고 본다"""
+    from tests.evaluation.test_tool_grpo_pick import _nb_value
+
+    assert kinds.RARE_MAX == 20 == _nb_value("RARE_MAX", "colab_sft.ipynb")
