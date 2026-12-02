@@ -424,13 +424,13 @@ def window_days(today: date) -> list[date]:
     return [mon + timedelta(i) for i in range(-14, 14)]
 
 
-def touches_probe_months(sk: dict) -> bool:
+def touches_probe_months(sk: dict, months: tuple[str, ...] = PROBE_MONTHS) -> bool:
     """뼈대(또는 줄의 정답)가 시험 전용 달에 닿는가(§2.2): 정답 날·달 인자가 PROBE_MONTHS에 있거나,
     기준일(today)의 상대 날짜 창이 그 달에 걸린다. 6차 달 검사와 round6.touches가 이 판정 하나를 쓴다"""
-    months = _months(scenario_keys(sk))
+    touched = _months(scenario_keys(sk))
     if sk.get("today"):
-        months |= {d.isoformat()[:7] for d in window_days(date.fromisoformat(sk["today"]))}
-    return bool(months & set(PROBE_MONTHS))
+        touched |= {d.isoformat()[:7] for d in window_days(date.fromisoformat(sk["today"]))}
+    return bool(touched & set(months))
 
 
 def _read_json(path: Path):
