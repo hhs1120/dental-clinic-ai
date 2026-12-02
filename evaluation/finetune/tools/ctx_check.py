@@ -8,7 +8,8 @@
   걸리면 그 변형만 뺀다(dropped). 시험지(blind)는 다시 채우지 않고 한쪽이라도 걸리면 짝째 뺀다
 - 폴더: 조각 `<root>/jobs/ctx/ctx-<세트>-NNN.jsonl`, 결과 `<root>/results/ctx/ctx-<세트>-NNN.claude-code.jsonl`(둘 다
   gitignore — 말투 작업 조각과 섞이지 않게 하위 폴더), 판정 기록 `<root>/check_log.jsonl`(커밋)
-  blind 짝 지도 `<root>/jobs/ctx/<세트>.blind_map.json`(조각 밖 — 에이전트에 주지 않는다)
+  시험지(blind) 세트의 짝 지도 `data/r6/<세트>.blind_map.json`·판정 기록 `data/r6/check_log_blind.jsonl` — 시험지 말이
+  인용되므로 커밋 안 되는 data/r6(에이전트가 읽는 폴더 밖)
 
   python -m evaluation.finetune.tools.ctx_check export <세트> <줄 파일> [--blind] [--seed N]   # 조각(과금 없음)
   python -m evaluation.finetune.tools.ctx_check import <세트>                                  # 결과 → 판정 기록
@@ -39,7 +40,6 @@ from pathlib import Path
 from evaluation.assistant_reserve import _seed
 from evaluation.finetune.tools import phrasing
 from evaluation.finetune.tools import round6 as r6
-from generator import llm_jobs
 from generator.llm_jobs import _hash
 
 CRITERIA = (
@@ -123,12 +123,18 @@ def results_dir(root: Path) -> Path:
     return root / "results" / "ctx"
 
 
-def blind_map_path(root: Path, set_name: str) -> Path:
-    return jobs_dir(root) / f"{set_name}.blind_map.json"
+def blind_map_path(private: Path, set_name: str) -> Path:
+    """blind 짝 지도 — 시험지 줄 열쇠가 들어 있어 커밋 안 되는 data/r6(에이전트가 읽는 폴더 밖)"""
+    return private / f"{set_name}.blind_map.json"
 
 
 def log_path(root: Path) -> Path:
     return root / "check_log.jsonl"
+
+
+def blind_log_path(private: Path) -> Path:
+    """시험지(blind) 판정 기록 — 이유에 시험지 말이 인용되므로 커밋 안 되는 data/r6"""
+    return private / "check_log_blind.jsonl"
 
 
 def _chunk_path(root: Path, set_name: str, n: int) -> Path:
@@ -140,6 +146,11 @@ def _blind_chunks(items: list[dict], size: int, rng: random.Random) -> list[list
     pairs: dict[str, list[dict]] = defaultdict(list)
     for d in items:
         pairs[d["pair"]].append(d)
+    bad = sorted(n for n, sides in pairs.items() if len(sides) != 2)
+    if bad:
+        raise ValueError(
+            f"짝이 두 쪽이 아닌 열쇠: {bad[:5]} — 익숙한·처음 보는 두 쪽이 있어야 한다"
+        )
     k = max(2, -(-len(items) // size))
     chunks: list[list[dict]] = [[] for _ in range(k)]
     order = sorted(pairs)
@@ -156,7 +167,13 @@ def _blind_chunks(items: list[dict], size: int, rng: random.Random) -> list[list
 
 
 def export(
-    set_name: str, rows: list[dict], root: Path, seed, blind: bool = False, chunk: int = CHUNK
+    set_name: str,
+    rows: list[dict],
+    root: Path,
+    seed,
+    blind: bool = False,
+    chunk: int = CHUNK,
+    private: Path = r6.R6,
 ) -> list[Path]:
     """줄 → 조각 파일 목록. 옛 조각(같은 세트)은 지운다. blind면 짝 두 쪽을 섞고 쪽·짝 표시를 지운 id(c-NNNN)로 내며
     id → {key, pair}는 조각 밖 지도 파일에만 둔다(§6.4)"""
@@ -164,6 +181,10 @@ def export(
     jobs_dir(root).mkdir(parents=True, exist_ok=True)
     for old in jobs_dir(root).glob(f"ctx-{set_name}-*.jsonl"):
         old.unlink()
+    if not blind:
+        blind_map_path(private, set_name).unlink(
+            missing_ok=True
+        )  # 옛 시험지 지도가 남아 섞이지 않게
     if blind:
         rng = random.Random(f"{seed}:{BLIND_STAGE}:{set_name}")
         groups = _blind_chunks(found, chunk, rng)
@@ -173,11 +194,12 @@ def export(
             part = []
             for d in g:
                 n += 1
-                pid = f"c-{n:04d}"
+                pid = f"c-{set_name}-{n:04d}"
                 mapping[pid] = {"key": d["id"], "pair": d["pair"]}
                 part.append({"id": pid, "turns": d["turns"], "gold": d["gold"]})
             shown.append(part)
-        blind_map_path(root, set_name).write_text(
+        private.mkdir(parents=True, exist_ok=True)
+        blind_map_path(private, set_name).write_text(
             json.dumps(mapping, ensure_ascii=False, indent=1), encoding="utf-8"
         )
     else:
@@ -188,15 +210,20 @@ def export(
     paths = []
     for n, part in enumerate(shown):
         paths.append(_chunk_path(root, set_name, n))
-        llm_jobs._write_jsonl(paths[-1], part)
+        phrasing.write_jsonl(paths[-1], part)
     return paths
 
 
-def read_verdicts(root: Path) -> dict[str, str | None]:
-    """결과 파일 전부 → {대화 id: 걸림 이유 | None(통과)}"""
-    out: dict[str, str | None] = {}
+def _result_files(root: Path, set_name: str | None) -> list[Path]:
     folder = results_dir(root)
-    for f in sorted(folder.glob("*.claude-code.jsonl")) if folder.exists() else []:
+    pattern = f"ctx-{set_name}-*.claude-code.jsonl" if set_name else "*.claude-code.jsonl"
+    return sorted(folder.glob(pattern)) if folder.exists() else []
+
+
+def read_verdicts(root: Path, set_name: str | None = None) -> dict[str, str | None]:
+    """세트(없으면 전부)의 결과 파일 → {대화 id: 걸림 이유 | None(통과)}"""
+    out: dict[str, str | None] = {}
+    for f in _result_files(root, set_name):
         for line in f.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 r = json.loads(line)
@@ -204,70 +231,77 @@ def read_verdicts(root: Path) -> dict[str, str | None]:
     return out
 
 
-def _log(root: Path) -> list[dict]:
-    path = log_path(root)
-    return llm_jobs._read_jsonl(path) if path.exists() else []
+def _log(root: Path, private: Path) -> list[dict]:
+    """판정 기록 — 일반 세트(llm/r6, 커밋)와 시험지 세트(data/r6, 커밋 안 함)를 함께 읽는다"""
+    out = []
+    for path in (log_path(root), blind_log_path(private)):
+        out += phrasing.read_jsonl(path) if path.exists() else []
+    return out
 
 
-def import_verdicts(set_name: str, root: Path) -> dict[str, int]:
-    """결과 파일 → 판정 기록(check_log.jsonl)에 한 회차로 추가하고 결과 파일은 치운다. 조각에 있는데 판정이 없는
-    대화 수를 missing으로 센다(있으면 기록하지 않는다). blind 세트는 지도로 짝 열쇠에 되돌려 기록한다"""
+def import_verdicts(set_name: str, root: Path, private: Path = r6.R6) -> dict[str, int]:
+    """그 세트의 결과 파일 → 판정 기록에 한 회차로 추가하고 그 세트의 결과 파일만 치운다. 조각에 있는데 판정이 없는
+    대화 수를 missing으로 센다(있으면 기록하지 않는다). blind 세트는 지도로 짝 열쇠에 되돌려 data/r6 기록에 쓴다"""
     expected = [
         d["id"]
         for f in sorted(jobs_dir(root).glob(f"ctx-{set_name}-*.jsonl"))
-        for d in llm_jobs._read_jsonl(f)
+        for d in phrasing.read_jsonl(f)
     ]
-    verdicts = read_verdicts(root)
+    verdicts = read_verdicts(root, set_name)
     missing = [i for i in expected if i not in verdicts]
     report = {"pass": 0, "flag": 0, "missing": len(missing)}
     if missing:
         return report
-    mapping = None
-    if blind_map_path(root, set_name).exists():
-        mapping = json.loads(blind_map_path(root, set_name).read_text(encoding="utf-8"))
-    log = _log(root)
+    map_file = blind_map_path(private, set_name)
+    mapping = json.loads(map_file.read_text(encoding="utf-8")) if map_file.exists() else None
+    target = blind_log_path(private) if mapping else log_path(root)
+    log = phrasing.read_jsonl(target) if target.exists() else []
     rnd = 1 + max((e["round"] for e in log if e["set"] == set_name), default=0)
     for i in expected:
         reason = verdicts[i]
         report["pass" if reason is None else "flag"] += 1
-        key = mapping[i]["pair"] if mapping else i
         log.append(
             {
                 "set": set_name,
                 "round": rnd,
-                "key": key,
+                "key": mapping[i]["pair"] if mapping else i,
                 "blind": mapping is not None,
                 "verdict": "pass" if reason is None else "flag",
                 "reason": reason or "",
             }
         )
-    llm_jobs._write_jsonl(log_path(root), log)
-    for f in results_dir(root).glob("*.claude-code.jsonl"):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    phrasing.write_jsonl(target, log)
+    for f in _result_files(root, set_name):
         f.unlink()
     return report
 
 
-def _flags(root: Path, set_name: str) -> dict[str, set[int]]:
+def _flags(root: Path, set_name: str, private: Path) -> dict[str, set[int]]:
     out: dict[str, set[int]] = defaultdict(set)
-    for e in _log(root):
+    for e in _log(root, private):
         if e["set"] == set_name and e["verdict"] == "flag":
             out[e["key"]].add(e["round"])
     return out
 
 
-def to_refill(root: Path, set_name: str) -> set[str]:
+def to_refill(root: Path, set_name: str, private: Path = r6.R6) -> set[str]:
     """다시 채울 변형 — 가장 최근 회차에 처음 걸린 것(blind 세트는 다시 채우지 않는다)"""
-    log = [e for e in _log(root) if e["set"] == set_name]
+    log = [e for e in _log(root, private) if e["set"] == set_name]
     if not log or any(e["blind"] for e in log):
         return set()
     latest = max(e["round"] for e in log)
-    return {k for k, rounds in _flags(root, set_name).items() if rounds == {latest}}
+    return {k for k, rounds in _flags(root, set_name, private).items() if rounds == {latest}}
 
 
-def dropped(root: Path, set_name: str) -> set[str]:
+def dropped(root: Path, set_name: str, private: Path = r6.R6) -> set[str]:
     """뺄 열쇠 — 두 회차 걸린 변형(그 변형만), blind 세트는 한 번이라도 걸린 짝(짝째)"""
-    blind = {e["key"] for e in _log(root) if e["set"] == set_name and e["blind"]}
-    return {k for k, rounds in _flags(root, set_name).items() if k in blind or len(rounds) >= 2}
+    blind = {e["key"] for e in _log(root, private) if e["set"] == set_name and e["blind"]}
+    return {
+        k
+        for k, rounds in _flags(root, set_name, private).items()
+        if k in blind or len(rounds) >= 2
+    }
 
 
 def overlay_key(job_key: str, variant: int) -> str:
@@ -277,7 +311,7 @@ def overlay_key(job_key: str, variant: int) -> str:
 
 def add_refill(check_cache: Path, cache: dict, item: str, variant: int, turns: list[dict]) -> None:
     """뼈대 item의 variant번(1부터) 변형을 다시 채운 turns로 덮어쓰기 캐시에 쓴다 — 5차 캐시는 건드리지 않는다"""
-    lines = llm_jobs._read_jsonl(check_cache) if check_cache.exists() else []
+    lines = phrasing.read_jsonl(check_cache) if check_cache.exists() else []
     key = overlay_key(cache[item]["key"], variant)
     lines = [x for x in lines if x["key"] != key]
     lines.append(
@@ -289,14 +323,14 @@ def add_refill(check_cache: Path, cache: dict, item: str, variant: int, turns: l
             "turns": turns,
         }
     )
-    llm_jobs._write_jsonl(check_cache, sorted(lines, key=lambda x: (x["item"], x["variant"])))
+    phrasing.write_jsonl(check_cache, sorted(lines, key=lambda x: (x["item"], x["variant"])))
 
 
 def overlay(cache: dict, check_cache: Path) -> dict:
     """말투 캐시({뼈대 id: 항목}) 사본에 덮어쓰기 캐시의 변형을 얹어 돌려준다 — 원본·5차 파일은 그대로. 열쇠가
     지금 작업과 맞지 않는 줄(작업이 바뀜)은 쓰지 않는다"""
     out = dict(cache)
-    for x in llm_jobs._read_jsonl(check_cache) if check_cache.exists() else []:
+    for x in phrasing.read_jsonl(check_cache) if check_cache.exists() else []:
         entry = out.get(x["item"])
         if entry is None or x["key"] != overlay_key(entry["key"], x["variant"]):
             continue
@@ -321,7 +355,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     root = r6.LLM_ROOT
     if args.cmd == "export":
-        rows = llm_jobs._read_jsonl(args.rows)
+        rows = phrasing.read_jsonl(args.rows)
         seed = _seed() if args.seed is None else args.seed
         for p in export(args.set, rows, root, seed, blind=args.blind):
             print(p)

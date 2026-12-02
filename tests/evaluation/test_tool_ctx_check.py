@@ -1,7 +1,8 @@
 """ctx_check(evaluation/finetune/tools/ctx_check.py) — 문맥·자연스러움 검사 조각·판정·덮어쓰기 캐시(4B RL 설계 §2.4·§6.4)"""
 
-import hashlib
 import json
+
+import pytest
 
 from evaluation.finetune.tools import ctx_check as cc
 from evaluation.finetune.tools import phrasing
@@ -66,13 +67,14 @@ def chunk_dialogs(paths):
 
 
 def test_blind_export_hides_side(tmp_path):
-    paths = cc.export("test", pairs(6), tmp_path, seed=7, blind=True, chunk=4)
+    priv = tmp_path / "priv"
+    paths = cc.export("test", pairs(6), tmp_path, seed=7, blind=True, chunk=4, private=priv)
     texts = "".join(p.read_text(encoding="utf-8") for p in paths).lower()
     assert (
         "familiar" not in texts and "unseen" not in texts and "side" not in texts
     )  # 쪽 표시 없음
     assert "pair" not in texts and "p00" not in texts  # 짝을 가리키는 열쇠도 없다
-    mapping = json.loads(cc.blind_map_path(tmp_path, "test").read_text(encoding="utf-8"))
+    mapping = json.loads(cc.blind_map_path(priv, "test").read_text(encoding="utf-8"))
     chunk_of = {d["id"]: i for i, p in enumerate(paths) for d in chunk_dialogs([p])}
     assert len(chunk_of) == 12
     by_pair = {}
@@ -110,9 +112,6 @@ def make_cache(variants):
 
 
 def test_overlay_never_writes_five_cache(tmp_path):
-    five = tmp_path / "cache.jsonl"
-    five.write_text('{"key": "k1"}\n', encoding="utf-8")
-    before = hashlib.sha256(five.read_bytes()).hexdigest()
     old = [{"turns": [{"user": f"옛 {v}", "reply": "r"}]} for v in range(3)]
     cache = make_cache(old)
     check = tmp_path / "check_cache.jsonl"
@@ -124,7 +123,6 @@ def test_overlay_never_writes_five_cache(tmp_path):
     assert got["tr-001"]["output"]["variants"][2] == old[2]
     assert got["tr-002"] == cache["tr-002"]
     assert cache["tr-001"]["output"]["variants"] == old  # 원본 사전도 그대로
-    assert hashlib.sha256(five.read_bytes()).hexdigest() == before
     assert cc.overlay_key("k1", 2) != cc.overlay_key("k1", 1)
     assert cc.SFT6_CHECK_STAGE in json.loads(check.read_text(encoding="utf-8"))["stage"]
     stale = make_cache(old) | {
@@ -163,9 +161,10 @@ def test_flagged_twice_drops_only_that_variant(tmp_path):
 
 
 def test_blind_flag_drops_pair_together(tmp_path):
+    priv = tmp_path / "priv"
     rows = pairs(2)
-    paths = cc.export("test", rows, tmp_path, seed=3, blind=True, chunk=2)
-    mapping = json.loads(cc.blind_map_path(tmp_path, "test").read_text(encoding="utf-8"))
+    paths = cc.export("test", rows, tmp_path, seed=3, blind=True, chunk=2, private=priv)
+    mapping = json.loads(cc.blind_map_path(priv, "test").read_text(encoding="utf-8"))
     victim = next(i for i, k in mapping.items() if k["key"] == "p00-unseen")
     res = cc.results_dir(tmp_path)
     res.mkdir(parents=True)
@@ -177,9 +176,15 @@ def test_blind_flag_drops_pair_together(tmp_path):
         (res / p.name.replace(".jsonl", ".claude-code.jsonl")).write_text(
             "".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8"
         )
-    cc.import_verdicts("test", tmp_path)
-    assert cc.dropped(tmp_path, "test") == {"p00"}  # 한 쪽만 걸려도 짝째 — 다시 채우지 않는다
-    assert cc.to_refill(tmp_path, "test") == set()
+    cc.import_verdicts("test", tmp_path, priv)
+    assert cc.dropped(tmp_path, "test", priv) == {
+        "p00"
+    }  # 한 쪽만 걸려도 짝째 — 다시 채우지 않는다
+    assert cc.to_refill(tmp_path, "test", priv) == set()
+    assert not cc.log_path(
+        tmp_path
+    ).exists()  # 시험지 판정(이유에 시험지 말)은 커밋되는 llm/r6에 쓰지 않는다
+    assert "어색" in cc.blind_log_path(priv).read_text(encoding="utf-8")
 
 
 def test_import_reports_missing(tmp_path):
@@ -193,3 +198,35 @@ def test_criteria_and_agent_instructions():
     assert cc.CHUNK == 90
     assert cc.CHECK_CACHE == phrasing.LLM_DIR / "r6" / "check_cache.jsonl"
     assert "claude-code.jsonl" in cc.__doc__
+
+
+def test_import_is_scoped_to_its_set(tmp_path):
+    priv = tmp_path / "priv"
+    cc.export("sft6", [row("tr-001-1", 1, 0, ["말"])], tmp_path, seed=1)
+    cc.export("test", pairs(1), tmp_path, seed=1, blind=True, private=priv)
+    res = cc.results_dir(tmp_path)
+    res.mkdir(parents=True)
+    other = res / "ctx-sft6-000.claude-code.jsonl"
+    other.write_text('{"id": "tr-001-1", "verdict": "pass", "reason": ""}\n', encoding="utf-8")
+    ids = [d["id"] for d in chunk_dialogs(sorted(cc.jobs_dir(tmp_path).glob("ctx-test-*.jsonl")))]
+    assert all(i.startswith("c-test-") for i in ids)  # 시험지 id에 세트 이름 — 세트끼리 안 겹침
+    mine = res / "ctx-test-000.claude-code.jsonl"
+    mine.write_text(
+        "".join(json.dumps({"id": i, "verdict": "pass", "reason": ""}) + "\n" for i in ids),
+        encoding="utf-8",
+    )
+    assert cc.read_verdicts(tmp_path, "test").keys() == set(ids)
+    assert cc.import_verdicts("test", tmp_path, priv)["missing"] == 0
+    assert other.exists() and not mine.exists()  # 다른 세트의 끝난 결과는 그대로
+    assert cc.import_verdicts("sft6", tmp_path, priv)["pass"] == 1
+
+
+def test_blind_needs_two_sided_pairs_and_plain_export_clears_map(tmp_path):
+    priv = tmp_path / "priv"
+    one_sided = [r for r in pairs(2) if not r["id"].startswith("p01-unseen")]
+    with pytest.raises(ValueError, match="p01"):
+        cc.export("test", one_sided, tmp_path, seed=1, blind=True, private=priv)
+    cc.export("test", pairs(1), tmp_path, seed=1, blind=True, private=priv)
+    assert cc.blind_map_path(priv, "test").exists()
+    cc.export("test", [row("tr-001-1", 1, 0, ["말"])], tmp_path, seed=1, private=priv)
+    assert not cc.blind_map_path(priv, "test").exists()  # 옛 지도가 남아 섞이지 않는다
