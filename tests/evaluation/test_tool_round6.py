@@ -177,6 +177,22 @@ def test_r6_skeletons_avoid_holdout_and_keep_five_files(tmp_path, rich, five, mo
         {"층": 4}, rich, CLINIC, taken, 7, sources=sources, base=five + new, months=MONTHS
     )
     assert len(more) == 2  # 뼈대 하나가 3줄 → 4줄에 둘
+    # 2회차는 모자란 만큼만 — 앞 회차 뼈대는 그대로, id는 이어서, 난수 단계는 따로
+    want = r6.topup_targets({"층": 8}, new + more)
+    assert want == {"층": 2}
+    again = r6.fix_skeletons(
+        want,
+        rich,
+        CLINIC,
+        taken,
+        7,
+        sources=sources,
+        base=five + new + more,
+        round_=2,
+        months=MONTHS,
+    )
+    assert [s["id"] for s in again] == [f"r6-{len(new) + 3:03d}"]
+    assert sks.plan_key(again[0]["plan"]) not in {sks.plan_key(s["plan"]) for s in more}
     assert [s["id"] for s in more] == [f"r6-{len(new) + i:03d}" for i in (1, 2)]
     for s in more:
         assert s["fix"] == "층" and r6.branch(s) == r6.branch(new[0])
@@ -243,3 +259,35 @@ def test_fix_sources_from_rows_of_target_strata():
         ]
     }
     assert r6.fix_sources(rows, {"없는 층"}) == {}
+
+
+def test_topup_targets_subtracts_credited_rows():
+    have = [{"id": "r6-001", "refill": "tr-1"}, {"id": "r6-002", "fix": "a", "fix_rows": 2.5}]
+    have += [
+        {"id": "r6-003", "fix": "a", "fix_rows": 2.5},
+        {"id": "r6-004", "fix": "b", "fix_rows": 9},
+    ]
+    assert r6.topup_targets({"a": 6, "b": 4, "c": 3}, have) == {"a": 1, "c": 3}
+
+
+def test_boost_cap():
+    r6.check_cap({"a": r6.BOOST_ROW_CAP})
+    with pytest.raises(ValueError):
+        r6.check_cap({"a": r6.BOOST_ROW_CAP, "b": 1})
+
+
+@pytest.mark.parametrize("cmd", ["skeletons", "export"])
+def test_cli_refuses_without_holdout(tmp_path, monkeypatch, capsys, cmd):
+    from evaluation import assistant_reserve
+
+    file = tmp_path / "assistant_reserved.json"
+    file.write_text(json.dumps({"patients": {}, "extra": {}}), encoding="utf-8")  # holdout 키 없음
+    monkeypatch.setattr(assistant_reserve, "path", lambda: file)
+
+    def boom(*a, **k):
+        raise AssertionError("holdout 없이 돌면 안 된다")
+
+    monkeypatch.setattr(r6, "output_paths", boom)
+    monkeypatch.setattr(r6, "_inputs", boom)
+    assert r6.main([cmd]) != 0
+    assert "holdout" in capsys.readouterr().out

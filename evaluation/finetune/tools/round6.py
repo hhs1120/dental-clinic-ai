@@ -57,6 +57,7 @@ GRPO_TRAIN = Path(__file__).parent / "data" / "grpo_train.jsonl"  # 5차 줄(층
 SFT6_REFILL_STAGE = "tool_train_sft6_refill"  # 다시 채움 난수 단계(§2.2)
 SFT6_FIX_STAGE = "tool_train_sft6_fix"  # 보강 난수 단계(§2.3) — 둘째 재생성은 뒤에 ":2"
 FIX_ROUNDS = 2  # 보강 뼈대 재생성 상한(§2.3 — 넘으면 사람에게)
+BOOST_ROW_CAP = 1131  # 보강 줄 합 상한(§2.3 — 85층을 다 채울 때)
 SLOT_TRIES = (
     4  # 뼈대 자리 하나에 MAX_TRIES의 이 배수까지 — 갈래·턴 종류가 맞는 것만 남겨 더 버린다
 )
@@ -289,13 +290,42 @@ def fix_skeletons(
                     break
                 got, forced = got
                 n = start + len(out)
-                out.append({"id": f"r6-{n:03d}", "fix": kind, "slot": forced, **got})
+                out.append(
+                    {"id": f"r6-{n:03d}", "fix": kind, "fix_rows": rate, "slot": forced, **got}
+                )
                 got_rows += rate
             if got_rows >= need:
                 break
         if got_rows < need:
             rejects["보강 모자람(줄)"] += math.ceil(need - got_rows)
     return out
+
+
+def check_cap(targets: dict[str, int]) -> None:
+    """보강 줄 합이 BOOST_ROW_CAP을 넘으면 멈춘다(§2.3)"""
+    if sum(targets.values()) > BOOST_ROW_CAP:
+        total = sum(targets.values())
+        raise ValueError(f"보강 줄 합 {total} > 상한 {BOOST_ROW_CAP}(4B RL 설계 §2.3)")
+
+
+def topup_targets(targets: dict[str, int], existing: list[dict]) -> dict[str, int]:
+    """재생성(2회차) 몫 — 층마다 targets에서 이미 있는 보강 뼈대가 센 줄(fix_rows)을 뺀 모자란 줄(올림), 다 찬 층은
+    뺀다(§2.3 — 앞 회차 보강 뼈대·다시 채움은 그대로 두고 모자란 만큼만 덧붙인다)"""
+    got = Counter()
+    for s in existing:
+        if "fix" in s:
+            got[s["fix"]] += s.get("fix_rows", 0)
+    return {k: math.ceil(n - got[k]) for k, n in sorted(targets.items()) if n - got[k] > 0}
+
+
+def holdout_missing() -> str | None:
+    """holdout 환자가 없으면 멈출 까닭(§9.1 — 6차 다시 채움·보강·말투는 dev3·시험지 환자를 피해야 한다)"""
+    if holdout_patients():
+        return None
+    return (
+        "holdout 환자가 없습니다 — 먼저 `python -m evaluation.assistant_reserve holdout`으로"
+        " dev3·시험지 환자를 떼어 두세요(4B RL 설계 §9.1)"
+    )
 
 
 def write_skeletons(rows: list[dict], path: Path = R6_SKELETONS) -> None:
@@ -311,7 +341,11 @@ def _read_jsonl(path: Path) -> list[dict]:
 
 
 def skeletons_cmd(round_: int, jobs: int) -> int:
-    """5차 뼈대·줄·학습 전 4B 결과(읽기만) → 다시 채움 + 보강 뼈대 → R6_SKELETONS. 수만 찍는다"""
+    """5차 뼈대·줄·학습 전 4B 결과(읽기만) → 다시 채움 + 보강 뼈대 → R6_SKELETONS. 수만 찍는다. holdout이 없으면
+    멈춘다. 2회차부터는 R6_SKELETONS의 뼈대를 그대로 두고 모자란 줄만큼 보강 뼈대를 덧붙인다(id는 이어서)"""
+    if why := holdout_missing():
+        print(why)
+        return 2
     paths, clinic = output_paths(), load_clinic()
     old = json.loads(sks.OUT.read_text(encoding="utf-8"))
     touched = {s["id"] for s in old if touches(s)}
@@ -324,18 +358,24 @@ def skeletons_cmd(round_: int, jobs: int) -> int:
         by_kind = Counter(kinds.pick_kind(g, procs) for g in kept)
         dev = audit.dev_inputs() | audit.dev2_inputs()
         targets = fix_targets(zero_kinds(POOL_4B), by_kind, dev_kinds(kept, dev, procs), set())
+        check_cap(targets)
         taken = stage_avoid(sks.taken_keys())
         seed = _seed()
-        refill = refill_skeletons(old, conn, clinic, taken, seed, rejects=rejects)
-        sources = fix_sources(kept, set(targets), procs)
+        if round_ == 1:
+            prev, want = [], targets
+            refill = refill_skeletons(old, conn, clinic, taken, seed, rejects=rejects)
+        else:
+            prev = json.loads(R6_SKELETONS.read_text(encoding="utf-8"))
+            refill, want = [], topup_targets(targets, prev)
+        sources = fix_sources(kept, set(want), procs)
         fix = fix_skeletons(
-            targets,
+            want,
             conn,
             clinic,
             taken,
             seed,
             sources=sources,
-            base=old + refill,
+            base=old + prev + refill,
             round_=round_,
             rejects=rejects,
         )
@@ -350,7 +390,7 @@ def skeletons_cmd(round_: int, jobs: int) -> int:
         s | {"split": "train", "turns": built[s["id"]]["turns"]} for s in new if s["id"] in built
     ]
     leaked = [s["id"] for s in out if touches(s)]
-    out = [s for s in out if s["id"] not in leaked]
+    out = prev + [s for s in out if s["id"] not in leaked]
     write_skeletons(out)
     print(f"r6 뼈대 {len(out)}개 → {R6_SKELETONS}")
     print(
@@ -359,7 +399,8 @@ def skeletons_cmd(round_: int, jobs: int) -> int:
     )
     print(
         f"보강 {sum('fix' in s for s in out)}개 · 층 {len(targets)}(줄 {sum(targets.values())})"
-        f" · 모자람 {rejects['보강 모자람(줄)']}줄 · 재생성 {round_}/{FIX_ROUNDS}"
+        f" · 이번 몫 {sum(want.values())}줄 · 모자람 {rejects['보강 모자람(줄)']}줄"
+        f" · 재생성 {round_}/{FIX_ROUNDS}"
     )
     print(f"정답 계산에서 버린 수 {len(errors)} · 시험 달 닿아 버린 수 {len(leaked)}")
     print(f"뽑다 버린 수 {sum(rejects.values())}:", dict(rejects.most_common(12)))
@@ -402,6 +443,9 @@ def main(argv=None) -> int:
     if args.cmd == "skeletons":
         return skeletons_cmd(args.round, args.jobs)
     if args.cmd == "export":
+        if why := holdout_missing():
+            print(why)
+            return 2
         r = phrasing.export(_inputs(args.jobs), LLM_ROOT)
         print(f"작업 {r['jobs']}건(캐시 {r['cached']}, 시도 다 씀 {len(r['exhausted'])})")
         return 1 if r["exhausted"] else 0
