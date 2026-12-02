@@ -218,14 +218,15 @@ def current_entries(
     app_db: Path,
     source_db: Path,
     jobs: int = 1,
+    taken: set[str] | None = None,
 ) -> dict[str, dict]:
     """뼈대마다 지금 작업(1차 잡기 → phrasing.job_input)의 해시와 맞는 통과 줄 → {뼈대 id: {output, cards}}.
     캐시의 시도 번호는 (건, prompt_hash, input_hash)마다라 다시 뽑은 뼈대의 옛 줄을 고르지 않게 해시로만 찾는다.
-    cards는 지금 작업의 것(턴마다)"""
+    cards는 지금 작업의 것(턴마다). taken(카드에서 뺄 환자)은 phrasing.job_inputs에 그대로 — None이면 5차 계산"""
     found = Cache(cache)
     system = phrasing.PROMPT.read_text(encoding="utf-8")
     inputs, _errors = phrasing.job_inputs(
-        skeletons, conn, clinic, app_db=app_db, source_db=source_db, jobs=jobs
+        skeletons, conn, clinic, app_db=app_db, source_db=source_db, jobs=jobs, taken=taken
     )
     out = {}
     for x in inputs:
@@ -716,6 +717,7 @@ def build(
     simple: bool = False,
     jobs: int = 1,
     pool_mode: str | None = None,
+    taken: set[str] | None = None,
 ) -> dict:
     """뼈대 + 말투({뼈대 id: {output, cards}}, current_entries) → {scenarios, sft: {train, valid}, grpo: {train, valid},
     dropped: 이유별 버린 변형 수, recovered: 회복 예 변형 수, thinned: 쪽마다 줄인 결과 뒤 끝 줄 수(thin_done,
@@ -729,11 +731,23 @@ def build(
     - "C": 뼈대 전부의 변형 전부, 보강 11단계 거르기(빈 시간 묻기로 읽힘·예약 말 없음)를 모든 뼈대에, 분할은
       GRPO6_VALID_STAGE 난수, 앞 대화 모양은 뼈대마다 따로 만든 난수
     둘 다 줄이기 뽑기(thin_open·thin_done·simplify의 턴 줄이기·되살리기)와 같은 말 valid 빼기는 하지 않고 줄 단위로
-    빼는 것(late_drops·simplify.drop_rows)만 한다"""
+    빼는 것(late_drops·simplify.drop_rows)만 한다.
+    taken: 앞 답 목록·카드가 피할 환자 — None이면 5차 계산(skeletons.avoid_patients) 그대로, 6차 단계는 자기 피할
+    집합을 넘긴다(4B RL 설계 §9.1)"""
     pool = workers.pool(jobs, source_db=source_db, app_db=app_db, clinic=clinic)
     try:
         return _build(
-            skeletons, cache, app_db, source_db, clinic, seed, done_keep, simple, pool, pool_mode
+            skeletons,
+            cache,
+            app_db,
+            source_db,
+            clinic,
+            seed,
+            done_keep,
+            simple,
+            pool,
+            pool_mode,
+            taken,
         )
     finally:
         if pool is not None:
@@ -741,7 +755,17 @@ def build(
 
 
 def _build(
-    skeletons, cache, app_db, source_db, clinic, seed, done_keep, simple, pool, pool_mode=None
+    skeletons,
+    cache,
+    app_db,
+    source_db,
+    clinic,
+    seed,
+    done_keep,
+    simple,
+    pool,
+    pool_mode=None,
+    taken=None,
 ) -> dict:
     turns_of = {sk["id"]: sk["plan"][2:] for sk in skeletons}
     if pool_mode == "C":
@@ -806,7 +830,7 @@ def _build(
     rng = random.Random(f"{seed}:{HISTORY_STAGE}")
     prep_more = pick_prep_more(skeletons, fresh, seed) if simple else {}  # 5차 단순화와 같이
     fix11_used: Counter = Counter()  # 보강 11단계 뼈대마다 쓴 변형 수
-    taken = sks.avoid_patients(sks.taken_keys())
+    taken = sks.avoid_patients(sks.taken_keys()) if taken is None else taken
     conn = gold_conn(source_db, app_db)
     names = [r[0] for r in conn.execute("SELECT name FROM source.emr_procedures")]
     procs_all = (*names, *sks.PROC_AMBIGUOUS, *sks.PROC_UNKNOWN)  # audit.proc_words와 같은 시술 말

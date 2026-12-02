@@ -50,6 +50,7 @@ import time
 from collections import defaultdict
 from dataclasses import replace
 from datetime import date
+from functools import partial
 from pathlib import Path
 
 from backend.assistant import ASK, DONE, DRAFT
@@ -486,11 +487,14 @@ def fill_api(root: Path, gateway, sleep=time.sleep, limit: int | None = None) ->
 # ── CLI ─────────────────────────────────────────────────────
 
 
-def facts_job(sk: dict) -> list[dict] | str:
-    """일꾼(workers) 하나의 1차 잡기 — turn_facts, 턴 예외면 그 오류 글"""
+def facts_job(sk: dict, taken: set[str] | None = None) -> list[dict] | str:
+    """일꾼(workers) 하나의 1차 잡기 — turn_facts, 턴 예외면 그 오류 글. taken(카드에서 뺄 환자)이 None이면 5차 계산
+    그대로(skeletons.avoid_patients), 6차 단계는 자기 피할 집합을 넘긴다(4B RL 설계 §9.1)"""
     s = workers.state()
-    if "taken" not in s:
-        s["taken"] = sks.avoid_patients(sks.taken_keys())
+    if taken is None:
+        if "taken" not in s:
+            s["taken"] = sks.avoid_patients(sks.taken_keys())
+        taken = s["taken"]
     try:
         return turn_facts(
             sk,
@@ -498,23 +502,32 @@ def facts_job(sk: dict) -> list[dict] | str:
             s["clinic"],
             app_db=s["app_db"],
             source_db=s["source_db"],
-            taken=s["taken"],
+            taken=taken,
         )
     except RuntimeError as e:
         return str(e)
 
 
 def job_inputs(
-    rows: list[dict], conn, clinic, *, app_db: Path, source_db: Path, jobs: int = 1
+    rows: list[dict],
+    conn,
+    clinic,
+    *,
+    app_db: Path,
+    source_db: Path,
+    jobs: int = 1,
+    taken: set[str] | None = None,
 ) -> tuple[list[dict], list[str]]:
     """뼈대마다 1차 잡기 → ([{item, payload, checks}], 잡기가 실패한 뼈대의 오류). 카드에서 뺄 dev·test 환자와
-    떼어 둔 환자는 skeletons.avoid_patients. jobs > 1이면 1차 잡기만 일꾼이 나눠 돌리고 원래 차례로 모은다(workers)"""
+    떼어 둔 환자는 skeletons.avoid_patients — taken을 주면 그 집합(6차 단계마다 따로, 4B RL 설계 §9.1), None이면 5차
+    계산 그대로. jobs > 1이면 1차 잡기만 일꾼이 나눠 돌리고 원래 차례로 모은다(workers)"""
     inputs, errors = [], []
-    taken = sks.avoid_patients(sks.taken_keys())
+    job = facts_job if taken is None else partial(facts_job, taken=taken)
+    taken = sks.avoid_patients(sks.taken_keys()) if taken is None else taken
     pool = workers.pool(jobs, source_db=source_db, app_db=app_db, clinic=clinic)
     if pool is not None:
         with pool:
-            got = list(pool.map(facts_job, rows, chunksize=4))
+            got = list(pool.map(job, rows, chunksize=4))
     for n, sk in enumerate(rows):
         if pool is not None:
             facts = got[n]
