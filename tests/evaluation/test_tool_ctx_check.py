@@ -1,0 +1,195 @@
+"""ctx_check(evaluation/finetune/tools/ctx_check.py) — 문맥·자연스러움 검사 조각·판정·덮어쓰기 캐시(4B RL 설계 §2.4·§6.4)"""
+
+import hashlib
+import json
+
+from evaluation.finetune.tools import ctx_check as cc
+from evaluation.finetune.tools import phrasing
+
+TAIL = "\n오늘: 2026-07-10(금)\n날짜 표:\n어제 2026-07-09\n\n이번 말: {now}\n</external_data>"
+
+
+def row(sid, n, turn, users, replies=(), gold=None, **extra):
+    """grpo 줄 모양 — 앞 대화(users[:-1]와 replies)와 이번 말(users[-1])이 프롬프트에 든다"""
+    hist = ""
+    if turn:
+        lines = []
+        for u, r in zip(users[:-1], replies, strict=True):
+            lines += [f"직원: {u}", f"AI 비서: {r}", '카드: [{"type": "patient", "id": "C-1"}]']
+        hist = "앞 대화:\n" + "\n".join(lines) + "\n"
+    user = '<external_data source="input">\n' + hist + TAIL.format(now=users[-1])
+    return {
+        "id": f"{sid}:{n}",
+        "prompt": [{"role": "system", "content": "s"}, {"role": "user", "content": user}],
+        "gold_turn": gold or {"tools": ["prep_rows"], "args": {"date": "2026-07-13"}},
+        "meta": {"turn": turn},
+        **extra,
+    }
+
+
+def two_turn(sid="tr-001-1"):
+    """한 대화(2턴) — 첫 턴 줄 둘, 둘째 턴 줄 하나"""
+    u = ["오늘 환자 누구야", "첫째 분 잔액"]
+    r = ["세 분입니다.\n- 김하나\n- 이둘"]
+    return [row(sid, 1, 0, u[:1]), row(sid, 2, 0, u[:1]), row(sid, 3, 1, u, r)]
+
+
+def test_dialogs_one_per_conversation():
+    rows = two_turn("tr-001-1") + [row("tr-001-2", 1, 0, ["다른 말"])]
+    got = cc.dialogs(rows)
+    assert [d["id"] for d in got] == [
+        "tr-001-1",
+        "tr-001-2",
+    ]  # 같은 턴·같은 변형의 여러 줄은 한 대화
+    first = got[0]
+    assert first["variant_key"] == "tr-001-1"
+    assert first["turns"][0]["user"] == "오늘 환자 누구야"
+    assert first["turns"][0]["reply"].startswith("세 분입니다.")
+    assert "카드:" not in first["turns"][0]["reply"]
+    assert first["turns"][1] == {"user": "첫째 분 잔액", "reply": ""}  # 마지막 답은 줄에 없다
+    assert [g["args"] for g in first["gold"]] == [{"date": "2026-07-13"}] * 2
+    assert cc.split_key("tr-001-2") == ("tr-001", 2)
+
+
+def pairs(n):
+    rows = []
+    for i in range(n):
+        for side in ("familiar", "unseen"):
+            rows.append(
+                row(f"p{i:02d}-{side}", 1, 0, [f"말 {i}{side[0]}"], pair=f"p{i:02d}", side=side)
+            )
+    return rows
+
+
+def chunk_dialogs(paths):
+    return [json.loads(x) for p in paths for x in p.read_text(encoding="utf-8").splitlines()]
+
+
+def test_blind_export_hides_side(tmp_path):
+    paths = cc.export("test", pairs(6), tmp_path, seed=7, blind=True, chunk=4)
+    texts = "".join(p.read_text(encoding="utf-8") for p in paths).lower()
+    assert (
+        "familiar" not in texts and "unseen" not in texts and "side" not in texts
+    )  # 쪽 표시 없음
+    assert "pair" not in texts and "p00" not in texts  # 짝을 가리키는 열쇠도 없다
+    mapping = json.loads(cc.blind_map_path(tmp_path, "test").read_text(encoding="utf-8"))
+    chunk_of = {d["id"]: i for i, p in enumerate(paths) for d in chunk_dialogs([p])}
+    assert len(chunk_of) == 12
+    by_pair = {}
+    for pid, key in mapping.items():
+        by_pair.setdefault(key["pair"], []).append(pid)
+    for a, b in by_pair.values():
+        assert chunk_of[a] != chunk_of[b]  # 짝 두 쪽은 다른 조각
+    order = [d["id"] for d in chunk_dialogs(paths)]
+    assert order != sorted(order, key=lambda i: mapping[i]["key"])  # 뒤섞인 차례
+    assert (
+        cc.export("test", pairs(6), tmp_path, seed=7, blind=True, chunk=4) == paths
+    )  # 같은 시드 같은 결과
+
+
+def test_plain_export_chunks_and_reads_verdicts(tmp_path):
+    rows = [row(f"tr-{i:03d}-1", 1, 0, [f"말 {i}"]) for i in range(5)]
+    paths = cc.export("sft6", rows, tmp_path, seed=1, chunk=2)
+    assert [p.name for p in paths] == [f"ctx-sft6-00{i}.jsonl" for i in range(3)]
+    assert "familiar" not in paths[0].read_text(encoding="utf-8")
+    res = cc.results_dir(tmp_path)
+    res.mkdir(parents=True)
+    (res / "ctx-sft6-000.claude-code.jsonl").write_text(
+        '{"id": "tr-000-1", "verdict": "pass", "reason": ""}\n'
+        '{"id": "tr-001-1", "verdict": "flag", "reason": "직원이 초안이라 부름"}\n',
+        encoding="utf-8",
+    )
+    assert cc.read_verdicts(tmp_path) == {"tr-000-1": None, "tr-001-1": "직원이 초안이라 부름"}
+
+
+def make_cache(variants):
+    return {
+        "tr-001": {"key": "k1", "item": "tr-001", "output": {"variants": variants}},
+        "tr-002": {"key": "k2", "item": "tr-002", "output": {"variants": variants}},
+    }
+
+
+def test_overlay_never_writes_five_cache(tmp_path):
+    five = tmp_path / "cache.jsonl"
+    five.write_text('{"key": "k1"}\n', encoding="utf-8")
+    before = hashlib.sha256(five.read_bytes()).hexdigest()
+    old = [{"turns": [{"user": f"옛 {v}", "reply": "r"}]} for v in range(3)]
+    cache = make_cache(old)
+    check = tmp_path / "check_cache.jsonl"
+    new = [{"user": "새 말", "reply": "새 답"}]
+    cc.add_refill(check, cache, "tr-001", 2, new)
+    got = cc.overlay(cache, check)
+    assert got["tr-001"]["output"]["variants"][1]["turns"] == new  # 덮어쓴 변형만 바뀜
+    assert got["tr-001"]["output"]["variants"][0] == old[0]
+    assert got["tr-001"]["output"]["variants"][2] == old[2]
+    assert got["tr-002"] == cache["tr-002"]
+    assert cache["tr-001"]["output"]["variants"] == old  # 원본 사전도 그대로
+    assert hashlib.sha256(five.read_bytes()).hexdigest() == before
+    assert cc.overlay_key("k1", 2) != cc.overlay_key("k1", 1)
+    assert cc.SFT6_CHECK_STAGE in json.loads(check.read_text(encoding="utf-8"))["stage"]
+    stale = make_cache(old) | {
+        "tr-001": {"key": "바뀜", "item": "tr-001", "output": {"variants": old}}
+    }
+    assert cc.overlay(stale, check)["tr-001"]["output"]["variants"] == old  # 작업이 바뀌면 안 씀
+
+
+def test_flagged_twice_drops_only_that_variant(tmp_path):
+    rows = [row(f"tr-001-{v}", 1, 0, [f"말 {v}"]) for v in (1, 2)]
+    cc.export("sft6", rows, tmp_path, seed=1)
+    res = cc.results_dir(tmp_path)
+    res.mkdir(parents=True)
+
+    def verdicts(**kw):
+        lines = [
+            {"id": i, "verdict": "flag" if i in kw else "pass", "reason": kw.get(i, "")}
+            for i in ("tr-001-1", "tr-001-2")
+        ]
+        (res / "ctx-sft6-000.claude-code.jsonl").write_text(
+            "".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8"
+        )
+
+    verdicts(**{"tr-001-1": "초안이라 부름"})
+    report = cc.import_verdicts("sft6", tmp_path)
+    assert report == {"pass": 1, "flag": 1, "missing": 0}
+    assert cc.to_refill(tmp_path, "sft6") == {"tr-001-1"}
+    assert cc.dropped(tmp_path, "sft6") == set()
+    assert not list(res.glob("*.jsonl"))  # 들여온 결과는 치운다
+    cc.export("sft6", rows[:1], tmp_path, seed=1)  # 다시 채운 변형만 2회차
+    verdicts(**{"tr-001-1": "또 걸림"})
+    cc.import_verdicts("sft6", tmp_path)
+    assert cc.dropped(tmp_path, "sft6") == {"tr-001-1"}  # 그 변형만 뺀다
+    assert cc.to_refill(tmp_path, "sft6") == set()
+    assert "tr-001-2" not in cc.dropped(tmp_path, "sft6")  # 같은 뼈대 다른 변형은 남음
+
+
+def test_blind_flag_drops_pair_together(tmp_path):
+    rows = pairs(2)
+    paths = cc.export("test", rows, tmp_path, seed=3, blind=True, chunk=2)
+    mapping = json.loads(cc.blind_map_path(tmp_path, "test").read_text(encoding="utf-8"))
+    victim = next(i for i, k in mapping.items() if k["key"] == "p00-unseen")
+    res = cc.results_dir(tmp_path)
+    res.mkdir(parents=True)
+    for p in paths:
+        lines = [
+            {"id": d["id"], "verdict": "flag" if d["id"] == victim else "pass", "reason": "어색"}
+            for d in chunk_dialogs([p])
+        ]
+        (res / p.name.replace(".jsonl", ".claude-code.jsonl")).write_text(
+            "".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8"
+        )
+    cc.import_verdicts("test", tmp_path)
+    assert cc.dropped(tmp_path, "test") == {"p00"}  # 한 쪽만 걸려도 짝째 — 다시 채우지 않는다
+    assert cc.to_refill(tmp_path, "test") == set()
+
+
+def test_import_reports_missing(tmp_path):
+    cc.export("sft6", [row("tr-001-1", 1, 0, ["말"])], tmp_path, seed=1)
+    assert cc.import_verdicts("sft6", tmp_path)["missing"] == 1
+
+
+def test_criteria_and_agent_instructions():
+    for mark in ("①", "②", "③", "④", "뼈대에 없는 조건"):
+        assert mark in cc.CRITERIA
+    assert cc.CHUNK == 90
+    assert cc.CHECK_CACHE == phrasing.LLM_DIR / "r6" / "check_cache.jsonl"
+    assert "claude-code.jsonl" in cc.__doc__
