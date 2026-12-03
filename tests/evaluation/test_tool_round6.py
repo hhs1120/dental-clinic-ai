@@ -494,10 +494,19 @@ def _five_files(tmp_path):
     return data, skel
 
 
-def _assemble(data, new=None, cap=r6.SFT6_CAP):
+def _assemble(data, new=None, cap=r6.SFT6_CAP, holdout=frozenset()):
     five = {n: r6.five_lines(data / n, {"tr-002"}, {"tr-001-2"}) for n in r6.ROW_FILES}
     new = new or {k: {"train": [], "valid": []} for k in ("sft", "grpo")}
-    return r6.assemble(five, new, seed=1, coverage={}, cap=cap)
+    return r6.assemble(five, new, seed=1, coverage={}, cap=cap, holdout=holdout)
+
+
+def _leaky(rid, chart="C-09999"):
+    """앞 대화에 holdout 환자가 보이는 줄"""
+    g = _err_row("충치 치료", rid=rid)
+    g["prompt"][1]["content"] = g["prompt"][1]["content"].replace(
+        "가나다 — 예약 원함", f"가나다 — 예약 원함 {chart}"
+    )
+    return g
 
 
 def test_r6_build_keeps_five_rows_bytes(tmp_path):
@@ -536,17 +545,21 @@ def test_r6_build_has_no_probe_month_or_holdout(tmp_path, monkeypatch):
     (r6dir / "skeletons_r6.json").write_text(
         json.dumps([sk("2025-11-10", ["2025-11-13"]) | {"id": "r6-001"}]), encoding="utf-8"
     )
+    leak = _leaky("r6-001-2:1")
     new = {
-        "sft": {"train": [audit.sft_of(new_row)], "valid": []},
-        "grpo": {"train": [new_row], "valid": []},
+        "sft": {"train": [audit.sft_of(new_row), audit.sft_of(leak)], "valid": []},
+        "grpo": {"train": [new_row, leak], "valid": []},
     }
-    got = _assemble(data, new)
+    assert audit.check_reserved([audit.sft_of(leak)], {"C-09999"})  # 거르기 전에는 잡힌다
+    got = _assemble(data, new, holdout={"C-09999"})
+    assert got["holdout_rows"] == 1
     for n, lines in got["files"].items():
         (r6dir / n).write_text("".join(lines), encoding="utf-8")
     assert "r6-001-1:1" in (r6dir / "grpo_train.jsonl").read_text(encoding="utf-8")
     assert v.check_r6_months(None, None) == []
     sft = [json.loads(x) for x in got["files"]["sft_train.jsonl"]]
-    assert audit.check_reserved(sft, {"C-09999"}) == []  # holdout 환자 없음
+    assert audit.check_reserved(sft, {"C-09999"}) == []  # holdout 환자 줄은 빠졌다
+    assert all("r6-001-2" not in x for x in got["files"]["grpo_train.jsonl"] + got["ctx"])
 
 
 def test_build_apart_rows_do_not_depend_on_other_skeletons(conn, tmp_path, monkeypatch):
@@ -578,3 +591,135 @@ def test_build_apart_rows_do_not_depend_on_other_skeletons(conn, tmp_path, monke
     lookup = next(s["id"] for s in skels if s["type"] == "lookup")
     both = full["grpo"]["train"] + full["grpo"]["valid"]
     assert any(tex._skeleton(r) == lookup and r["meta"]["turn"] == 0 for r in both)  # 쉬운 첫 턴
+
+
+# ── 고침 1회차: 다시 채움·보강 검증 줄 밖·전체 audit·검사 전 줄 ─────────────────
+
+
+def test_refill_writes_overlay_and_reflag_drops_only_that_variant(tmp_path):
+    """문맥 검사에 처음 걸린 변형 → 다시 채운 말이 덮어쓰기 캐시로 들어가고(build가 다시 빌드), 다시 걸리면 그 변형만
+    뺀다(§2.4)"""
+    from evaluation.finetune.tools import ctx_check as cc
+    from tests.evaluation.test_tool_ctx_check import row
+
+    priv, root = tmp_path / "priv", tmp_path / "llm"
+    rows = [row(f"r6-001-{v}", 1, 0, [f"말 {v}"]) for v in (1, 2)]
+
+    def judge(flag):
+        cc.export(r6.SFT6_SET, rows, root, seed=1, private=priv)
+        res = cc.results_dir(root)
+        res.mkdir(parents=True, exist_ok=True)
+        lines = [
+            {"id": d, "verdict": "flag" if d == flag else "pass", "reason": "①"}
+            for d in ("r6-001-1", "r6-001-2")
+        ]
+        (res / f"ctx-{r6.SFT6_SET}-000.claude-code.jsonl").write_text(
+            "".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8"
+        )
+        cc.import_verdicts(r6.SFT6_SET, root, priv)
+
+    judge("r6-001-1")
+    keys = cc.to_refill(root, r6.SFT6_SET, priv)
+    assert keys == {"r6-001-1"}
+    old = [{"turns": [{"user": f"옛 {v}", "reply": "r"}]} for v in (1, 2)]
+    base = {"r6-001": {"key": "k1", "output": {"variants": old}}}
+    fresh = {"r6-001": {"key": "k9", "output": {"variants": [{"turns": [{"user": "새 말"}]}] * 2}}}
+    check = tmp_path / "check_cache.jsonl"
+    assert r6.apply_refill(keys | {"r6-009-1"}, base, fresh, check) == (1, ["r6-009-1"])
+    over = cc.overlay(base, check)
+    assert r6.refilled(base, over) == {"r6-001-1"}  # 다시 채운 변형만 — build가 다시 빌드한다
+    assert cc.flagged(root, r6.SFT6_SET, priv) == {"r6-001-1"}
+    assert cc.checked(root, r6.SFT6_SET, priv) == {"r6-001-1", "r6-001-2"}
+    judge("r6-001-1")  # 다시 채운 뒤 또 걸림
+    assert cc.dropped(root, r6.SFT6_SET, priv) == {"r6-001-1"}
+
+
+def test_fix_skeletons_stay_in_train(conn):
+    from tests.evaluation import test_tool_examples as tex
+
+    conn.commit()
+    skels = tex._sks(conn)
+    for s in skels[:6]:
+        s["fix"] = "층"
+    valid = r6.r6_valid(skels, 7, [], set())
+    assert valid and not valid & {s["id"] for s in skels[:6]}
+    assert r6.r6_valid(skels[:6], 7, [], set()) == set()
+
+
+def test_topup_targets_credits_built_train_rows():
+    have = [{"id": "r6-001", "fix": "a", "fix_rows": 9}]  # 어림으로는 다 참
+    assert r6.topup_targets({"a": 9, "b": 4}, have) == {"b": 4}
+    built = Counter({"a": kinds.RARE_MAX - 3, "b": kinds.RARE_MAX})  # 실제로는 a가 3 모자람
+    assert r6.topup_targets({"a": 9, "b": 4}, have, built) == {"a": 3}
+
+
+def test_shortfall_tools_enums_dev_attributable():
+    from evaluation.finetune.tools import audit
+
+    spec = {
+        "type": "function",
+        "function": {
+            "name": "free_slots",
+            "parameters": {"properties": {"window": {"enum": ["am", "pm"]}}},
+        },
+    }
+    rows = [_look_row(f"tr-{i:03d}-1:1") | {"tools": [spec]} for i in range(3)]
+    rows[0]["target"]["args"] = {"window": "am"}
+    sits = audit.situations(rows)
+    dev_text = kinds.input_text(rows[0])
+    need = audit.shortfall(rows, {}, dev={"dv-1": dev_text, "dv-2": "앞 대화 없이 아무 말"})
+    assert need["tool:free_slots"] == audit.MIN_TOOL_TURNS - 1  # 입력 글이 같은 세 줄 = 한 턴
+    assert need["enum:free_slots.window=am"] == audit.MIN_ENUM - 1
+    assert need["enum:free_slots.window=pm"] == audit.MIN_ENUM
+    keys = audit.dev_keys({"dv-1": dev_text, "dv-2": "앞 대화 없이 아무 말"})
+    assert f"dev:{keys['dv-1']}" not in need  # train에 있는 dev 모양
+    assert need[f"dev:{keys['dv-2']}"] == 1  # train 0줄인 dev 모양
+    cells = audit.row_cells(*sits[0])
+    assert {"tool:free_slots", "enum:free_slots.window=am"} <= cells
+    assert any(c.startswith("dev:") for c in cells)
+    # 도구 턴 칸은 남긴 줄에 없는 입력 글에서만 되살린다
+    other = _look_row("tr-100-1:1") | {"tools": [spec]}
+    other["prompt"][1]["content"] += " "
+    back = r6.restore(rows[:1], rows[1:] + [other], {"tool:free_slots": 5})
+    assert [g["id"] for g in back] == ["tr-100-1:1"]
+
+
+def test_unchecked_variants_after_first_verdict():
+    rows = [{"id": "r6-001-1:1"}, {"id": "r6-001-1:2"}, {"id": "r6-002-1:1"}]
+    assert r6.unchecked(rows, set()) == []  # 첫 빌드 — 판정 없음
+    assert r6.unchecked(rows, {"r6-001-1"}) == ["r6-002-1"]
+
+
+def test_audit_rejects_grpo_with_r6():
+    from evaluation.finetune.tools import audit
+
+    with pytest.raises(SystemExit):
+        audit.main(["--grpo", "--data", "r6"])
+
+
+def test_refill_cli_refuses_without_holdout(tmp_path, monkeypatch, capsys):
+    from evaluation import assistant_reserve
+
+    file = tmp_path / "assistant_reserved.json"
+    file.write_text(json.dumps({"patients": {}, "extra": {}}), encoding="utf-8")
+    monkeypatch.setattr(assistant_reserve, "path", lambda: file)
+    assert r6.main(["refill", "export"]) == 2
+    assert "holdout" in capsys.readouterr().out
+
+
+def test_ctx_rows_are_precap_candidates(tmp_path):
+    """문맥 검사 입력은 상한 전 후보(train + valid) — 상한이 고른 줄이 바뀌어도 검사 묶음이 같다(§2.4)"""
+    from evaluation.finetune.tools import audit
+
+    data, _ = _five_files(tmp_path)
+    look = [_look_row(f"r6-{i:03d}-1:1") for i in range(40)]
+    for i, g in enumerate(look):
+        g["prompt"][1]["content"] += f" {i}"  # 입력 글이 서로 다른 줄
+    new = {
+        "sft": {"train": [audit.sft_of(g) for g in look], "valid": []},
+        "grpo": {"train": look, "valid": []},
+    }
+    small, big = _assemble(data, new, cap=1), _assemble(data, new)
+    assert small["ctx"] == big["ctx"]
+    assert len(small["files"]["grpo_train.jsonl"]) < len(big["files"]["grpo_train.jsonl"])
+    assert set(big["files"]["grpo_train.jsonl"]) <= set(small["ctx"])

@@ -93,7 +93,7 @@ import re
 import sqlite3
 import statistics
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from backend.assistant import DRAFT_RETRY_CODES
@@ -486,15 +486,22 @@ def check_enums(rows: list[dict]) -> list[str]:
         for k, v in f["arguments"].items()
     )
     bad = []
-    for t in rows[0]["tools"]:
+    for name, k, v in enum_options(rows[0]["tools"]):
+        n = used[(name, k, str(v).lower())]
+        if n < MIN_ENUM:
+            bad.append(f"{name}.{k}={v}: {n}줄")
+    return bad
+
+
+def enum_options(tools: list[dict]) -> list[tuple[str, str, object]]:
+    """도구 설명 스키마의 enum 값 — (도구, 인자, 값), ALLOWED_ENUM은 뺀다(check_enums가 세는 칸)"""
+    out = []
+    for t in tools:
         fn = t["function"]
         for k, spec in fn["parameters"].get("properties", {}).items():
             options = [o for x in [spec, *spec.get("anyOf", [])] for o in x.get("enum", [])]
-            for v in options:
-                n = used[(fn["name"], k, str(v).lower())]
-                if n < MIN_ENUM and (fn["name"], k, v) not in ALLOWED_ENUM:
-                    bad.append(f"{fn['name']}.{k}={v}: {n}줄")
-    return bad
+            out += [(fn["name"], k, v) for v in options if (fn["name"], k, v) not in ALLOWED_ENUM]
+    return out
 
 
 def proc_words(conn) -> tuple[str, ...]:
@@ -1231,15 +1238,22 @@ def check_dev_shapes(
     """train 0줄인 dev 모양은 실패, MIN_DEV 미만은 경고로 출력만"""
     have = Counter(kinds.sit_key(s, DEV_KEYS) for s, g in sits if s["prior"] == "-")
     bad = []
-    for key, text in sorted(dev.items()):
-        k = kinds.sit_key(kinds.situation(text, [], None, procs), DEV_KEYS)
-        if any(gap in k for gap in DEV_GAPS) or key in DEV2_GAPS:
-            continue
+    for key, k in dev_keys(dev, procs).items():
         if not have[k]:
             bad.append(f"{key} [{k}] train 0줄")
         elif have[k] < MIN_DEV:
             print(f"  (경고) dev 모양 {key} [{k}] train {have[k]}줄 < {MIN_DEV}")
     return bad
+
+
+def dev_keys(dev: dict[str, str], procs: tuple[str, ...] = ()) -> dict[str, str]:
+    """dev 턴 → 상황 열쇠(DEV_KEYS), 알고 두는 빈 모양(DEV_GAPS·DEV2_GAPS)은 뺀다 — check_dev_shapes가 보는 칸"""
+    out = {}
+    for key, text in sorted(dev.items()):
+        k = kinds.sit_key(kinds.situation(text, [], None, procs), DEV_KEYS)
+        if not (any(gap in k for gap in DEV_GAPS) or key in DEV2_GAPS):
+            out[key] = k
+    return out
 
 
 def kinds_report(grpo: list[dict], coverage: dict, counts: dict[str, int]) -> str:
@@ -1533,7 +1547,17 @@ def row_cells(
     out |= {"simple:first"} if _first_call(g) else set()
     out |= {f"simple:target:{g['target']['name']}"} if g["target"]["name"] in TARGET_MIN else set()
     out |= {"simple:far"} if names is not None and _far(g, names) else set()
+    t = g["target"]
+    out |= {f"tool:{t['name']}"} | {
+        f"enum:{t['name']}.{k}={str(v).lower()}" for k, v in t["args"].items()
+    }
+    out |= {f"dev:{kinds.sit_key(s, DEV_KEYS)}"} if s["prior"] == "-" else set()
     return out
+
+
+def turn_text(g: dict) -> str:
+    """줄의 입력 글(check_tools가 턴 하나로 세는 단위 — SFT 줄의 사용자 메시지와 같다)"""
+    return g["prompt"][1]["content"]
 
 
 def _ratio_need(n: int, total: int, share: float) -> int:
@@ -1549,10 +1573,12 @@ def shortfall(
     procs: tuple[str, ...] = (),
     names: dict[str, str] | None = None,
     boost=(),
+    dev: dict[str, str] | None = None,
 ) -> dict[str, int]:
     """실패한 하한 칸 → 모자란 줄 수(4B RL 설계 §2.1 ③ 되살리기 입력) — check_contrast(하한·RATIO)·check_coverage·
-    check_simple (가)·(나)·(다)·check_boost와 같은 규칙·상수. 0이어야 하는 쪽·상한은 되살리기로 고칠 수 없어 넣지 않는다
-    (그 검사는 audit이 그대로 실패시킨다)"""
+    check_simple (가)·(나)·(다)·check_enums·check_tools·check_dev_shapes(dev를 줄 때)·check_boost와 같은 규칙·상수.
+    0이어야 하는 쪽·상한·줄 하나로 귀속할 수 없는 규칙(params·cards·tokens·conflict·목록 절반)은 되살리기로 고칠 수
+    없어 넣지 않는다(그 검사는 audit이 그대로 실패시킨다)"""
     sits = situations(grpo, procs)
     counts = contrast_counts(sits)
     need: dict[str, int] = {}
@@ -1591,6 +1617,27 @@ def shortfall(
     for k in sorted(boost):
         if have[k] < kinds.RARE_MAX:
             need[f"boost:{k}"] = kinds.RARE_MAX - have[k]
+    if grpo:
+        used = Counter(
+            (g["target"]["name"], k, str(v).lower())
+            for g in grpo
+            for k, v in g["target"]["args"].items()
+        )
+        for name, k, v in enum_options(grpo[0]["tools"]):
+            if (n := used[(name, k, str(v).lower())]) < MIN_ENUM:
+                need[f"enum:{name}.{k}={str(v).lower()}"] = MIN_ENUM - n
+        turns: dict[str, set] = defaultdict(set)
+        for g in grpo:
+            turns[g["target"]["name"]].add(turn_text(g))
+        for t in grpo[0]["tools"]:
+            name = t["function"]["name"]
+            if name != DONE and len(turns[name]) < MIN_TOOL_TURNS:
+                need[f"tool:{name}"] = MIN_TOOL_TURNS - len(turns[name])
+    if dev is not None:
+        seen = Counter(kinds.sit_key(s, DEV_KEYS) for s, _g in sits if s["prior"] == "-")
+        for k in set(dev_keys(dev, procs).values()):
+            if not seen[k]:
+                need[f"dev:{k}"] = 1
     return need
 
 
@@ -1662,24 +1709,11 @@ def grpo_main() -> int:
     return 1 if any(checks.values()) else 0
 
 
-def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="툴콜링 학습 데이터 점검(모듈 독스트링)")
-    parser.add_argument("--grpo", action="store_true", help="GRPO 문제 묶음 점검")
-    parser.add_argument(
-        "--data",
-        choices=("five", "r6"),
-        default="five",
-        help="r6 — 6차 줄 폴더(data/r6)를 읽는다. 검사 규칙은 같고 보강 층 하한이 더해진다(4B RL 설계 §2.5)",
-    )
-    args = parser.parse_args(argv)
-    if args.grpo:
-        return grpo_main()
-    folder, skeleton_files, boost = DATA, [SKELETONS], None
-    if args.data == "r6":  # 읽을 폴더만 바꾼다 — 5차 줄 파일은 열지 않는다
-        from evaluation.finetune.tools import round6
-
-        folder, skeleton_files = round6.R6, [SKELETONS, round6.R6_SKELETONS]
-        boost = round6.boost_strata()
+def run_checks(
+    folder: Path, skeleton_files: list[Path], boost=None, dev: dict[str, str] | None = None
+) -> tuple[dict[str, list[str]], dict[str, int], int]:
+    """folder의 train 줄로 검사 전부 → (검사 → 걸린 것, 짝 수, train 줄 수). 종류별 표는 folder/audit_kinds.txt.
+    boost(보강 대상 층)를 주면 check_boost도. dev None이면 dev_inputs() | dev2_inputs()"""
     rows = _jsonl(folder / "sft_train.jsonl")
     grpo = _jsonl(folder / "grpo_train.jsonl")
     params = json.loads((folder / "tool_params.json").read_text(encoding="utf-8"))
@@ -1701,7 +1735,9 @@ def main(argv=None) -> int:
         "homonym": check_homonym(grpo),
         "draft_target": check_draft_target(grpo, fail_args(skeletons), draft_whens(skeletons)),
         "reserved": check_reserved(rows, reserved_set()),
-        "dev_shapes": check_dev_shapes(sits, dev_inputs() | dev2_inputs(), procs),
+        "dev_shapes": check_dev_shapes(
+            sits, dev_inputs() | dev2_inputs() if dev is None else dev, procs
+        ),
         "known": check_known(rows),
         "ordinal": check_ordinal(rows, names),
         "done_after": check_done_after(rows),
@@ -1715,15 +1751,44 @@ def main(argv=None) -> int:
     }
     if boost is not None:
         checks["boost"] = check_boost(grpo, boost, procs)
-    print(f"train {len(rows)}행 · 종류별 표 → {folder / 'audit_kinds.txt'}")
-    report(rows)
-    for k, n in sorted(counts.items()):
-        print(f"  짝 {k}: {n}")
+    if rows:
+        report(rows)
+    return checks, counts, len(rows)
+
+
+def print_checks(checks: dict[str, list[str]]) -> None:
     for name, bad in checks.items():
         print(
             f"[{'OK ' if not bad else 'FAIL'}] {name}"
             + (f" {len(bad)}건:\n    " + "\n    ".join(bad[:8]) if bad else "")
         )
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="툴콜링 학습 데이터 점검(모듈 독스트링)")
+    parser.add_argument("--grpo", action="store_true", help="GRPO 문제 묶음 점검")
+    parser.add_argument(
+        "--data",
+        choices=("five", "r6"),
+        default="five",
+        help="r6 — 6차 줄 폴더(data/r6)를 읽는다. 검사 규칙은 같고 보강 층 하한이 더해진다(4B RL 설계 §2.5)",
+    )
+    args = parser.parse_args(argv)
+    if args.grpo and args.data != "five":
+        parser.error("--grpo는 5차 문제 묶음만 본다 — --data r6와 함께 쓰지 않는다")
+    if args.grpo:
+        return grpo_main()
+    folder, skeleton_files, boost = DATA, [SKELETONS], None
+    if args.data == "r6":  # 읽을 폴더만 바꾼다 — 5차 줄 파일은 열지 않는다
+        from evaluation.finetune.tools import round6
+
+        folder, skeleton_files = round6.R6, [SKELETONS, round6.R6_SKELETONS]
+        boost = round6.boost_strata()
+    checks, counts, n = run_checks(folder, skeleton_files, boost)
+    print(f"train {n}행 · 종류별 표 → {folder / 'audit_kinds.txt'}")
+    for k, c in sorted(counts.items()):
+        print(f"  짝 {k}: {c}")
+    print_checks(checks)
     return 1 if any(checks.values()) else 0
 
 

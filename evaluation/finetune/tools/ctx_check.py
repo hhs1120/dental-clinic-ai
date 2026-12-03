@@ -285,6 +285,16 @@ def _flags(root: Path, set_name: str, private: Path) -> dict[str, set[int]]:
     return out
 
 
+def flagged(root: Path, set_name: str, private: Path = r6.R6) -> set[str]:
+    """한 번이라도 걸린 열쇠(회차 무관)"""
+    return set(_flags(root, set_name, private))
+
+
+def checked(root: Path, set_name: str, private: Path = r6.R6) -> set[str]:
+    """판정 기록이 있는 열쇠(통과·걸림 무관) — 6차 빌드가 판정 없는 train 변형을 잡는다(§2.4)"""
+    return {e["key"] for e in _log(root, private) if e["set"] == set_name}
+
+
 def to_refill(root: Path, set_name: str, private: Path = r6.R6) -> set[str]:
     """다시 채울 변형 — 가장 최근 회차에 처음 걸린 것(blind 세트는 다시 채우지 않는다)"""
     log = [e for e in _log(root, private) if e["set"] == set_name]
