@@ -733,6 +733,7 @@ def build(
       같은 거르기에서 그 갈래만 뒤집는다(SFT가 쓴 변형·다른 뼈대는 건너뜀). 분할은 SFT 빌드와 같다
     - "C": 뼈대 전부의 변형 전부, 보강 11단계 거르기(빈 시간 묻기로 읽힘·예약 말 없음)를 모든 뼈대에, 분할은
       GRPO6_VALID_STAGE 난수, 앞 대화 모양은 뼈대마다 따로 만든 난수
+    - "C7"(6차 묶음 C′ — 4B RL 설계 §4.1): "C"와 같고 build 안의 분할이 없다(전부 train — 검증 줄은 pool6이 뗀다)
     둘 다 줄이기 뽑기(thin_open·thin_done·simplify의 턴 줄이기·되살리기)와 같은 말 valid 빼기는 하지 않고 줄 단위로
     빼는 것(late_drops·simplify.drop_rows)만 한다.
     taken: 앞 답 목록·카드가 피할 환자 — None이면 5차 계산(skeletons.avoid_patients) 그대로, 6차 단계는 자기 피할
@@ -783,9 +784,10 @@ def _build(
         valid = set(apart)
         recover, more = set(), set()
         fresh = {sk["id"] for sk in skeletons}
-    elif pool_mode == "C":
+    elif pool_mode in ("C", "C7"):
         tiers = [set() for _ in FRESH_TAGS]
-        valid = pick_valid(skeletons, seed, GRPO6_VALID_STAGE)
+        # C′(C7)는 build 안에서 나누지 않는다 — 검증 줄은 pool6이 뼈대 단위로 한 번 뗀다(4B RL 설계 §4.1)
+        valid = set() if pool_mode == "C7" else pick_valid(skeletons, seed, GRPO6_VALID_STAGE)
         recover, more = set(), set()
         fresh = {sk["id"] for sk in skeletons}
     else:
@@ -855,7 +857,7 @@ def _build(
         entry = cache.get(sk["id"])
         count(sk, "skeletons")
         # 보강 11단계 거르기를 쓰는 뼈대 — 풀 C는 뼈대 전부
-        fix11 = simple and (bool(FIX11_TAGS & set(sk.get("tags", ()))) or pool_mode == "C")
+        fix11 = simple and (bool(FIX11_TAGS & set(sk.get("tags", ()))) or pool_mode in ("C", "C7"))
         if entry is None:
             drop(sk, "말투 없음(뼈대)")
             continue
@@ -1027,7 +1029,9 @@ def _build(
             wrong,
             # 풀 C의 한 턴짜리 뼈대(문서 질문)는 첫 턴이 가르치는 턴이다 — 쉬운 첫 턴이어도 남긴다. 6차
             # 덧붙이기는 쉬운 첫 턴도 남긴다(흔한 층은 round6.cap_rows가 줄인다)
-            extra or apart is not None or (pool_mode == "C" and len(turns_of[sk["id"]]) == 1),
+            extra
+            or apart is not None
+            or (pool_mode in ("C", "C7") and len(turns_of[sk["id"]]) == 1),
         )
 
     for item in later:

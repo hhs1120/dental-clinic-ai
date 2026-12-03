@@ -68,6 +68,7 @@ HEAD = 600  # 고른 파일의 앞 덩어리 — 노트북 첫 MAX_STEPS. 종류
 ZERO_WARN = 0.5  # 종류의 zero 줄 비율이 이 이상이면 GRPO로 못 고친다고 표시
 GRPO_PICK_STAGE = "tool_train_grpo_pick"
 TOP = REWARD_TOOL + REWARD_ARGS
+GATE_PICK = 600  # 관문 — 고를 줄이 이 이상이면 통과, 미달이면 C′를 한 번 늘린다(4B RL 설계 §3.2)
 
 
 def _prompt_text(row: dict) -> str:
@@ -321,7 +322,10 @@ def run(
 
 
 def source_of(row_id: str, pool_ids: set[str]) -> str:
-    """줄의 출처 — C(GRPO 전용 뼈대 gr-) · A(문제 묶음 풀의 SFT에 쓰지 않은 말투) · 학습 줄"""
+    """줄의 출처 — C′(6차 묶음 새 뼈대 gq-, 4B RL 설계 §4.1) · C(GRPO 전용 뼈대 gr-) · A(문제 묶음 풀의 SFT에 쓰지 않은
+    말투) · 학습 줄"""
+    if row_id.startswith("gq-"):
+        return "C′"
     if row_id.startswith("gr-"):
         return "C"
     return "A" if row_id in pool_ids else "학습 줄"

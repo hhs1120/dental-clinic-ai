@@ -441,6 +441,14 @@ DEV2_GAPS = {
     "as-146:1": "n번째 분 + 제일 늦은 시각 예약 — 순번과 늦은 시각이 겹친 조합(각각은 train에 있다)",
     "as-169:2": "초안 바로 뒤 제일 늦은 시각 둘째 초안 — 둘째 초안·제일 늦은 시각은 각각 train에 있다",
 }
+# DEV2_GAPS와 같은 네 턴을 뼈대 모양 조합으로 가리킨다(규칙 변경 아님 — C′ 뼈대 뽑기가 이 조합을 거른다, 4B RL 설계 §4.1).
+# 조합 이름 → 그 조합의 dev2 턴. 모양 판정은 pool6.gap_combo
+DEV2_GAP_COMBOS = {
+    # 한 턴에 순번(n번째 분) + 늦은 시각 초안(N시 이후·제일 늦은)
+    "ordinal_late": ("as-145:1", "as-146:1"),
+    "late_after_draft": ("as-169:2",),  # 초안 턴 바로 뒤 턴의 제일 늦은 시각 초안
+    "sixth": ("as-144:1",),  # 여섯째 이상 순번(skeletons.ORDINAL 밖)
+}
 
 
 def _skeleton(row_id: str) -> str:
