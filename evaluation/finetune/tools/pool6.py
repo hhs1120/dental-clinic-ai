@@ -226,7 +226,8 @@ def build_pool(
     뼈대를 뺀 줄 전부(C′ 다음 C), 고르기 목록 = 같은 줄의 표본 층 돌기 차례"""
     hold, held = [], set()
     for src, rows in (("C7", [r for r in c7 if _sk(r["id"]) in first]), ("C", c)):
-        ids = sorted({_sk(r["id"]) for r in rows})
+        # C′ 모집단은 첫 묶음 뼈대 id 그대로 — 빌드 사이에 줄을 다 잃은 뼈대가 있어도 검증 뼈대가 흔들리지 않게
+        ids = sorted(first) if src == "C7" else sorted({_sk(r["id"]) for r in rows})
         picked = examples._pick(ids, HOLD_SHARE, f"{GRPO7_STAGE}:hold:{src}", seed)
         held |= picked
         cand = [r for r in rows if _sk(r["id"]) in picked]
@@ -428,7 +429,7 @@ def build_cmd(jobs: int) -> int:
         print(
             f"다음: ctx_check export {C7_SET} {CTX_ROWS} → 판정 → ctx_check import → pool6 build"
         )
-    elif miss := sorted({_variant(g["id"]) for g in built} - seen):
+    elif miss := r6.unchecked(built, seen):  # C′는 다시 채우지 않는다 — stale 없음
         print(f"문맥 검사 판정이 없는 C′ 변형 {len(miss)}: {miss[:5]} — ctx_check export 다시")
         fail = 1
     if bad := changed(before):

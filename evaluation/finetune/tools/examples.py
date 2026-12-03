@@ -911,7 +911,7 @@ def _build(
             ):  # 초안 턴인데 예약 요청 말(asks_draft)이 없는 말투("예약 부탁해요") — 기존 규칙과 같게 버린다
                 drop(sk, "보강 11단계 초안 턴에 예약 말 없음")
                 continue
-            if fix11 and pool_mode != "C":
+            if fix11 and pool_mode not in ("C", "C7"):
                 # 모양을 메우는 뼈대라 거르기를 지난 변형 앞 FIX11_VARIANTS개면 된다(학습 시간). 풀 A는 거꾸로 — SFT가
                 # 쓴 앞 변형을 건너뛰고 상한 뒤의 통과 변형만
                 if fix11_used[sk["id"]] >= FIX11_VARIANTS:

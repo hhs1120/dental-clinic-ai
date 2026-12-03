@@ -274,6 +274,43 @@ def test_build_c7_mode_has_no_valid_split_or_thinning(conn, tmp_path, monkeypatc
     assert sorted(r["id"] for r in c7["grpo"]["train"]) == ids
 
 
+def test_build_c7_mode_keeps_every_passing_variant(conn, tmp_path, monkeypatch):
+    """C′ 모드는 변형 상한(FIX11_VARIANTS)으로도 줄이지 않는다 — 변형이 상한보다 많아도 통과 변형 전부(풀 C의
+    train + valid와 같다)"""
+    from tests.evaluation import test_tool_examples as tex
+
+    none = {k: set() for k in ("patient", "day", "month", "reserved", "reserved_more")}
+    monkeypatch.setattr(ex.sks, "taken_keys", lambda: none)
+    conn.commit()
+    skels = tex._sks(conn)
+    kw = {
+        "app_db": tmp_path / "a.sqlite",
+        "source_db": tmp_path / "s.sqlite",
+        "clinic": tex.CLINIC,
+    }
+    cache = {e["item"]: e for e in tex._cache(skels)}
+    n = ex.FIX11_VARIANTS + 1
+    for e in cache.values():
+        first = e["output"]["variants"][0]["turns"]
+        e["output"]["variants"] = [
+            {"turns": [t | {"user": t["user"] + "~" * v} for t in first]} for v in range(n)
+        ]
+    c7 = ex.build(skels, cache, seed=7, simple=True, pool_mode=p6.POOL_MODE, **kw)
+    c = ex.build(skels, cache, seed=7, simple=True, pool_mode="C", **kw)
+    ids = sorted(r["id"] for r in c["grpo"]["train"] + c["grpo"]["valid"])
+    assert sorted(r["id"] for r in c7["grpo"]["train"]) == ids
+    assert any(r["id"].split(":")[0].endswith(f"-{n}") for r in c7["grpo"]["train"])
+    assert "보강 11단계 변형 줄임" not in c7["dropped"]
+
+
+def test_hold_skeletons_fixed_by_first_ids(pool):
+    """첫 묶음 뼈대 하나가 빌드 사이에 줄을 다 잃어도 검증 뼈대는 그대로(모집단 = first 뼈대 id)"""
+    c7, c, first, got = pool
+    lost = sorted(first)[0]
+    again = p6.build_pool([r for r in c7 if _sk(r["id"]) != lost], c, first=first, seed=3)
+    assert again["hold_skeletons"] == got["hold_skeletons"]
+
+
 def test_pool6_keeps_protected_files(tmp_path, monkeypatch):
     """5차 산출물·grpo6_* 파일은 읽기만 — 쓰는 파일은 data/r6의 새 파일뿐이고 쓰기 앞뒤 sha256이 같다"""
     names = {p.name for p in p6.PROTECTED}
