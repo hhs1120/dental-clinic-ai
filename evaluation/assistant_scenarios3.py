@@ -11,7 +11,7 @@ dev2 빌더(evaluation/assistant_scenarios2.py)의 모양 함수·정답 계산(
   최대 나머지로 나눈다(extra_wants — 같은 턴 수 모양 먼저, 각 모양이 실제로 만든 수가 상한, 앞 차례에 만든 것은 그대로 두고
   이어서 더 만든다, 더 둘 곳이 없을 때까지). 목록 모양은
   dev2가 잰다
-- L1·L2 주제는 dev2 주제 표의 호출을 다른 날·주·달·환자로 두 번(라운드)까지, D2는 문서 주제 셋을 더한다(DOC_TOPICS_EXTRA3)
+- L1·L2 주제는 dev2 주제 표의 호출을 다른 날·주·달·환자로 두 번(라운드)까지, 문서 주제 셋을 더한다(DOC_TOPICS_EXTRA3 — D1 하나·D2 둘)
 - 난수는 config/generator.yaml seed + STAGE + dev3 + 이름. check는 dev3 흩기 표·모양/유형별 목표 대 실제를 찍는다
 
   python -m evaluation.assistant_scenarios3 build            # JSON 쓰기(holdout·6차 비교 줄이 있어야)
@@ -21,6 +21,7 @@ dev2 빌더(evaluation/assistant_scenarios2.py)의 모양 함수·정답 계산(
 
 import argparse
 import json
+import math
 import re
 import sys
 from collections import Counter
@@ -55,19 +56,20 @@ TOPIC_ROUNDS = 2  # L1·L2 주제 하나를 다른 값으로 쓰는 최대 횟�
 SAY_QUOTA3 = {
     SPLIT: largest_remainder(
         {k: v * HOLDOUT_SCALE for k, v in s2.SAY_QUOTA["dev2"].items()},
-        round(sum(s2.SAY_QUOTA["dev2"].values()) * HOLDOUT_SCALE + 0.5),
+        math.ceil(sum(s2.SAY_QUOTA["dev2"].values()) * HOLDOUT_SCALE),
     )
 }
 FILLER_QUOTA3 = {
     SPLIT: largest_remainder(
         {k: v * HOLDOUT_SCALE for k, v in s2.FILLER_QUOTA["dev2"].items()},
-        round(sum(s2.FILLER_QUOTA["dev2"].values()) * HOLDOUT_SCALE + 0.5),
+        math.ceil(sum(s2.FILLER_QUOTA["dev2"].values()) * HOLDOUT_SCALE),
     )
 }
-# D2 문서 주제 더하기 — dev2 표만으로는 기존 평가셋 낱말을 빼면 D2 목표에 모자란다. 근거 문장은 문서 본문 그대로
+# 문서 주제 더하기 — dev2 표만으로는 기존 평가셋 낱말을 빼면 D2 목표에 모자란다(청구·보험 낱말이 든 둘은 D2, 실란트는
+# D1). 근거 문장은 문서 본문 그대로
 # (질문 글은 DOC_ASKS3). check가 본문에서 찾는다
 DOC_TOPICS_EXTRA3 = [
-    {"shape": "D2", "doc": 61, "word": "실란트",
+    {"shape": "D1", "doc": 61, "word": "실란트",
      "asks": [(None, "만 12세 이하인 어린이와 청소년이 대상입니다."),
               (None, "충치(우식)가 생기지 않은 건강한 어금니여야 합니다.")]},
     {"shape": "D2", "doc": 24, "word": "본인부담률",
@@ -672,6 +674,9 @@ def main(argv=None) -> int:
         f"차례 {info['passes']} · 닮은 채움으로 버린 뼈대 {info['rejected']} · 비교 문장 {len(texts)}"
     )
     _print_targets(scenarios)
+    # 군말을 붙인 뒤 문장도 비교 문장과 닮지 않아야 한다(뼈대 고르기는 군말 전 문장만 본다)
+    close = similar_fills(scenarios, refs)
+    bad += [f"닮은 채움 {close}건"] if close else []
     if args.cmd == "build":
         if bad:
             print("\n".join(bad))
@@ -687,8 +692,6 @@ def main(argv=None) -> int:
     bad += [f"verify 구성: {v}" for v in check_assistant_ext_scenarios(None, ctx)]
     iso = check_assistant_ext_isolation(None, ctx)
     bad += [f"verify 격리 {len(iso)}건"] if iso else []
-    close = similar_fills(scenarios, refs)
-    bad += [f"닮은 채움 {close}건"] if close else []
     bad += [f"dev3 {x}" for x in s2.spread_problems(s2.spread(scenarios))]
     bad += [f"dev3 {x}" for x in s2.template_problems(scenarios)]
     print(SPLIT, s2.summary(scenarios))

@@ -179,6 +179,65 @@ def test_extra_wants_short_total_when_nothing_left():
     assert _fake_build(target, {"A": 1, "B": 3}) == {"A": 1, "B": 3}
 
 
+def test_build_passes_keep_first_amounts_prefer_turns_and_skip_done_topics(monkeypatch):
+    """진짜 s3.build — make_shapes·assemble·Ctx3을 가짜로(모양마다 상한, 주제 모양은 ctx.done에 없는 주제만).
+    합 150, 상한·첫 차례 몫 지킴, 세 턴 모양이 목표보다 많으면 두 턴 모양은 다 막힘, 주제·문서는 차례를 건너 한 번씩"""
+    target = av.EXT_SHAPE_COUNTS["dev3"]
+    caps = {s: 0 for s in ("R1", "R2", "B1", "B3", "F3", "B5b")}
+    caps |= {"L3m": 4, "L1": 14, "L2": 18, "D1": 9, "D2": 10, "F1": 8, "F2": 6, "F5": 5}
+    topical = {"L1", "L2", "D1", "D2"}
+    calls = []
+
+    class FakeCtx:
+        def __init__(self, *a, **kw):
+            self.rejected, self.done = 0, set()
+
+    built = dict.fromkeys(target, 0)
+
+    def make(ctx, want, base):
+        calls.append(dict(want))
+        made = {}
+        for shape, n in want.items():
+            k = min(n, caps.get(shape, 10**6) - built[shape])
+            built[shape] += k
+            free = (f"{shape}-{j}" for j in range(10**3) if f"{shape}-{j}" not in ctx.done)
+            # 주제 모양은 ctx.done(앞 차례에 build가 적은 것)에 없는 주제를 차례로 — 차례 사이 겹침은 build 몫
+            made[shape] = [
+                (
+                    "g",
+                    [
+                        {"role": "lookup", "topic": next(free)}
+                        if shape in topical
+                        else {"role": "lookup"}
+                    ],
+                )
+                for _ in range(k)
+            ]
+        return made
+
+    def assemble(ctx, made, want):
+        return made
+
+    monkeypatch.setattr(s3, "Ctx3", FakeCtx)
+    monkeypatch.setattr(s2, "make_shapes", make)
+    monkeypatch.setattr(s2, "assemble", assemble)
+    made, info = s3.build(None, None, [], {}, 0)
+    got = {s: len(v) for s, v in made.items()}
+    assert sum(got.values()) == sum(target.values())
+    assert info["passes"] == len(calls) >= 2 and info["rejected"] == 0
+    assert calls[0] == target
+    for s, k in target.items():
+        assert got[s] <= caps.get(s, 10**6)
+        assert got[s] >= min(k, caps.get(s, 10**6))  # 첫 차례 몫은 그대로
+    assert got["L3m"] == 4 and all(got[s] == 0 for s in ("R1", "R2", "B1", "B3", "F3", "B5b"))
+    three = [s for s in target if s3.SHAPE_TURNS3[s] == 3]
+    two = [s for s in target if s3.SHAPE_TURNS3[s] == 2 and s in caps]
+    if any(got[s] > target[s] for s in three):
+        assert all(got[s] == caps[s] for s in two)
+    topics = [m["topic"] for v in made.values() for _, ms in v for m in ms if "topic" in m]
+    assert len(topics) == len(set(topics)) == sum(got[s] for s in topical)
+
+
 # ── 갈고리·주제·문서 ─────────────────────────────────────────
 
 
@@ -230,13 +289,24 @@ def test_reserved_from_holdout():
 # ── 분할 연결 ────────────────────────────────────────────────
 
 
-def test_dev3_split_wired():
+def test_dev3_split_wired(monkeypatch):
     assert ev.SCENARIO_FILES["dev3"].name == av.EXT_FILE3
     assert ev.RUNS["dev3"].name == "assistant_dev3_runs.jsonl"
     assert ev.LLM_LOG["dev3"].name == "assistant_dev3_llm.jsonl"
     assert "dev3" in ev.KEEP_DBS
+    assert "dev3" in ev.SPLITS
     with pytest.raises(SystemExit):
         stage_eval.main(["--alias", "x", "--split", "test"])
+
+    class Parsed(Exception):
+        pass
+
+    def stop():
+        raise Parsed
+
+    monkeypatch.setattr(stage_eval, "load_config", stop)
+    with pytest.raises(Parsed):  # 인자 해석은 통과(dev3 받음) — 설정을 읽으러 가서 멈춘다
+        stage_eval.main(["--alias", "x", "--split", "dev3"])
 
 
 def test_makefile_allows_dev3_not_test():

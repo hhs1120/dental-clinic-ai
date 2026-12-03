@@ -247,7 +247,7 @@ EXT_FULL_PAIRS = (
 )
 EXT_PATIENT_PAIRS = (("dev", "dev2"), ("test", "test2"), ("dev", "dev3"), ("dev2", "dev3"))
 # 모양 수를 옮겨 나누는 확장 — 떼어 둔 환자로 못 만드는 모양의 몫을 만들 수 있는 모양에 나눈다(4B RL 설계 §9.2,
-# evaluation/assistant_scenarios3.py reallocate). EXT_SHAPE_COUNTS는 목표로 두고 합만 본다
+# evaluation/assistant_scenarios3.py extra_wants·build). EXT_SHAPE_COUNTS는 목표로 두고 합만 본다
 EXT_REALLOCATED = ("dev3",)
 
 
