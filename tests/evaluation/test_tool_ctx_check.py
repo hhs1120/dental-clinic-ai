@@ -6,6 +6,17 @@ import pytest
 
 from evaluation.finetune.tools import ctx_check as cc
 from evaluation.finetune.tools import phrasing
+from evaluation.finetune.tools import round6 as r6
+
+
+@pytest.fixture(autouse=True)
+def _real_r6_untouched():
+    """테스트는 tmp의 private 폴더만 쓴다 — 실제 data/r6의 지도·판정 기록을 쓰거나 지우지 않는다"""
+    before = sorted(p.name for p in r6.R6.glob("*")) if r6.R6.exists() else []
+    yield
+    after = sorted(p.name for p in r6.R6.glob("*")) if r6.R6.exists() else []
+    assert after == before
+
 
 TAIL = "\n오늘: 2026-07-10(금)\n날짜 표:\n어제 2026-07-09\n\n이번 말: {now}\n</external_data>"
 
@@ -85,13 +96,13 @@ def test_blind_export_hides_side(tmp_path):
     order = [d["id"] for d in chunk_dialogs(paths)]
     assert order != sorted(order, key=lambda i: mapping[i]["key"])  # 뒤섞인 차례
     assert (
-        cc.export("test", pairs(6), tmp_path, seed=7, blind=True, chunk=4) == paths
+        cc.export("test", pairs(6), tmp_path, seed=7, blind=True, chunk=4, private=priv) == paths
     )  # 같은 시드 같은 결과
 
 
 def test_plain_export_chunks_and_reads_verdicts(tmp_path):
     rows = [row(f"tr-{i:03d}-1", 1, 0, [f"말 {i}"]) for i in range(5)]
-    paths = cc.export("sft6", rows, tmp_path, seed=1, chunk=2)
+    paths = cc.export("sft6", rows, tmp_path, seed=1, chunk=2, private=tmp_path / "priv")
     assert [p.name for p in paths] == [f"ctx-sft6-00{i}.jsonl" for i in range(3)]
     assert "familiar" not in paths[0].read_text(encoding="utf-8")
     res = cc.results_dir(tmp_path)
@@ -132,8 +143,9 @@ def test_overlay_never_writes_five_cache(tmp_path):
 
 
 def test_flagged_twice_drops_only_that_variant(tmp_path):
+    priv = tmp_path / "priv"
     rows = [row(f"tr-001-{v}", 1, 0, [f"말 {v}"]) for v in (1, 2)]
-    cc.export("sft6", rows, tmp_path, seed=1)
+    cc.export("sft6", rows, tmp_path, seed=1, private=priv)
     res = cc.results_dir(tmp_path)
     res.mkdir(parents=True)
 
@@ -147,17 +159,17 @@ def test_flagged_twice_drops_only_that_variant(tmp_path):
         )
 
     verdicts(**{"tr-001-1": "초안이라 부름"})
-    report = cc.import_verdicts("sft6", tmp_path)
+    report = cc.import_verdicts("sft6", tmp_path, priv)
     assert report == {"pass": 1, "flag": 1, "missing": 0}
-    assert cc.to_refill(tmp_path, "sft6") == {"tr-001-1"}
-    assert cc.dropped(tmp_path, "sft6") == set()
+    assert cc.to_refill(tmp_path, "sft6", priv) == {"tr-001-1"}
+    assert cc.dropped(tmp_path, "sft6", priv) == set()
     assert not list(res.glob("*.jsonl"))  # 들여온 결과는 치운다
-    cc.export("sft6", rows[:1], tmp_path, seed=1)  # 다시 채운 변형만 2회차
+    cc.export("sft6", rows[:1], tmp_path, seed=1, private=priv)  # 다시 채운 변형만 2회차
     verdicts(**{"tr-001-1": "또 걸림"})
-    cc.import_verdicts("sft6", tmp_path)
-    assert cc.dropped(tmp_path, "sft6") == {"tr-001-1"}  # 그 변형만 뺀다
-    assert cc.to_refill(tmp_path, "sft6") == set()
-    assert "tr-001-2" not in cc.dropped(tmp_path, "sft6")  # 같은 뼈대 다른 변형은 남음
+    cc.import_verdicts("sft6", tmp_path, priv)
+    assert cc.dropped(tmp_path, "sft6", priv) == {"tr-001-1"}  # 그 변형만 뺀다
+    assert cc.to_refill(tmp_path, "sft6", priv) == set()
+    assert "tr-001-2" not in cc.dropped(tmp_path, "sft6", priv)  # 같은 뼈대 다른 변형은 남음
 
 
 def test_blind_flag_drops_pair_together(tmp_path):
@@ -188,8 +200,9 @@ def test_blind_flag_drops_pair_together(tmp_path):
 
 
 def test_import_reports_missing(tmp_path):
-    cc.export("sft6", [row("tr-001-1", 1, 0, ["말"])], tmp_path, seed=1)
-    assert cc.import_verdicts("sft6", tmp_path)["missing"] == 1
+    priv = tmp_path / "priv"
+    cc.export("sft6", [row("tr-001-1", 1, 0, ["말"])], tmp_path, seed=1, private=priv)
+    assert cc.import_verdicts("sft6", tmp_path, priv)["missing"] == 1
 
 
 def test_criteria_and_agent_instructions():
@@ -202,7 +215,7 @@ def test_criteria_and_agent_instructions():
 
 def test_import_is_scoped_to_its_set(tmp_path):
     priv = tmp_path / "priv"
-    cc.export("sft6", [row("tr-001-1", 1, 0, ["말"])], tmp_path, seed=1)
+    cc.export("sft6", [row("tr-001-1", 1, 0, ["말"])], tmp_path, seed=1, private=priv)
     cc.export("test", pairs(1), tmp_path, seed=1, blind=True, private=priv)
     res = cc.results_dir(tmp_path)
     res.mkdir(parents=True)
