@@ -1,7 +1,9 @@
 """학습 전 확인·GRPO 프롬프트 고르기(evaluation/finetune/tools/grpo_pick.py) — 종류별 표본·신호·고르기"""
 
+import hashlib
 import json
 import re
+from collections import Counter
 
 from evaluation.finetune.tools import grpo_pick as gp
 from shared import llm
@@ -219,3 +221,129 @@ def test_two_part_run_matches_one_run(tmp_path):
     assert gp.pick(rows, one, 1) == gp.pick(rows, two, 1) and any(
         p["samples"].count(top) == 1 for p in one.values()
     )
+
+
+# ── 6차 고르기·관문(4B RL 설계 §3.1·§3.2·§4.2) ─────────────────
+
+
+def _m(m, k=gp.K):
+    """표본 k개 중 만점 m개인 예측 줄 — m=0이면 보상이 갈리는 zero"""
+    top = gp.TOP
+    samples = [top] * m + [0.0] * (k - m - 1) + ([-1.0] if m < k else [])
+    return {"reward": samples[0], "samples": samples}
+
+
+def _bucket_rows(**counts):
+    """버킷(mid=m4·m1·m7·easy·zero·flat)마다 줄 수 → (rows, preds)"""
+    make = {
+        "mid": lambda: _m(4),
+        "m2": lambda: _m(2),
+        "m6": lambda: _m(6),
+        "m1": lambda: _m(1),
+        "m7": lambda: _m(gp.K - 1),
+        "easy": lambda: _m(gp.K),
+        "zero": lambda: _m(0),
+        "flat": lambda: {"reward": 0.0, "samples": [0.0] * gp.K},
+    }
+    rows, preds, i = [], {}, 0
+    for name, n in counts.items():
+        for _ in range(n):
+            r = _row(i, ("free_slots", "prep_rows")[i % 2], prompt=f"입력 {name}")
+            rows.append(r)
+            preds[r["id"]] = {**make[name](), "id": r["id"], "bucket": name}
+            i += 1
+    return rows, preds
+
+
+def _buckets(got, preds):
+    return Counter(preds[r["id"]]["bucket"] for r in got)
+
+
+def test_m_of_counts_top_samples():
+    top = gp.TOP
+    assert gp.m_of({"reward": 0.0, "samples": [top, 0.0, top, -1.0]}) == 2
+    assert gp.m_of(_m(gp.K)) == gp.K and gp.m_of(_m(0)) == 0
+
+
+def test_pick6_order_mid_then_m1_then_m7_capped():
+    """가운데 전부 → m=1 → m=7(신호의 ≤ 25%), easy = 고른 파일의 10%, 합 ≤ cap, zero·flat 없음"""
+    rows, preds = _bucket_rows(mid=10, m2=3, m6=3, m1=4, m7=20, easy=20, zero=3, flat=3)
+    got = gp.pick6(rows, preds, 1)
+    b = _buckets(got, preds)
+    assert b["mid"] == 10 and b["m2"] == 3 and b["m6"] == 3 and b["m1"] == 4  # 가운데·m=1 전부
+    assert b["m7"] == (16 + 4) // 3  # floor((가운데 + m1) / 3)
+    signal_n = len(got) - b["easy"]
+    assert b["m7"] <= gp.M7_SHARE * signal_n
+    assert b["easy"] == round(signal_n * gp.EASY_SHARE / (1 - gp.EASY_SHARE))  # 고른 파일의 10%
+    assert b["zero"] == b["flat"] == 0
+    assert len({r["id"] for r in got}) == len(got)
+    assert gp.pick6(rows, preds, 1) == got  # 같은 시드면 같은 줄·차례
+    # cap이 묶으면 가운데 → m=1 → m=7 차례로 채운다: 신호 몫 round(20 × 0.9) = 18
+    rows, preds = _bucket_rows(mid=15, m1=10, m7=20, easy=20)
+    got = gp.pick6(rows, preds, 1, cap=20)
+    b = _buckets(got, preds)
+    assert (b["mid"], b["m1"], b["m7"], b["easy"]) == (15, 3, 0, 2) and len(got) <= 20
+    rows, preds = _bucket_rows(mid=12, m1=0, m7=20, easy=0)
+    b = _buckets(gp.pick6(rows, preds, 1, cap=14), preds)
+    assert (b["mid"], b["m7"]) == (12, 1)  # m=7은 cap 남은 몫(1)과 25% 상한(4) 중 작은 쪽
+
+
+def test_selectable_equals_signal_rows_of_pick():
+    """관문의 고를 줄 == pick6가 실제로 고른 신호 줄 수(cap 안일 때) — 관문을 넘었는데 고른 줄이 모자라지 않게"""
+    for counts in (
+        dict(mid=10, m1=4, m7=20, easy=20, zero=3, flat=3),
+        dict(mid=0, m1=7, m7=9, easy=5),
+        dict(mid=30, m1=0, m7=2, easy=0, zero=1),
+        dict(easy=5, zero=5),
+    ):
+        rows, preds = _bucket_rows(**counts)
+        got = gp.pick6(rows, preds, 1)
+        signal_rows = [r for r in got if gp.signal(preds[r["id"]]) != "easy"]
+        assert gp.selectable(preds) == len(signal_rows)
+
+
+def preds_with(selectable):
+    return _bucket_rows(mid=selectable, easy=3, zero=2)[1]
+
+
+def test_gate_thresholds():
+    assert gp.gate(preds_with(selectable=600), expanded=False) == "pass"
+    assert gp.gate(preds_with(selectable=599), expanded=False) == "more"
+    assert gp.gate(preds_with(selectable=300), expanded=True) == "pass"
+    assert gp.gate(preds_with(selectable=299), expanded=True) == "stop"
+
+
+def test_gate_table_has_both_criteria_and_verdict():
+    lines = gp.gate_table(preds_with(selectable=299), expanded=True)
+    text = "\n".join(lines)
+    assert f"{gp.GATE_PICK}" in text and f"{gp.GATE_MIN}" in text
+    assert lines[-1].startswith("판정") and "stop" in lines[-1]
+
+
+def test_easy_share_is_ten_percent():
+    assert gp.EASY_SHARE == 0.10
+
+
+def test_pick_result_unchanged_for_round5(monkeypatch):
+    """5차 재현 — 차례 도우미로 뗀 뒤에도 pick의 고른 줄·차례가 그대로(기본 쉬운 줄 몫 0.25 포함)"""
+    top = gp.TOP
+    tools = ("free_slots", "prep_rows", "query_patient", "find_calls")
+    rows = [
+        _row(t * 100 + k * 10 + i, tool, prompt=f"입력 {k}")
+        for t, tool in enumerate(tools)
+        for k in range(5)
+        for i in range(6)
+    ]
+    preds = {}
+    for j, r in enumerate(rows):
+        s = [top, 0.0] if j % 3 else [top, top]
+        preds[r["id"]] = {"reward": s[0], "samples": s}
+
+    def digest(got):
+        return hashlib.sha256("\n".join(r["id"] for r in got).encode()).hexdigest()[:16]
+
+    assert digest(gp.pick(rows, preds, 1)) == "843dc2d4e07b43ae"
+    assert digest(gp.pick(rows, preds, 1, cap=60)) == "789ff3403b9d5964"
+    monkeypatch.setattr(gp, "HEAD", 40)
+    assert digest(gp.pick(rows, preds, 1)) == "c019aab329bfc242"
+    assert digest(gp.pick(rows, preds, 1, cap=60)) == "1e2ac126b076dbd7"

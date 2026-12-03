@@ -26,11 +26,16 @@
   같이 낸다(batch_samples). 탐욕은 mlx_lm.generate 그대로. 온도 표본의 난수는 줄마다 seed·줄 id로 정해(mx.random.seed)
   다시 돌려도 같다. 예측은 out/pick_<name>.jsonl에 한 줄씩(이어 돎 — 예측 줄의 줄 해시(row_hash)가 지금 학습 줄과 다르거나
   없으면 다시 낸다: 데이터를 다시 만들면 옛 예측을 쓰지 않게)
+- pick --data r6(6차, 4B RL 설계 §3·§4.2): 6차 묶음의 고르기 목록(pool6.PICK6 — 검증 줄 뼈대 빼고)을 같은 생성으로
+  채점하고 관문 표(고를 줄 selectable · 두 기준 GATE_PICK·GATE_MIN · 판정 한 줄)와 출처(C′·C)별 표를 낸다. --gate는
+  관문만 보고 고른 파일을 쓰지 않는다, --expanded는 C′를 늘린 뒤의 기준(GATE_MIN). 고르기는 pick6(가운데 → m=1 → m=7,
+  늘 맞히는 줄 EASY_SHARE) → data/r6/grpo_train_hard_<모델 이름>.jsonl. 5차 pick(EASY_SHARE5)은 재현용으로 그대로
 - K·GRPO_TEMP·출력 상한(LOCAL_MAX_TOKENS)은 GRPO 노트북 NUM_GEN·TEMPERATURE·MAX_NEW_TOKENS와 같아야 한다(테스트가 비교)
 
   uv run --group finetune python -m evaluation.finetune.tools.grpo_pick check <앞 차수 모델> [--n 400]
   uv run --group finetune python -m evaluation.finetune.tools.grpo_pick pick <SFT 모델> [--n 600] [--k 8] [--pool]
       # --pool: 학습 줄 표본 대신 GRPO 문제 묶음의 뽑은 목록(grpo_pool build — data/grpo6_picklist.jsonl)
+  uv run --group finetune python -m evaluation.finetune.tools.grpo_pick pick <SFT 모델> --data r6 [--gate] [--expanded]
 """
 
 import argparse
@@ -54,21 +59,24 @@ TRAIN = DATA / "grpo_train.jsonl"
 PICKLIST = DATA / "grpo6_picklist.jsonl"  # grpo_pool build가 쓰는 GRPO 문제 묶음의 뽑은 목록
 
 
-def hard_path(name: str) -> Path:
-    """고른 줄 파일 — 모델 이름(SFT 실행 이름)마다 따로"""
-    return DATA / f"grpo_train_hard_{name}.jsonl"
+def hard_path(name: str, root: Path = DATA) -> Path:
+    """고른 줄 파일 — 모델 이름(SFT 실행 이름)마다 따로. 6차는 root = data/r6"""
+    return root / f"grpo_train_hard_{name}.jsonl"
 
 
 SAMPLE = {"check": 400, "pick": 600}  # 표본 줄 수(로컬 2B 한 줄 약 5초 + 표본 하나에 약 2초)
 K = 8  # 줄마다 온도 표본 수 — 노트북 NUM_GEN과 같게
 GRPO_TEMP = 1.0  # 노트북 TEMPERATURE와 같게
-EASY_SHARE = 0.25  # 고른 파일 중 늘 맞히는 줄의 몫
+EASY_SHARE = 0.10  # 고른 파일 중 늘 맞히는 줄의 몫(6차 — 4B RL 설계 §4.2)
+EASY_SHARE5 = 0.25  # 5차 pick의 기본 몫 — 5차 재현용으로 그대로
+M7_SHARE = 0.25  # 6차 고르기에서 m=7 줄의 상한 몫 — 고른 신호 줄 기준(4B RL 설계 §3.1·§4.2)
 MAX_PICK = 800  # 고른 줄 상한(쉬운 줄 포함) — 노트북 MAX_STEPS 600으로 시작해 800까지 같은 데이터로 이어 간다
 HEAD = 600  # 고른 파일의 앞 덩어리 — 노트북 첫 MAX_STEPS. 종류마다 돌아가며 정해 이 안에 모든 종류가 든다
 ZERO_WARN = 0.5  # 종류의 zero 줄 비율이 이 이상이면 GRPO로 못 고친다고 표시
 GRPO_PICK_STAGE = "tool_train_grpo_pick"
 TOP = REWARD_TOOL + REWARD_ARGS
 GATE_PICK = 600  # 관문 — 고를 줄이 이 이상이면 통과, 미달이면 C′를 한 번 늘린다(4B RL 설계 §3.2)
+GATE_MIN = 300  # 늘린 뒤 관문 — 이 미만이면 RL 없이 끝(4B RL 설계 §3.2)
 
 
 def _prompt_text(row: dict) -> str:
@@ -133,11 +141,23 @@ def signal(p: dict) -> str:
     return "mixed" if any(x >= TOP for x in xs) else "zero"
 
 
+def _order(chosen: list[dict], seed, procs: tuple[str, ...] = ()) -> list[dict]:
+    """고른 줄의 차례 — 종류 돌기(sample)로 앞 HEAD줄(모든 종류가 든다)과 나머지를 정하고 덩어리 안은 고정 난수로
+    섞는다(pick·pick6 공통, 4B RL 설계 §4.2 "차례는 지금 pick 그대로")"""
+    order = sample(chosen, len(chosen), f"{seed}:order", procs)
+    # 종류 돌기 차례는 같은 깊이에서 도구별로 뭉친다 — 앞 HEAD줄·나머지 덩어리를 정한 뒤 덩어리 안에서 섞는다
+    rng = random.Random(f"{seed}:{GRPO_PICK_STAGE}:shuffle")
+    head, tail = order[:HEAD], order[HEAD:]
+    rng.shuffle(head)
+    rng.shuffle(tail)
+    return head + tail
+
+
 def pick(
     rows: list[dict],
     preds: dict[str, dict],
     seed: int,
-    share: float = EASY_SHARE,
+    share: float = EASY_SHARE5,
     procs: tuple[str, ...] = (),
     cap: int = MAX_PICK,
 ) -> list[dict]:
@@ -150,13 +170,89 @@ def pick(
     hard = sample(hard, min(len(hard), round(cap * (1 - share))), seed, procs)
     k = min(len(easy), round(len(hard) * share / (1 - share))) if hard else 0
     easy = sample(easy, k, f"{seed}:easy", procs)
-    order = sample(hard + easy, len(hard) + len(easy), f"{seed}:order", procs)
-    # 종류 돌기 차례는 같은 깊이에서 도구별로 뭉친다 — 앞 HEAD줄·나머지 덩어리를 정한 뒤 덩어리 안에서 섞는다
-    rng = random.Random(f"{seed}:{GRPO_PICK_STAGE}:shuffle")
-    head, tail = order[:HEAD], order[HEAD:]
-    rng.shuffle(head)
-    rng.shuffle(tail)
-    return head + tail
+    return _order(hard + easy, seed, procs)
+
+
+# ── 6차 고르기·관문(4B RL 설계 §3.1·§3.2·§4.2) ─────────────────
+
+
+def m_of(p: dict) -> int:
+    """표본 중 만점 수 m"""
+    return sum(x >= TOP for x in p["samples"])
+
+
+def _band(p: dict) -> str:
+    """6차 고르기 몫 — easy(표본 모두 만점) · mid(2 ≤ m ≤ K−2) · m1 · m7(m = K−1) · none(zero·flat — 고르지 않음)"""
+    sig = signal(p)
+    if sig != "mixed":
+        return "easy" if sig == "easy" else "none"
+    m = m_of(p)
+    return "m1" if m == 1 else "m7" if m == len(p["samples"]) - 1 else "mid"
+
+
+def _m7_max(base: int) -> int:
+    """가운데 + m=1이 base줄일 때 m=7 상한 — m=7이 신호 줄(가운데 + m1 + m7)의 M7_SHARE 이하(floor(base / 3))"""
+    return int(base * M7_SHARE // (1 - M7_SHARE))
+
+
+def selectable(preds: dict[str, dict]) -> int:
+    """관문의 고를 줄 — 가운데 전부 + m=1 전부 + m=7(M7_SHARE 상한). easy·zero·flat은 세지 않는다(4B RL 설계 §3.1).
+    cap 안이면 pick6가 고르는 신호 줄 수와 같다"""
+    n = Counter(_band(p) for p in preds.values())
+    base = n["mid"] + n["m1"]
+    return base + min(n["m7"], _m7_max(base))
+
+
+def gate(preds: dict[str, dict], expanded: bool) -> str:
+    """관문 판정(4B RL 설계 §3.2) — 처음: 고를 줄 ≥ GATE_PICK면 pass, 아니면 more(C′를 한 번 늘린다). 늘린 뒤(expanded):
+    ≥ GATE_MIN면 pass, 아니면 stop(RL 없이 끝)"""
+    n = selectable(preds)
+    if expanded:
+        return "pass" if n >= GATE_MIN else "stop"
+    return "pass" if n >= GATE_PICK else "more"
+
+
+def gate_table(preds: dict[str, dict], expanded: bool) -> list[str]:
+    """관문 표 — 고를 줄(몫별)·채점한 줄·두 기준과 판정 한 줄"""
+    n = Counter(_band(p) for p in preds.values())
+    got, scored = selectable(preds), len(preds)
+    verdict = gate(preds, expanded)
+    more = "" if verdict != "more" else f" → pool6 skeletons --more {got} {scored}"
+    return [
+        f"고를 줄 {got}(가운데 {n['mid']} · m=1 {n['m1']} · m=7 {got - n['mid'] - n['m1']}/{n['m7']})"
+        f" · 채점한 줄 {scored} · 신호율 {got / max(1, scored):.1%}",
+        f"기준 처음: 고를 줄 ≥ GATE_PICK {GATE_PICK}{'' if expanded else '  ← 지금'}",
+        f"기준 늘린 뒤: 고를 줄 ≥ GATE_MIN {GATE_MIN}{'  ← 지금' if expanded else ''}",
+        f"판정 {verdict}{more}",
+    ]
+
+
+def pick6(
+    rows: list[dict],
+    preds: dict[str, dict],
+    seed: int,
+    procs: tuple[str, ...] = (),
+    cap: int = MAX_PICK,
+) -> list[dict]:
+    """6차 고르기(4B RL 설계 §4.2) — 신호 몫 round(cap × (1 − EASY_SHARE)) 안에서 가운데(2 ≤ m ≤ 6) → m=1 → m=7(신호의
+    M7_SHARE 이하) 차례로, 몫마다 종류를 돌아가며(sample). 늘 맞히는 줄은 고른 파일의 EASY_SHARE, zero·flat은 고르지
+    않는다. 차례는 pick과 같은 _order"""
+    by: dict[str, list[dict]] = {}
+    for r in rows:
+        if r["id"] in preds:
+            by.setdefault(_band(preds[r["id"]]), []).append(r)
+    room = round(cap * (1 - EASY_SHARE))
+    mid = sample(by.get("mid", []), min(len(by.get("mid", [])), room), f"{seed}:mid", procs)
+    m1 = by.get("m1", [])
+    m1 = sample(m1, min(len(m1), room - len(mid)), f"{seed}:m1", procs)
+    m7 = by.get("m7", [])
+    k7 = min(len(m7), _m7_max(len(mid) + len(m1)), room - len(mid) - len(m1))
+    m7 = sample(m7, k7, f"{seed}:m7", procs)
+    hard = mid + m1 + m7
+    easy = by.get("easy", [])
+    k = min(len(easy), round(len(hard) * EASY_SHARE / (1 - EASY_SHARE))) if hard else 0
+    easy = sample(easy, k, f"{seed}:easy", procs)
+    return _order(hard + easy, seed, procs)
 
 
 def table(preds: list[dict]) -> list[str]:
@@ -361,6 +457,13 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--pool", action="store_true", help="pick — GRPO 문제 묶음의 뽑은 목록(PICKLIST)에서"
     )
+    parser.add_argument(
+        "--data", choices=("r6",), help="pick — 6차 묶음 고르기 목록(pool6.PICK6)·pick6·관문"
+    )
+    parser.add_argument("--gate", action="store_true", help="--data r6 — 관문만(고른 파일 안 씀)")
+    parser.add_argument(
+        "--expanded", action="store_true", help="--data r6 — C′를 늘린 뒤 기준(GATE_MIN)"
+    )
     args = parser.parse_args(argv)
     if not (MODELS / args.name / "config.json").exists():
         print(f"{MODELS / args.name} 없음 — convert 먼저")
@@ -372,14 +475,25 @@ def main(argv=None) -> int:
     procs = proc_words(conn)
     conn.close()
     seed, k = _seed(), args.k if args.cmd == "pick" else 0
-    if args.pool:
+    r6 = args.data == "r6"
+    if (args.gate or args.expanded) and not r6:
+        print("--gate·--expanded는 --data r6만")
+        return 1
+    if r6:
+        from evaluation.finetune.tools import pool6  # pool6가 이 모듈을 읽는다 — 여기서
+
+        if args.cmd != "pick" or args.pool or not pool6.PICK6.exists():
+            print(f"--data r6은 pick만(--pool 없이), {pool6.PICK6} 필요 — pool6 build 먼저")
+            return 1
+        rows = _read(pool6.PICK6)[: args.n]
+    elif args.pool:
         if args.cmd != "pick" or not PICKLIST.exists():
             print(f"--pool은 pick만, {PICKLIST} 필요 — grpo_pool build 먼저")
             return 1
         rows = _read(PICKLIST)[: args.n]
     else:
         rows = sample(_read(TRAIN), args.n or SAMPLE[args.cmd], seed, procs)
-    stem = f"{args.cmd}{'_pool' if args.pool else ''}_{args.name}"
+    stem = f"{args.cmd}{'_pool' if args.pool else '_r6' if r6 else ''}_{args.name}"
     preds = run(
         rows,
         HERE / "out" / f"{stem}.jsonl",
@@ -391,7 +505,10 @@ def main(argv=None) -> int:
     if args.cmd == "check":  # 표본이 없다 — 표시는 "앞 차수 모델이 틀리는 종류"라는 뜻
         lines = [x.replace("← SFT로", "← 이번 SFT가 가르칠 것") for x in lines]
     if args.cmd == "pick":
-        chosen = pick(rows, preds, seed, procs=procs)
+        if r6:
+            chosen = pick6(rows, preds, seed, procs)
+        else:
+            chosen = pick(rows, preds, seed, procs=procs)
         sig = Counter(signal(preds[r["id"]]) for r in chosen)
         # 만점이 한 번도 없는 줄 — zero(보상은 갈림)·flat(모두 같은 틀린 보상). easy는 flat이 아니다
         zero = [preds[r["id"]] for r in rows if signal(preds[r["id"]]) in ("zero", "flat")]
@@ -405,14 +522,20 @@ def main(argv=None) -> int:
             ),
             encoding="utf-8",
         )
-        if args.pool:
+        if args.pool or r6:
             lines += source_table(rows, preds, chosen)
         lines.append(f"만점 없는 줄(zero·flat) {len(zero)}(고르지 않음) → out/{stem}_zero.jsonl")
-        out = hard_path(args.name)
-        out.write_text(
-            "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in chosen), encoding="utf-8"
-        )
-        lines.append(f"고른 줄 {len(chosen)}: {dict(sig)} → {out}")
+        if r6:
+            lines += gate_table({r["id"]: preds[r["id"]] for r in rows}, args.expanded)
+        if args.gate:
+            lines.append(f"관문만 — 고른 파일은 쓰지 않음(고를 줄 {len(chosen)}: {dict(sig)})")
+        else:
+            out = hard_path(args.name, pool6.R6) if r6 else hard_path(args.name)
+            out.write_text(
+                "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in chosen),
+                encoding="utf-8",
+            )
+            lines.append(f"고른 줄 {len(chosen)}: {dict(sig)} → {out}")
     report = HERE / "out" / f"{stem}.txt"
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
