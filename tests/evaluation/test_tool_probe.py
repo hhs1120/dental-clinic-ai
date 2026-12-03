@@ -231,3 +231,62 @@ def test_need_is_quota_times_over():
 def test_no_probe_patients_means_nothing_to_draw(rich):
     with pytest.raises(ValueError, match="시험지 환자"):
         pr.make_skeletons(rich, CLINIC, _taken(), 5, probe=set(), months=MONTHS, base=[])
+
+
+# GRPO 말투 지시(prompts/tool_train_phrasing_grpo.md)의 특징 낱말 — 처음 보는 말투 지시에 들어가면 G·K가 묶음에서
+# 본 말투가 시험지에서 "처음"이 되지 않는다(4B RL 설계 §6.3)
+GRPO_FEATURE_WORDS = (
+    "어순",
+    "군말",
+    "돌려 말",
+    "끝맺음",
+    "서로 다른 사람",
+    "데스크에서 쓰는 말",
+    "잠깐만",
+    "혹시 바쁘면",
+    "손님 기다리셔서",
+)
+
+
+def test_grpo_feature_words_are_in_the_grpo_prompt():
+    grpo = (pr.ROOT / "prompts" / "tool_train_phrasing_grpo.md").read_text(encoding="utf-8")
+    assert [w for w in GRPO_FEATURE_WORDS if w not in grpo] == []
+
+
+def test_probe_prompt_path():
+    assert pr.PROBE_PROMPT == pr.ROOT / "prompts" / "tool_probe_phrasing.md"
+    assert pr.PROBE_PROMPT.is_file()
+
+
+def test_probe_prompt_excludes_grpo_prompt_features():
+    text = pr.PROBE_PROMPT.read_text(encoding="utf-8")
+    assert [w for w in GRPO_FEATURE_WORDS if w in text] == []
+
+
+def test_probe_prompt_names_the_probe_features():
+    """§6.3 지시가 적을 특징: 메모·메신저 투, 높임과 말끝 섞기, 드문 동사, must 값 글자 그대로"""
+    text = pr.PROBE_PROMPT.read_text(encoding="utf-8")
+    assert all(w in text for w in ("메모", "메신저", "높임", "말끝", "글자 그대로"))
+
+
+def test_phrase_clauses_of_texts_are_found_in_a_prompt():
+    """dev 절 검사 함수의 동작 — 절이 지시에 있으면 걸리고 없으면 통과"""
+    got = pr.prompt_dev_phrases(
+        "이분 원장님께서 꼭 보자고 하셨거든요 참고",
+        ["이분 원장님께서 꼭 보자고 하셨거든, 잡아 줘"],
+    )
+    assert got and all(len(p) >= 8 for p in got)
+    assert (
+        pr.prompt_dev_phrases("메모 투로 쓴다", ["이분 원장님께서 꼭 보자고 하셨거든, 잡아 줘"])
+        == []
+    )
+
+
+def test_probe_prompt_has_no_dev_clause():
+    """dev·dev2 직원 말의 8자 이상 절(이름·날짜·시술 뺀 것 — grpo_pool.dev2_phrases 방식)이 지시에 없다. test·test2는
+    읽지 않는다(load_scenarios는 분할 이름 그대로만 거른다)"""
+    from evaluation.assistant import load_scenarios
+
+    texts = [t["user"] for sp in ("dev", "dev2") for s in load_scenarios(sp) for t in s["turns"]]
+    assert len(texts) > 100
+    assert pr.prompt_dev_phrases(pr.PROBE_PROMPT.read_text(encoding="utf-8"), texts) == []

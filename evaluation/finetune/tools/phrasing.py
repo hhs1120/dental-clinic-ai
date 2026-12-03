@@ -110,6 +110,14 @@ SCHEMA = {
         }
     },
 }
+# 직원 말만 쓰는 작업(users_only) — 시험지 처음 보는 쪽(4B RL 설계 §6.2). 답은 익숙한 쪽 작업의 것을 쓴다
+USERS_SCHEMA = json.loads(json.dumps(SCHEMA))
+_USERS_TURN = USERS_SCHEMA["properties"]["variants"]["items"]["properties"]["turns"]["items"]
+_USERS_TURN["required"] = ["user"]
+del _USERS_TURN["properties"]["reply"]
+USERS_ONLY_MIN_VARIANTS = (
+    1  # 시험지 작업은 통과 변형 하나면 된다 — 첫째를 쓰고 없으면 뼈대를 버린다
+)
 ASK_BRIEF = f"{ASK}: 기록 검색으로 넘김 — 검색 답은 따로 나간다"
 # 의도 검사(intent_problems) — 바꿔 쓴 문장이 정답(뼈대 그대로)과 어긋나면 잘못 붙은 학습 예가 된다(§5.1).
 # 예약을 시키는 말(동사·초안) — 명사 '예약'만 있는 빈 시간 질문('예약 가능한 시간 있어?')은 걸리지 않는다
@@ -183,8 +191,12 @@ def turn_facts(
     return out
 
 
-def job_input(sk: dict, facts: list[dict], variants: int = VARIANTS) -> tuple[dict, dict]:
-    """(모델 입력, 검사 기준). 검사 기준은 작업 줄에 남아 check·import가 같은 기준을 본다"""
+def job_input(
+    sk: dict, facts: list[dict], variants: int = VARIANTS, users_only: bool = False
+) -> tuple[dict, dict]:
+    """(모델 입력, 검사 기준). 검사 기준은 작업 줄에 남아 check·import가 같은 기준을 본다. users_only면 직원 말만
+    쓰는 작업(검사 기준에 users_only가 붙어 export가 USERS_SCHEMA를, 검사가 직원 말만 본다 — 4B RL 설계 §6.2).
+    False면 기존 작업과 바이트 같다(캐시 열쇠 불변)"""
     today = date.fromisoformat(sk["today"])
     payload = {
         "type": sk["type"],
@@ -208,6 +220,8 @@ def job_input(sk: dict, facts: list[dict], variants: int = VARIANTS) -> tuple[di
             for must, f in zip(sk["must"], facts, strict=True)
         ],
     }
+    if users_only:
+        checks["users_only"] = True
     return payload, checks
 
 
@@ -225,16 +239,15 @@ def _norm(text: str) -> str:
     return re.sub(r"\s", "", text)
 
 
-def _ok_turn(v) -> bool:
-    return isinstance(v, dict) and all(
-        isinstance(v.get(k), str) and v[k].strip() for k in ("user", "reply")
-    )
+def _ok_turn(v, keys: tuple[str, ...] = ("user", "reply")) -> bool:
+    return isinstance(v, dict) and all(isinstance(v.get(k), str) and v[k].strip() for k in keys)
 
 
 def variant_problems(job: dict, variant, earlier: list[dict], texts=(), extra=None) -> list[str]:
     """변형 하나의 문제 — earlier는 앞서 통과한 변형(같은 문장 검사), texts는 dev·test 문장(닮음 검사). extra(job,
     variant) → 문제 목록이면 그 검사도 더한다(GRPO 전용 말투 — grpo_pool)"""
     turns = job["checks"]["turns"]
+    users_only = job["checks"].get("users_only", False)
     got = variant.get("turns") if isinstance(variant, dict) else None
     if not isinstance(got, list) or len(got) != len(turns):
         return [f"턴 수가 {len(turns)}개 아님"]
@@ -242,10 +255,10 @@ def variant_problems(job: dict, variant, earlier: list[dict], texts=(), extra=No
     intents = _job_seeds_tools(job)
     out = []
     for n, (t, v) in enumerate(zip(turns, got, strict=True), 1):
-        if not _ok_turn(v):
-            out.append(f"턴 {n}: user·reply 없음")
+        if not _ok_turn(v, ("user",) if users_only else ("user", "reply")):
+            out.append(f"턴 {n}: user 없음" if users_only else f"턴 {n}: user·reply 없음")
             continue
-        user, reply, must = v["user"], v["reply"], t["must"]
+        user, must = v["user"], t["must"]
         who = must.get("who")
         if who and not said(user, who):
             out.append(f"턴 {n}: 환자 {who} 없음")
@@ -264,6 +277,9 @@ def variant_problems(job: dict, variant, earlier: list[dict], texts=(), extra=No
             out.append(f"턴 {n}: dev·test 문장과 닮음")
         seed, tools = intents[n - 1]
         out += [f"턴 {n}: {e}" for e in intent_problems(seed, tools, user)]
+        if users_only:
+            continue
+        reply = v["reply"]
         if missing := [c["name"] for c in t["cards"] if not said(reply, c["name"])]:
             out.append(f"턴 {n}: 답에 카드 이름 없음({', '.join(missing)})")
         if more := numbers(reply) - numbers(" ".join([*t["result_brief"], user])):
@@ -322,9 +338,10 @@ def problems(job: dict, output, texts=(), extra=None) -> list[str]:
     if not _shape_ok(output):
         return ["출력이 {variants: [...]} 아님"]
     kept, errors = _judge(job, output, texts, extra)
-    if len(kept) >= MIN_VARIANTS:
+    least = USERS_ONLY_MIN_VARIANTS if job["checks"].get("users_only") else MIN_VARIANTS
+    if len(kept) >= least:
         return []
-    return [f"통과 변형 {len(kept)}개 — {MIN_VARIANTS}개 미만", *errors]
+    return [f"통과 변형 {len(kept)}개 — {least}개 미만", *errors]
 
 
 def passing(job: dict, output, texts=(), extra=None) -> list[dict]:
@@ -368,7 +385,7 @@ def export(inputs: list[dict], root: Path = LLM_DIR, system: str | None = None) 
                 "input_hash": input_hash,
                 "system": system,
                 "user": user,
-                "schema": SCHEMA,
+                "schema": USERS_SCHEMA if x["checks"].get("users_only") else SCHEMA,
                 "checks": x["checks"],
             }
         )

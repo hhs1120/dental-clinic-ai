@@ -28,9 +28,11 @@ from pathlib import Path
 
 from backend import assistant_tools
 from evaluation.assistant_reserve import _seed, holdout_patients, largest_remainder
-from evaluation.finetune.tools import capture, kinds
+from evaluation.finetune.tools import capture, grpo_pool, kinds
 from evaluation.finetune.tools import round6 as r6
 from evaluation.finetune.tools import skeletons as sks
+from generator.master import PROCEDURES
+from generator.paths import ROOT
 from generator.verify.assistant_scenarios import (
     PROBE_MONTHS,
     PROBE_SKELETONS_FILE,
@@ -40,6 +42,10 @@ from generator.verify.assistant_scenarios import (
 from shared.clinic import load_clinic
 
 PROBE_SKELETONS = PROBE_SKELETONS_FILE  # data/r6/skeletons_probe.json — 정답 포함, 커밋 안 함(verify가 같은 파일을 읽는다)
+PROBE_PROMPT = (
+    ROOT / "prompts" / "tool_probe_phrasing.md"
+)  # 처음 보는 쪽 말투 지시(§6.3) — 작업은 users_only
+PROBE_VARIANTS = 2  # 뼈대 하나에 바꿔 쓰는 변형 수 — 통과 변형의 첫째를 쓴다(학습 말투 phrasing.VARIANTS와 따로, §6.2)
 PROBE_STAGE = "tool_probe_skeletons"  # 시험지 뼈대 난수 단계(§6.2)
 PROBE_TARGET = 1500  # 처음 보는 말투 쪽 목표 문항 수(§6.4 크기 규칙)
 PROBE_FLOOR = 1200  # 목표를 못 채울 때의 크기 — 이 아래로는 내리지 않는다
@@ -331,3 +337,12 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def prompt_dev_phrases(prompt: str, texts: list[str]) -> list[str]:
+    """지시 글에 그대로 들어 있는 texts(dev·dev2 직원 말)의 절 — 이름·날짜·시술을 뺀 8자 이상 조각(grpo_pool.dev2_phrases
+    방식, 공백 없앤 꼴). 빈 목록이면 지시에 dev 문장의 절이 없다(§6.3)"""
+    procs = (*(p["name"] for p in PROCEDURES), *sks.PROC_AMBIGUOUS, *sks.PROC_UNKNOWN)
+    phrases = grpo_pool.dev2_phrases(texts, procs)
+    flat = "".join(prompt.split())
+    return sorted(p for p in phrases if p in flat)

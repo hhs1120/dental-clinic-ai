@@ -315,3 +315,75 @@ def test_audit_lists_cached_variants_failing_intent(tmp_path):
     before = cache.read_text(encoding="utf-8")
     assert ph.audit(inputs, cache, "S") == [("tr-001", 2, ["턴 1: 조회만 턴에 예약 요청 말"])]
     assert cache.read_text(encoding="utf-8") == before
+
+
+# ── 직원 말만 쓰는 작업(users_only — 4B RL 설계 §6.2) ─────────
+
+
+def _users_variant(i: int) -> dict:
+    return {
+        "turns": [
+            {"user": f"지난주 예약 미정 목록 {'!' * i}"},
+            {"user": f"최성민 님 다음 주 화요일 오전 레진 {'~' * i}"},
+        ]
+    }
+
+
+def test_users_false_job_is_byte_identical():
+    payload, checks = ph.job_input(SK, FACTS, users_only=False)
+    assert (payload, checks) == ph.job_input(SK, FACTS)
+    assert "users_only" not in checks
+    assert ph.job_hashes(payload, checks, "S") == (
+        "52bd5f3d03badf80f7ab61b0ebd226fa4b122255c1293fd4530e227c9a66a3f4",
+        "abada3e0de0363ba89e37ea4028272e84ba97a29aa152d18ec4332038acec3f9",
+    )
+
+
+def test_users_only_job_has_no_reply_and_same_checks():
+    job = _job(users_only=True)
+    assert job["checks"]["users_only"] is True
+    base = _job()
+    assert {k: v for k, v in job["checks"].items() if k != "users_only"} == base["checks"]
+    assert job["user"] == base["user"]
+    turn = ph.USERS_SCHEMA["properties"]["variants"]["items"]["properties"]["turns"]["items"]
+    assert turn["required"] == ["user"] and set(turn["properties"]) == {"user"}
+    # 직원 말 검사는 그대로 — 환자·날짜 말 빠짐과 같은 문장이 걸린다
+    bad = {"turns": [{"user": "목록 보여 줘"}, {"user": "다음 주 화요일 오전 레진"}]}
+    errs = ph.variant_problems(job, bad, [], ())
+    assert any("날짜 표현 없음" in e for e in errs) and any("환자 최성민 없음" in e for e in errs)
+    assert ph.variant_problems(job, _users_variant(1), [], ()) == []
+    same = ph.variant_problems(job, _users_variant(1), [_users_variant(1)], ())
+    assert any("같은 문장" in e for e in same)
+
+
+def test_users_only_does_not_check_reply():
+    job = _job(users_only=True)
+    with_reply = _variant(1)  # 답이 있어도 보지 않는다(카드 이름 없는 답이어도 통과)
+    with_reply["turns"][0]["reply"] = "네."
+    assert ph.variant_problems(job, with_reply, [], ()) == []
+    assert ph.variant_problems(_job(), with_reply, [], ())  # 기본 작업은 답을 본다
+    blank = {"turns": [{"user": " "}, {"user": "최성민 님 다음 주 화요일 레진"}]}
+    assert ph.variant_problems(job, blank, [], ()) == ["턴 1: user 없음"]
+
+
+def test_users_only_needs_one_passing_variant():
+    job = _job(users_only=True)
+    one_ok = {"variants": [_users_variant(1), {"turns": [{"user": "x"}, {"user": "y"}]}]}
+    assert ph.problems(job, one_ok) == []
+    assert ph.passing(job, one_ok) == [_users_variant(1)]
+    none_ok = {"variants": [{"turns": [{"user": "x"}, {"user": "y"}]}]}
+    assert ph.problems(job, none_ok)[0].startswith("통과 변형 0개")
+    assert ph.passing(job, none_ok) == []
+    # 기본 작업은 통과 변형 MIN_VARIANTS개
+    assert ph.problems(_job(), {"variants": [_variant(1)]})
+
+
+def test_users_only_export_uses_users_schema_and_default_keeps_schema(tmp_path):
+    inputs = []
+    for uo in (False, True):
+        payload, checks = ph.job_input({**SK, "id": f"u{int(uo)}"}, FACTS, users_only=uo)
+        inputs.append({"item": f"u{int(uo)}", "payload": payload, "checks": checks})
+    ph.export(inputs, tmp_path, system="S")
+    jobs = {j["item"]: j for j in ph.read_jsonl(tmp_path / "jobs" / "phrasing.jsonl")}
+    assert jobs["u0"]["schema"] == ph.SCHEMA
+    assert jobs["u1"]["schema"] == ph.USERS_SCHEMA
