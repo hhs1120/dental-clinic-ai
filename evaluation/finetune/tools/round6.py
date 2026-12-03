@@ -88,84 +88,8 @@ SLOT_TRIES = 4
 TARGET_ROUND = 3
 SFT6_TARGET_STAGE = "tool_train_sft6_fix_targeted"
 TARGET_SLOT = ("lookup", "book_word_look")
-# (도구, 인자, 문장, keep 예약 낱말) — 날짜 말 없음, 예약 낱말(kinds.BOOK_RE)이 들어 의도가 book_nodate, 정답은 그 chip
-# 놓친 환자 조회 하나
-BOOK_WORD_LOOK3 = tuple(
-    ("missed_patients", {"chip": chip}, text, word)
-    for chip, rows in (
-        (
-            "noshow",
-            (
-                ("예약 잡아 드렸는데 안 오신 분들 명단 좀 줘", "잡아"),
-                ("약속 잡아 놓고 연락 없이 안 오신 환자 누구야?", "잡아"),
-                ("부도 난 분들 다시 잡아 드리게 목록 뽑아 줘", "잡아"),
-                ("예약만 걸어 두고 안 나타나신 분 있나 봐 줘", "걸어"),
-                ("노쇼 환자들 다시 잡아 볼 거니까 명단 보여 줘", "잡아"),
-                ("예약 넣어 드렸는데 펑크 내신 분들 추려 줘", "넣어"),
-                ("잡아 둔 시간에 안 오신 환자들 정리해서 보여 줘", "잡아"),
-                ("안 오셔서 빈 예약, 다시 잡아 드려야 할 분 누구 있어?", "잡아"),
-                ("예약 펑크 낸 환자들 다시 넣어 드려야 하는데 누구누구야?", "넣어"),
-            ),
-        ),
-        (
-            "open_plan",
-            (
-                ("치료 계획은 세웠는데 다음 예약 안 잡아 두신 분들 보여 줘", "잡아"),
-                ("치료 중간에 끊기신 분들 예약 다시 잡아 드리게 명단 줘", "잡아"),
-                ("계획 잡아 놓은 치료 마무리 안 하신 환자 누구야?", "잡아"),
-                ("치료 남았는데 예약 안 걸어 두신 분들 뽑아 줘", "걸어"),
-                ("진행하던 치료 두고 발길 끊으신 분들 다시 잡아 드려야겠어, 누구야?", "잡아"),
-                ("견적까지 올려 드렸는데 치료 시작 안 하신 분들 누구야?", "올려"),
-                ("치료 하다 만 분들 다음 회차 잡아 드려야 하는데 목록 보여 줘", "잡아"),
-                ("남은 치료 예약 넣어 드려야 할 분들 추려 줘", "넣어"),
-                ("치료 계획 다 못 끝내고 안 오시는 분들 다시 잡아 볼게, 명단 줘", "잡아"),
-            ),
-        ),
-        (
-            "other_clinic",
-            (
-                ("다른 데로 가신 것 같은 분들 다시 잡아 보게 명단 줘", "잡아"),
-                ("타 치과 다니시는 것 같은 분들한테 연락 넣어 보려고, 누구야?", "넣어"),
-                ("딴 병원으로 가신 듯한 환자들 다시 잡아 드릴 수 있게 뽑아 줘", "잡아"),
-                ("요즘 다른 치과 가시는 분들 전화 넣어 볼 명단 보여 줘", "넣어"),
-                ("다른 치과로 빠지신 분들 다시 예약 걸어 볼까 하는데 누구 있어?", "걸어"),
-                ("타원 가신 것 같은 환자 연락 넣어야 하니까 목록 좀 줘", "넣어"),
-                ("다른 곳에서 치료받으시는 분들 다시 잡아 와야겠어, 명단 뽑아 줘", "잡아"),
-                ("우리 말고 다른 치과 다니는 걸로 보이는 분들 전화 넣어 볼게, 누구야?", "넣어"),
-                ("다른 병원으로 넘어가신 분들 예약 다시 잡아 드리게 보여 줘", "잡아"),
-            ),
-        ),
-        (
-            "recall",
-            (
-                ("정기 검진 때 된 분들 예약 잡아 드리게 명단 줘", "잡아"),
-                ("리콜 기간 지난 환자들 다시 잡아 드려야 하는데 누구야?", "잡아"),
-                ("검진 주기 돌아온 분들 예약 넣어 드릴 거니까 뽑아 줘", "넣어"),
-                ("정기 점검 받으실 차례 된 분들 연락 넣어 볼 명단 보여 줘", "넣어"),
-                ("리콜 대상인데 아직 예약 안 걸어 드린 분들 누구 있어?", "걸어"),
-                ("반년 검진 다시 잡아 드려야 할 환자 추려 줘", "잡아"),
-                ("정기 체크 시기 된 분들 예약 잡아 드리게 목록 좀", "잡아"),
-                ("꾸준히 오셔야 하는데 끊기신 분들 다시 잡아 드리자, 누구야?", "잡아"),
-                ("리콜 전화 넣어야 할 환자들 보여 줘", "넣어"),
-            ),
-        ),
-        (
-            "scaling_unused",
-            (
-                ("올해 스케일링 아직 안 받으신 분들 예약 잡아 드리게 명단 줘", "잡아"),
-                ("스케일링 보험 남아 있는 분들 예약 넣어 드리자, 누구야?", "넣어"),
-                ("연 1회 스케일링 안 쓰신 환자들 잡아 드려야 하는데 뽑아 줘", "잡아"),
-                ("치석 제거 올해 안 하신 분들 연락 넣어 볼 명단 보여 줘", "넣어"),
-                ("스케일링 혜택 아직 안 쓰신 분들 예약 걸어 드릴 거야, 누구 있어?", "걸어"),
-                ("건보 스케일링 남은 분들 다시 잡아 드리게 추려 줘", "잡아"),
-                ("올해 스케일링 안 오신 분들 예약 잡아 볼 명단 좀", "잡아"),
-                ("스케일링 받으실 차례인데 예약 없는 분들, 잡아 드리게 보여 줘", "잡아"),
-                ("보험 스케일링 안 쓰고 지나가실 분들 미리 넣어 드리자, 명단 줘", "넣어"),
-            ),
-        ),
-    )
-    for text, word in rows
-)
+BOOK_WORD_LOOK3 = sks.BOOK_WORD_LOOK3  # 표적 보강 문장(skeletons — 말투 의도 검사도 읽는다)
+TARGET_MARGIN = 2  # 층마다 목표 줄 위로 더 만드는 뼈대 수 — 말투·문맥 검사로 한두 줄 빠져도 RARE_MAX 아래로 안 떨어지게
 
 
 def touches(sk: dict, months: tuple[str, ...] = PROBE_MONTHS) -> bool:
@@ -423,7 +347,8 @@ def target_skeletons(
     """표적 보강 뼈대(§2.3 — 3회차, TARGET_ROUND) — 층마다 targets 줄 수에 닿을 때까지 그 층 출처 중 TARGET_SLOT 갈래이고
     턴 종류가 같은 BOOK_WORD_LOOK3 문장을 차례로 한 턴 뼈대로(skeletons._attempt — 꼬리표·dev·test 닮음·정답·격리·같은
     plan 검사 그대로, 기준일만 SFT6_TARGET_STAGE 난수). 문장 하나는 뼈대 하나 — 기준일 MAX_TRIES개에 못 서면 다음 문장.
-    셈·칸(fix·fix_rows·slot)·id 잇기·모자람 세기는 fix_skeletons와 같다"""
+    층마다 목표 위로 뼈대 TARGET_MARGIN개를 더 만든다(말투·문맥 검사로 빠질 줄의 여유 — 모자람은 targets 기준으로 센다).
+    셈·칸(fix·fix_rows·slot)·id 잇기는 fix_skeletons와 같다"""
     texts = texts if texts is not None else sks.dev_test_texts()
     rejects = rejects if rejects is not None else Counter()
     draw = _Draw(conn, clinic, taken, seed, SFT6_TARGET_STAGE, months, texts, rejects, base)
@@ -435,8 +360,9 @@ def target_skeletons(
             if (src["branch"][0], tuple(src["branch"][1])) != want_branch or draw.days is None:
                 continue
             rate = src["rows"] / max(src["skeletons"], 1)
+            goal = need + TARGET_MARGIN * rate
             for entry in BOOK_WORD_LOOK3:
-                if got_rows >= need:
+                if got_rows >= goal:
                     break
                 plan = sks.S(
                     "train", TARGET_SLOT[0], *(t for t, _m in sks.book_word_turns(*entry))
@@ -829,6 +755,12 @@ def skeletons_cmd(round_: int, jobs: int, targeted: bool = False) -> int:
             base=old + prev + refill,
             rejects=rejects,
         )
+        if targeted:  # 여유 뼈대까지 센 보강 줄 합도 상한 안(§2.3)
+            credit = Counter()
+            for s in prev + fix:
+                if "fix" in s:
+                    credit[s["fix"]] += s.get("fix_rows", 0)
+            check_cap({k: math.ceil(v) for k, v in credit.items()})
         new = refill + fix
         built = {
             s["id"]: s
@@ -841,7 +773,7 @@ def skeletons_cmd(round_: int, jobs: int, targeted: bool = False) -> int:
     ]
     leaked = [s["id"] for s in out if touches(s)]
     out = prev + [s for s in out if s["id"] not in leaked]
-    write_skeletons(out)
+    write_skeletons(out, R6_SKELETONS)
     BOOST_FILE.write_text(
         json.dumps(targets, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
     )
@@ -861,7 +793,7 @@ def skeletons_cmd(round_: int, jobs: int, targeted: bool = False) -> int:
             if "fix" in s:
                 made[s["fix"]] += s["fix_rows"]
         for k, n in want.items():
-            print(f"  {k}: 보강 줄 {made[k]:g}/{targets[k]}(이번 몫 {n})")
+            print(f"  {k}: 보강 줄 {made[k]:g}/{targets.get(k, n)}(이번 몫 {n})")
     print(f"정답 계산에서 버린 수 {len(errors)} · 시험 달 닿아 버린 수 {len(leaked)}")
     print(f"뽑다 버린 수 {sum(rejects.values())}:", dict(rejects.most_common(12)))
     return 0

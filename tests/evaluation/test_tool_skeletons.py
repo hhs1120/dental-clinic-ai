@@ -321,6 +321,9 @@ def test_balance_only_sentences_avoid_dev_test():
 # 손으로 만든 source에서 기존·균형 뼈대(n 40, seed 3)의 지문 — 추가 단계(extra)를 더해도 그대로여야 앞 뼈대의 말투
 # 캐시가 맞는다. 기존·균형 단계를 일부러 바꿀 때만 고친다
 BASE_PRINT = "f68fcea2182a14ba"
+# 같은 source의 추가 단계(extra, seed 3) 지문 — 5차 보강 단계 생성기(BOOK_WORD_LOOK 등)를 고쳐도 그대로여야 한다(6차 표적
+# 보강이 5차 결과를 바꾸지 않음, 4B RL 설계 §2.3). 5차 추가 단계를 일부러 바꿀 때만 고친다
+EXTRA_PRINT = "f1a96892e60252ba"
 
 
 def _print(sks: list[dict]) -> str:
@@ -349,6 +352,7 @@ def test_extra_appends_without_touching_base(rich, stacked):
     plan은 앞 뼈대·서로와 겹치지 않는다"""
     base, more = stacked
     assert _print(base) == BASE_PRINT
+    assert _print(more) == EXTRA_PRINT
     assert more and more == sk.extra(rich, CLINIC, base, seed=3)
     assert more != sk.extra(rich, CLINIC, base, seed=4)
     ids = [x["id"] for x in base + more]

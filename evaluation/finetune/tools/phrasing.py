@@ -59,6 +59,7 @@ from evaluation.assistant_scenarios import _people, _registry, _run, gold_conn
 from evaluation.finetune.tools import skeletons as sks
 from evaluation.finetune.tools import workers
 from evaluation.finetune.tools.capture import capture, script_for
+from evaluation.finetune.tools.kinds import ask_intent
 from generator import llm_jobs
 from generator.llm_jobs import MAX_ATTEMPTS, REPORT_KEYS, Cache, _hash, _results, user_message
 from generator.paths import ROOT, output_paths
@@ -309,7 +310,12 @@ def intent_problems(seed: str, tools: list[str], user: str) -> list[str]:
     """바꿔 쓴 user가 씨앗의 의도를 지키는지 — 갈래는 검사 때 씨앗과 그 턴 도구 이름(정답 그대로)에서 읽는다(작업
     payload·checks를 바꾸지 않아 캐시 열쇠가 그대로). 조회만(free_slots, 초안 없음, 씨앗에 예약 요청 말 없음 —
     휴진일 예약 요청은 씨앗이 이미 요청이라 빠진다): 예약 요청 말이 있으면 실패. 쓰기 거절(도구 없음, 씨앗이 쓰기를
-    시킴): 씨앗 갈래의 말이 하나도 없으면 실패"""
+    시킴): 씨앗 갈래의 말이 하나도 없으면 실패. 6차 표적 보강 씨앗(skeletons.BOOK_WORD_SEEDS3 — 첫 턴 예약 낱말 놓친 환자
+    조회, 4B RL 설계 §2.3): 말투의 의도(kinds.ask_intent — book_nodate)가 씨앗과 다르면 실패(날짜·쓰기 말이 끼면 층이
+    바뀐다). 이 씨앗에만 걸어 5차 말투·줄은 그대로"""
+    if seed in sks.BOOK_WORD_SEEDS3:
+        want, got = ask_intent(seed, []), ask_intent(user, [])
+        return [f"의도 바뀜({want} → {got})"] if got != want else []
     if "free_slots" in tools and DRAFT not in tools and not asks_booking(seed):
         return ["조회만 턴에 예약 요청 말"] if asks_booking(user) else []
     if not tools and (kinds := refused_acts(seed)):

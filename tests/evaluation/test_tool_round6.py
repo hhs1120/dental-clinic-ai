@@ -838,12 +838,12 @@ def _book_plan(entry):
 
 
 def test_target_seeds_make_the_short_stratum():
-    """표적 보강 문장 — chip마다 9개, 5차 표와 겹치지 않고 서로 다르며, 의도가 book_nodate(예약 낱말·날짜 말 없음)이고
+    """표적 보강 문장 — chip마다 12개, 5차 표와 겹치지 않고 서로 다르며, 의도가 book_nodate(예약 낱말·날짜 말 없음)이고
     턴 종류가 5차 출처와 같은 missed_patients(chip) #overlap"""
     rows = r6.BOOK_WORD_LOOK3
     chips = Counter(a["chip"] for _t, a, _x, _w in rows)
     assert chips == dict.fromkeys(
-        ("noshow", "open_plan", "other_clinic", "recall", "scaling_unused"), 9
+        ("noshow", "open_plan", "other_clinic", "recall", "scaling_unused"), 12
     )
     texts = [x for _t, _a, x, _w in rows]
     assert len(set(texts)) == len(texts)
@@ -891,11 +891,12 @@ def test_target_skeletons_fill_stratum_without_dup_plans(rich, five):  # noqa: F
         months=MONTHS,
         rejects=rejects,
     )
-    assert len(got) == 3, rejects  # 뼈대 하나가 2줄 → 6줄에 셋
+    # 뼈대 하나가 2줄 → 6줄에 셋 + 여유 TARGET_MARGIN개
+    assert len(got) == 3 + r6.TARGET_MARGIN, rejects
     assert rejects["보강 모자람(줄)"] == 4  # 딴 층은 표에 없는 갈래
-    assert [s["id"] for s in got] == ["r6-002", "r6-003", "r6-004"]
+    assert [s["id"] for s in got] == [f"r6-{i:03d}" for i in range(2, 2 + len(got))]
     keys = [sks.plan_key(s["plan"]) for s in got]
-    assert len(set(keys)) == 3 and not set(keys) & {sks.plan_key(s["plan"]) for s in base}
+    assert len(set(keys)) == len(got) and not set(keys) & {sks.plan_key(s["plan"]) for s in base}
     for s in got:
         assert s["fix"] == "층" and s["fix_rows"] == 2 and s["slot"] == "book_word_look"
         assert r6.branch(s) == ("lookup", (sks.FIX12,))
@@ -927,3 +928,89 @@ def test_target_round_needs_flag(monkeypatch):
     assert r6.main(["skeletons", "--round", "3"]) == 2
     assert r6.main(["skeletons", "--round", "2", "--targeted"]) == 2
     assert r6.main(["skeletons", "--targeted"]) == 2
+
+
+def test_target_skips_same_branch_other_turn_kind(rich):  # noqa: F811
+    """같은 갈래(fix13h 조회)라도 턴 종류가 표 문장과 다른 층은 만들지 않고 모자람으로 센다"""
+    rejects = Counter()
+    tk = "missed_patients(chip=balance) #overlap"  # 표에 없는 chip
+    sources = {
+        "층": [{"branch": ("lookup", (sks.FIX12,)), "turn_kind": tk, "rows": 2, "skeletons": 1}]
+    }
+    got = r6.target_skeletons(
+        {"층": 4}, rich, CLINIC, r6.stage_avoid(_taken(), set()), 7,
+        sources=sources, months=MONTHS, texts=[], rejects=rejects,
+    )  # fmt: skip
+    assert got == [] and rejects["보강 모자람(줄)"] == 4
+
+
+def test_intent_check_only_for_target_seeds():
+    """표적 씨앗은 말투의 의도가 씨앗(book_nodate)과 다르면 실패 — 날짜·쓰기 말이 끼면. 5차 씨앗은 그대로(검사 안 함)"""
+    seed = r6.BOOK_WORD_LOOK3[0][2]
+    tools = ["missed_patients"]
+    assert ex.phrasing.intent_problems(seed, tools, "예약 잡아 드렸는데 안 오신 분 명단 줘") == []
+    assert ex.phrasing.intent_problems(seed, tools, "내일 예약 잡아 드린 분 중 안 오신 분 줘")
+    assert ex.phrasing.intent_problems(seed, tools, "안 오신 분 예약 잡아 둔 거 취소해 줘")
+    assert ex.phrasing.intent_problems(seed, tools, "안 오신 분들 명단 줘")  # 예약 낱말 잃음
+    old = next(e for e in sks.BOOK_WORD_LOOK if e[1] == {"chip": "noshow"})[2]
+    assert ex.phrasing.intent_problems(old, tools, "내일 예약 잡아 놓고 안 온 분") == []
+
+
+def test_skeletons_cmd_targeted_appends_only_short_strata(tmp_path, rich, five, monkeypatch):  # noqa: F811
+    """3회차 표적 — 앞 회차 뼈대는 파일 그대로(바이트), 다 찬 층은 건드리지 않고 모자란 층만 덧붙인다(out = prev + new)"""
+    r6dir = tmp_path / "r6"
+    r6dir.mkdir()
+    prev = [
+        {
+            "id": "r6-001",
+            "type": "lookup",
+            "tags": [],
+            "plan": [],
+            "fix": "찬 층",
+            "fix_rows": 2.0,
+        },
+    ]
+    r6.write_skeletons(prev, r6dir / "skeletons_r6.json")
+    before = (r6dir / "skeletons_r6.json").read_text(encoding="utf-8")
+    old = tmp_path / "skeletons.json"
+    old.write_text(json.dumps(five, ensure_ascii=False), encoding="utf-8")
+    rows = tmp_path / "grpo_train.jsonl"
+    rows.write_text("", encoding="utf-8")
+
+    class Keep:  # 고정 연결을 닫지 않는다
+        def __getattr__(self, name):
+            return getattr(rich, name)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(r6, "R6", r6dir)
+    monkeypatch.setattr(r6, "R6_SKELETONS", r6dir / "skeletons_r6.json")
+    monkeypatch.setattr(r6, "BOOST_FILE", r6dir / "boost.json")
+    monkeypatch.setattr(r6, "GRPO_TRAIN", rows)
+    monkeypatch.setattr(r6.sks, "OUT", old)
+    monkeypatch.setattr(r6, "holdout_missing", lambda: None)
+    monkeypatch.setattr(r6, "output_paths", lambda: {"source": None, "app": None})
+    monkeypatch.setattr(r6, "load_clinic", lambda: CLINIC)
+    monkeypatch.setattr(r6.sks, "gold_conn", lambda *_a: Keep())
+    monkeypatch.setattr(r6.sks, "taken_keys", _taken)
+    monkeypatch.setattr(r6.sks, "dev_test_texts", list)
+    monkeypatch.setattr(r6.audit, "proc_words", lambda _c: ())
+    monkeypatch.setattr(r6.audit, "dev_inputs", dict)
+    monkeypatch.setattr(r6.audit, "dev2_inputs", dict)
+    monkeypatch.setattr(r6, "zero_kinds", lambda _p: set())
+    monkeypatch.setattr(r6, "fix_targets", lambda *_a: {"층": 4, "찬 층": 2})
+    monkeypatch.setattr(r6, "holdout_patients", set)
+    monkeypatch.setattr(r6, "_seed", lambda: 7)
+    monkeypatch.setattr(r6, "fix_sources", lambda _r, strata, _p: {
+        k: v for k, v in _target_sources().items() if k in strata
+    })  # fmt: skip
+    assert r6.skeletons_cmd(r6.TARGET_ROUND, 1, targeted=True) == 0
+    text = (r6dir / "skeletons_r6.json").read_text(encoding="utf-8")
+    out = json.loads(text)
+    assert out[: len(prev)] == prev
+    assert text.startswith(before[: before.rindex("}")])  # 앞 뼈대 글자 그대로
+    new = out[len(prev) :]
+    assert len(new) == 2 + r6.TARGET_MARGIN and {s["fix"] for s in new} == {"층"}
+    assert [s["id"] for s in new] == [f"r6-{i:03d}" for i in range(2, 2 + len(new))]
+    assert all(s["split"] == "train" and s["turns"] for s in new)
