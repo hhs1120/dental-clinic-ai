@@ -185,6 +185,8 @@ def test_build_passes_keep_first_amounts_prefer_turns_and_skip_done_topics(monke
     target = av.EXT_SHAPE_COUNTS["dev3"]
     caps = {s: 0 for s in ("R1", "R2", "B1", "B3", "F3", "B5b")}
     caps |= {"L3m": 4, "L1": 14, "L2": 18, "D1": 9, "D2": 10, "F1": 8, "F2": 6, "F5": 5}
+    # 두 턴 모양 모두 상한 — 모자람(52)이 두 턴 여유(23)를 넘어 세 턴 모양으로 넘친다
+    caps |= {"L3s": 7, "B5a": 8, "F4": 8}
     topical = {"L1", "L2", "D1", "D2"}
     calls = []
 
@@ -231,9 +233,10 @@ def test_build_passes_keep_first_amounts_prefer_turns_and_skip_done_topics(monke
         assert got[s] >= min(k, caps.get(s, 10**6))  # 첫 차례 몫은 그대로
     assert got["L3m"] == 4 and all(got[s] == 0 for s in ("R1", "R2", "B1", "B3", "F3", "B5b"))
     three = [s for s in target if s3.SHAPE_TURNS3[s] == 3]
-    two = [s for s in target if s3.SHAPE_TURNS3[s] == 2 and s in caps]
-    if any(got[s] > target[s] for s in three):
-        assert all(got[s] == caps[s] for s in two)
+    two = [s for s in target if s3.SHAPE_TURNS3[s] == 2]
+    assert all(s in caps for s in two)
+    assert any(got[s] > target[s] for s in three)  # 세 턴 모양이 더 받은 것은
+    assert all(got[s] == caps[s] for s in two)  # 두 턴 모양이 다 막힌 뒤
     topics = [m["topic"] for v in made.values() for _, ms in v for m in ms if "topic" in m]
     assert len(topics) == len(set(topics)) == sum(got[s] for s in topical)
 
