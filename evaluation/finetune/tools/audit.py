@@ -1123,15 +1123,15 @@ def check_draft_target(
     return bad
 
 
+def reserved_hits(row: dict, reserved: set[str]) -> list[str]:
+    """SFT 줄의 앞 대화(직원 말·답 글·카드)와 목표 인자에 보이는 reserved 환자 차트번호(정렬) — check_reserved가 보는 것"""
+    head = _user(row).split("오늘: ")[0]
+    args = json.dumps([f["arguments"] for f in _calls(row["messages"][-1])], ensure_ascii=False)
+    return sorted(c for c in set(CHART_RE.findall(head + args)) if c in reserved)
+
+
 def check_reserved(rows: list[dict], reserved: set[str]) -> list[str]:
-    bad = []
-    for r in rows:
-        head = _user(r).split("오늘: ")[0]  # 앞 대화(직원 말·답 글·카드)
-        args = json.dumps([f["arguments"] for f in _calls(r["messages"][-1])], ensure_ascii=False)
-        hit = sorted(c for c in set(CHART_RE.findall(head + args)) if c in reserved)
-        if hit:
-            bad.append(f"{r['id']} {hit}")
-    return bad
+    return [f"{r['id']} {hit}" for r in rows if (hit := reserved_hits(r, reserved))]
 
 
 def dev_inputs() -> dict[str, str]:

@@ -295,6 +295,15 @@ def checked(root: Path, set_name: str, private: Path = r6.R6) -> set[str]:
     return {e["key"] for e in _log(root, private) if e["set"] == set_name}
 
 
+def latest_flagged(root: Path, set_name: str, private: Path = r6.R6) -> set[str]:
+    """가장 최근 판정(그 열쇠의 마지막 회차)이 걸림인 열쇠 — 다시 채운 뒤 아직 새 판정을 받지 않은 변형을 가린다"""
+    last: dict[str, dict] = {}
+    for e in _log(root, private):
+        if e["set"] == set_name and e["round"] >= last.get(e["key"], {}).get("round", 0):
+            last[e["key"]] = e
+    return {k for k, e in last.items() if e["verdict"] == "flag"}
+
+
 def to_refill(root: Path, set_name: str, private: Path = r6.R6) -> set[str]:
     """다시 채울 변형 — 가장 최근 회차에 처음 걸린 것(blind 세트는 다시 채우지 않는다)"""
     log = [e for e in _log(root, private) if e["set"] == set_name]

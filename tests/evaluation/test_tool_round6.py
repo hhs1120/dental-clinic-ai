@@ -634,6 +634,45 @@ def test_refill_writes_overlay_and_reflag_drops_only_that_variant(tmp_path):
     assert cc.dropped(root, r6.SFT6_SET, priv) == {"r6-001-1"}
 
 
+def test_refilled_variant_unchecked_until_new_verdict(tmp_path):
+    """다시 채운 변형은 새 말이 판정을 받기 전까지 검사 안 본 것 — build가 멈춘다(§2.4)"""
+    from evaluation.finetune.tools import ctx_check as cc
+    from tests.evaluation.test_tool_ctx_check import row
+
+    priv, root = tmp_path / "priv", tmp_path / "llm"
+    rows = [row(f"r6-001-{v}", 1, 0, [f"말 {v}"]) for v in (1, 2)]
+    train = [{"id": f"r6-001-{v}:1"} for v in (1, 2)]
+
+    def judge(flag):
+        cc.export(r6.SFT6_SET, rows, root, seed=1, private=priv)
+        res = cc.results_dir(root)
+        res.mkdir(parents=True, exist_ok=True)
+        lines = [
+            {"id": d, "verdict": "flag" if d == flag else "pass", "reason": "①"}
+            for d in ("r6-001-1", "r6-001-2")
+        ]
+        (res / f"ctx-{r6.SFT6_SET}-000.claude-code.jsonl").write_text(
+            "".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8"
+        )
+        cc.import_verdicts(r6.SFT6_SET, root, priv)
+
+    judge("r6-001-1")
+    old = [{"turns": [{"user": f"옛 {v}", "reply": "r"}]} for v in (1, 2)]
+    base = {"r6-001": {"key": "k1", "output": {"variants": old}}}
+    fresh = {"r6-001": {"output": {"variants": [{"turns": [{"user": "새 말"}]}] * 2}}}
+    check = tmp_path / "check_cache.jsonl"
+    r6.apply_refill(cc.to_refill(root, r6.SFT6_SET, priv), base, fresh, check)
+    again = r6.refilled(base, cc.overlay(base, check))
+    seen = cc.checked(root, r6.SFT6_SET, priv)
+
+    def stale():
+        return again & cc.latest_flagged(root, r6.SFT6_SET, priv)
+
+    assert r6.unchecked(train, seen, stale()) == ["r6-001-1"]  # 옛 걸림 판정뿐 — 새 말은 안 봄
+    judge(None)  # 다시 채운 말을 검사 — 통과
+    assert r6.unchecked(train, cc.checked(root, r6.SFT6_SET, priv), stale()) == []
+
+
 def test_fix_skeletons_stay_in_train(conn):
     from tests.evaluation import test_tool_examples as tex
 

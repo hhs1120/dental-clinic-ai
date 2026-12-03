@@ -550,15 +550,10 @@ def assemble(
     holdout 환자(dev3·시험지)가 앞 대화·목표 인자에 보이는 줄은 어느 쪽이든 뺀다(audit.check_reserved와 같은 읽기, §2.5).
     {files: {파일 이름: 줄 목록(글)}, ctx(문맥 검사 입력 — 상한 전 train + valid GRPO 줄 글), capped, restored,
     need(되살린 뒤에도 모자란 칸)}"""
-    leak = {
-        bad.split(" ")[0]
-        for lines in (five["sft_train.jsonl"], five["sft_valid.jsonl"])
-        for bad in audit.check_reserved([json.loads(x) for x in lines], set(holdout))
-    } | {
-        bad.split(" ")[0]
-        for k in ("train", "valid")
-        for bad in audit.check_reserved(new["sft"][k], set(holdout))
-    }
+    holdout = set(holdout)
+    sft_rows = [json.loads(x) for n in ("sft_train.jsonl", "sft_valid.jsonl") for x in five[n]]
+    sft_rows += new["sft"]["train"] + new["sft"]["valid"]
+    leak = {r["id"] for r in sft_rows if audit.reserved_hits(r, holdout)}
     if leak:
         five = {
             n: [x for x in lines if json.loads(x)["id"] not in leak] for n, lines in five.items()
@@ -698,12 +693,14 @@ def r6_valid(
     )
 
 
-def unchecked(rows: list[dict], seen: set[str]) -> list[str]:
-    """판정 기록이 있는 세트에서 판정이 없는 변형 열쇠(id 차례) — 문맥 검사를 거치지 않은 대화가 학습에 들지 않게(§2.4).
-    판정이 하나도 없으면(첫 빌드) 빈 목록"""
+def unchecked(rows: list[dict], seen: set[str], stale=frozenset()) -> list[str]:
+    """판정 기록이 있는 세트에서 새 말이 판정을 받지 않은 변형 열쇠(id 차례) — 판정이 없는 변형과, 다시 채웠는데 가장
+    최근 판정이 아직 다시 채우기 전의 걸림인 변형(stale)(§2.4 — 다시 채운 말도 같은 검사를 다시). 판정이 하나도
+    없으면(첫 빌드) 빈 목록"""
     if not seen:
         return []
-    return sorted({g["id"].rsplit(":", 1)[0] for g in rows} - seen)
+    keys = {g["id"].rsplit(":", 1)[0] for g in rows}
+    return sorted((keys - seen) | (keys & set(stale)))
 
 
 def apply_refill(
@@ -911,7 +908,8 @@ def build_cmd(jobs: int) -> int:
         print("되살린 뒤에도 모자란 하한 칸:", dict(sorted(got["need"].items())[:12]))
         fail = 1
     train = [json.loads(x) for x in got["files"]["grpo_train.jsonl"]]
-    if miss := unchecked(train, cc.checked(LLM_ROOT, SFT6_SET)):
+    stale = (r6_again | again) & cc.latest_flagged(LLM_ROOT, SFT6_SET)
+    if miss := unchecked(train, cc.checked(LLM_ROOT, SFT6_SET), stale):
         print(f"문맥 검사 판정이 없는 train 변형 {len(miss)}: {miss[:5]} — ctx_check export 다시")
         fail = 1
     checks, _counts, _n = audit.run_checks(R6, [sks.OUT, R6_SKELETONS], boost_strata(), dev)
