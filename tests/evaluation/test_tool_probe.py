@@ -536,6 +536,8 @@ def test_probe_side_jobs_use_probe_variants_and_users_only(made):
     fam, uns = pr.side_input(sk, x, "familiar"), pr.side_input(sk, x, "unseen")
     assert fam["payload"]["variants"] == uns["payload"]["variants"] == pr.PROBE_VARIANTS
     assert "users_only" not in fam["checks"] and uns["checks"]["users_only"] is True
+    assert fam["checks"]["min_variants"] == 1  # 익숙한 쪽도 통과 변형 하나면 된다(§6.2)
+    assert "min_variants" not in uns["checks"]  # 처음 보는 쪽은 users_only로 이미 1
     assert fam["payload"]["turns"] == payload["turns"]
 
 
@@ -731,3 +733,28 @@ def test_flagged_side_drops_pair(tmp_path):
     assert [p[0]["meta"]["pair"] for p in kept] == ["pb-002", "pb-003"]
     assert missing == ["pb-003"]  # 판정이 없는 짝
     assert cc.to_refill(root, pr.PROBE_SET, private) == set()  # 다시 채우지 않는다
+
+
+def _sk_family(n, fam):
+    return {"id": f"pb-{n:04d}", "family": fam}
+
+
+def test_size_is_decided_by_skeleton_counts_not_built_rows():
+    """크기 규칙은 말투 작업 전 뼈대 채움 수로만(§6.2) — 빌드한 줄의 갈래가 달라도 크기·몫이 그대로, 자르기만 줄 갈래로"""
+    full = pr.quotas(pr.PROBE_TARGET)
+    skels, n = [], 0
+    for f, q in full.items():
+        for _ in range(q):
+            n += 1
+            skels.append(_sk_family(n, f))
+    assert pr.skeleton_fill(skels) == full
+    size, q = pr.size_plan(skels)
+    assert (size, q) == (pr.PROBE_TARGET, full)
+    # 빌드 뒤 줄은 모두 F1로 읽혔다고 해도 크기는 뼈대 수로 정해진 그대로 — 자르기는 줄의 갈래로 몫만큼
+    pairs = [_pair(i, "F1", "a") for i in range(1, 401)]
+    got_size, got_q, final = pr.finish(skels, pairs, seed=5)
+    assert (got_size, got_q) == (size, q)
+    assert len(final) == full["F1"] and {p[0]["meta"]["family"] for p in final} == {"F1"}
+    # 뼈대가 F7 몫을 못 채우면 1,200 규칙 — 줄이 아무리 많아도
+    short = [s for s in skels if s["family"] != "F7"]
+    assert pr.size_plan(short)[0] == pr.size_rule(pr.skeleton_fill(short)) < pr.PROBE_TARGET

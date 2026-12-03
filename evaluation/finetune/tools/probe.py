@@ -29,8 +29,8 @@ round6._early_slots)를 시험 단계 난수(PROBE_STAGE)로 돌려 뽑는다.
 - 블라인드 검사(§2.4·§6.2): build가 남긴 후보 짝(PROBE_PAIRS)을 check-export가 ctx_check.export(PROBE_SET, blind)로 낸다 —
   6차 SFT·C′를 검사한 에이전트와 다른 에이전트가 두 쪽을 섞어 쪽 표시 없이 읽고, 결과는 ctx_check import probe. 한쪽이라도
   걸리면 짝째 빼고 다시 채우지 않는다(1.3배 여유로 채운다)
-- 크기·자르기: 남은 짝의 실제 갈래 수(뼈대 어림 아님)로 size_rule·plan_quotas, 갈래 몫 차례로 trim(갈래 안 표본 층 돌기,
-  PROBE_TRIM_STAGE) → PROBE. build는 시험지·6차 SFT(sft_train.jsonl)의 sha256을 PROBE_RECORD_NAME에 남기고, seal은 그 기록과
+- 크기·자르기: 크기 규칙·갈래 몫은 말투 작업 전 뼈대 채움 수로만(size_plan — §6.2), 자르기는 검사를 지나 남은 짝의
+  빌드한 줄 갈래로 갈래 몫 차례(trim — 갈래 안 표본 층 돌기, PROBE_TRIM_STAGE) → PROBE. build는 시험지·6차 SFT(sft_train.jsonl)의 sha256을 PROBE_RECORD_NAME에 남기고, seal은 그 기록과
   지금 파일이 같을 때만 PROBE_SEAL_NAME을 쓴다(6차 SFT 글 확정 뒤에만 — 낯섦 비교 글이 바뀌면 다시 build)
 - 조작 확인(manip_check, §6.3): 낯섦 = 직원 말에서 must 값을 뺀 낱말 두 개 묶음 중 비교 글에 없는 비율. 처음 보는 쪽 −
   익숙한 쪽 중앙값이 6차 SFT 기준 MANIP_SFT_MIN·묶음(C·C′) 기준 MANIP_POOL_MIN 이상이어야 ok
@@ -353,11 +353,15 @@ def probe_avoid(hold: set[str]) -> set[str]:
 
 
 def side_input(sk: dict, x: dict, side: str) -> dict:
-    """phrasing.job_inputs의 입력 하나 → 시험지 쪽 작업 입력 — 변형 PROBE_VARIANTS, 처음 보는 쪽은 직원 말만(users_only)"""
+    """phrasing.job_inputs의 입력 하나 → 시험지 쪽 작업 입력 — 변형 PROBE_VARIANTS, 처음 보는 쪽은 직원 말만(users_only
+    — 최소 통과 변형 1), 익숙한 쪽은 min_variants 1(§6.2 — 두 쪽 모두 통과 변형의 첫째를 쓴다)"""
     facts = [
         {"result_brief": t["result_brief"], "cards": t["cards"]} for t in x["checks"]["turns"]
     ]
-    payload, checks = phrasing.job_input(sk, facts, PROBE_VARIANTS, users_only=side == "unseen")
+    if side == "unseen":
+        payload, checks = phrasing.job_input(sk, facts, PROBE_VARIANTS, users_only=True)
+    else:
+        payload, checks = phrasing.job_input(sk, facts, PROBE_VARIANTS, min_variants=1)
     return {"item": x["item"], "payload": payload, "checks": checks}
 
 
@@ -626,6 +630,27 @@ def plan_quotas(fill: dict[str, int]) -> dict[str, int]:
     return {f: q + give.get(f, 0) for f, q in out.items()}
 
 
+def skeleton_fill(skeletons: list[dict]) -> dict[str, int]:
+    """뽑은 뼈대의 갈래별 채움 수(뼈대의 고른 줄 갈래 — lines() 어림, 말투 작업 전)"""
+    fill = Counter(s["family"] for s in skeletons)
+    return {f: fill[f] for f in FAMILY_QUOTA_1200}
+
+
+def size_plan(skeletons: list[dict]) -> tuple[int, dict[str, int]]:
+    """크기 규칙(§6.2·§6.4) — 말투 작업 전 뼈대 채움 수로만 정한 (문항 수, 갈래별 몫). 빌드한 줄은 보지 않는다"""
+    fill = skeleton_fill(skeletons)
+    return size_rule(fill), plan_quotas(fill)
+
+
+def finish(
+    skeletons: list[dict], kept: list[list[dict]], seed
+) -> tuple[int, dict[str, int], list[list[dict]]]:
+    """(크기, 몫, 자른 짝) — 크기·몫은 뼈대 채움 수(size_plan), 자르기는 검사를 지나 남은 짝의 빌드한 줄 갈래로(trim).
+    줄 갈래가 몫에 못 미치면 그 갈래는 있는 만큼"""
+    size, q = size_plan(skeletons)
+    return size, q, trim(kept, q, seed)
+
+
 def trim(pairs: list[list[dict]], quotas: dict[str, int], seed) -> list[list[dict]]:
     """갈래 몫(FAMILY_QUOTA_1200 차례)만큼 남긴다 — 갈래 안에서는 표본 층(meta kind)을 돌아가며 하나씩(층 차례와 층 안
     차례는 PROBE_TRIM_STAGE 난수), 다 쓴 층은 건너뛴다. 몫 없는 갈래는 0. 결과는 짝 id 차례"""
@@ -885,15 +910,14 @@ def build_cmd(jobs: int) -> int:
     if waiting:
         print(f"블라인드 판정 없는 짝 {len(waiting)}: {waiting[:5]} — probe check-export 다시")
         return 1
+    size, q, final = finish(list(by_id.values()), kept, seed)
     fill = Counter(p[0]["meta"]["family"] for p in kept)
-    size, q = size_rule(fill), plan_quotas(fill)
-    final = trim(kept, q, seed)
     _write_pairs(PROBE, final)
     write_record(R6)
     print(f"블라인드 검사 뒤 짝 {len(kept)} → 크기 규칙 {size}문항 → {PROBE}({len(final) * 2}줄)")
     for f in FAMILY_QUOTA_1200:
         print(
-            f"  {f}: 채움 {fill[f]} · 몫 {q[f]}{'  ← 1,200 몫 미달' if fill[f] < quotas(PROBE_FLOOR)[f] else ''}"
+            f"  {f}: 남은 줄 {fill[f]} · 몫 {q[f]}{'  ← 몫 미달(있는 만큼)' if fill[f] < q[f] else ''}"
         )
     if (R6 / "sft_train.jsonl").exists() and pool6_rows().exists():
         print(

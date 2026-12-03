@@ -192,11 +192,16 @@ def turn_facts(
 
 
 def job_input(
-    sk: dict, facts: list[dict], variants: int = VARIANTS, users_only: bool = False
+    sk: dict,
+    facts: list[dict],
+    variants: int = VARIANTS,
+    users_only: bool = False,
+    min_variants: int | None = None,
 ) -> tuple[dict, dict]:
     """(모델 입력, 검사 기준). 검사 기준은 작업 줄에 남아 check·import가 같은 기준을 본다. users_only면 직원 말만
     쓰는 작업(검사 기준에 users_only가 붙어 export가 USERS_SCHEMA를, 검사가 직원 말만 본다 — 4B RL 설계 §6.2).
-    False면 기존 작업과 바이트 같다(캐시 열쇠 불변)"""
+    min_variants를 주면 검사 기준에 붙어 그 수만큼 통과하면 작업 성공(시험지 익숙한 쪽 1 — §6.2 "통과 변형의 첫째").
+    둘 다 기본값이면 기존 작업과 바이트 같다(캐시 열쇠 불변)"""
     today = date.fromisoformat(sk["today"])
     payload = {
         "type": sk["type"],
@@ -222,6 +227,8 @@ def job_input(
     }
     if users_only:
         checks["users_only"] = True
+    if min_variants is not None:
+        checks["min_variants"] = min_variants
     return payload, checks
 
 
@@ -334,11 +341,15 @@ def _shape_ok(output) -> bool:
 
 
 def problems(job: dict, output, texts=(), extra=None) -> list[str]:
-    """작업 검사 — 빈 목록이면 통과(통과 변형 MIN_VARIANTS개 이상). 실패면 버린 변형마다 문제"""
+    """작업 검사 — 빈 목록이면 통과(통과 변형 MIN_VARIANTS개 이상 — 검사 기준의 min_variants·users_only가 있으면 그
+    수). 실패면 버린 변형마다 문제"""
     if not _shape_ok(output):
         return ["출력이 {variants: [...]} 아님"]
     kept, errors = _judge(job, output, texts, extra)
-    least = USERS_ONLY_MIN_VARIANTS if job["checks"].get("users_only") else MIN_VARIANTS
+    least = job["checks"].get(
+        "min_variants",
+        USERS_ONLY_MIN_VARIANTS if job["checks"].get("users_only") else MIN_VARIANTS,
+    )
     if len(kept) >= least:
         return []
     return [f"통과 변형 {len(kept)}개 — {least}개 미만", *errors]

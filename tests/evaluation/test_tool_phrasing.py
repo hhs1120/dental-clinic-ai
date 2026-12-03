@@ -387,3 +387,24 @@ def test_users_only_export_uses_users_schema_and_default_keeps_schema(tmp_path):
     jobs = {j["item"]: j for j in ph.read_jsonl(tmp_path / "jobs" / "phrasing.jsonl")}
     assert jobs["u0"]["schema"] == ph.SCHEMA
     assert jobs["u1"]["schema"] == ph.USERS_SCHEMA
+
+
+# ── 최소 통과 변형(min_variants — 시험지 익숙한 쪽, 4B RL 설계 §6.2) ─────────
+
+
+def test_min_variants_default_job_is_byte_identical():
+    payload, checks = ph.job_input(SK, FACTS, min_variants=None)
+    assert (payload, checks) == ph.job_input(SK, FACTS)
+    assert "min_variants" not in checks
+
+
+def test_familiar_probe_job_accepts_one_of_two_passing():
+    job = _job(variants=2, min_variants=1)
+    assert job["checks"]["min_variants"] == 1 and "users_only" not in job["checks"]
+    bad = {"turns": [{"user": "x", "reply": "y"}, {"user": "x", "reply": "y"}]}
+    one_ok = {"variants": [_variant(1), bad]}
+    assert ph.problems(job, one_ok) == []
+    assert ph.passing(job, one_ok) == [_variant(1)]
+    assert ph.problems(job, {"variants": [bad]})[0].startswith("통과 변형 0개")
+    # 같은 출력이 기본 작업(MIN_VARIANTS)에서는 실패
+    assert ph.problems(_job(variants=2), one_ok)
