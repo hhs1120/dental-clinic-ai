@@ -329,6 +329,70 @@ def test_grpo_notebook_source_of_matches_local():
     assert ns["source_of"]("gq-001-1:1", pool) == "C′"
 
 
+def _nb_funcs(cell_id, names, ns):
+    """노트북 셀(cell_id)의 함수 정의 중 names만 ns에서 실행한다"""
+    import ast
+
+    nb = json.loads((gp.HERE / "colab_grpo.ipynb").read_text(encoding="utf-8"))
+    src = "".join(next(c for c in nb["cells"] if c.get("id") == cell_id)["source"])
+    found = [n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name in names]
+    assert {n.name for n in found} == set(names)
+    for n in found:
+        exec(ast.get_source_segment(src, n), ns)
+    return src
+
+
+def test_grpo_notebook_text_files_feed_rl_judge(tmp_path):
+    """노트북이 쓰는 글 파일(탐욕 글·㉳ 표본)·kl 목록이 로컬 rl_judge가 읽는 꼴과 같다 — grade·_shaky·veto(4B RL 설계 §7·§8)"""
+    import types
+    from pathlib import Path
+
+    from evaluation.finetune.tools import rl_judge
+
+    bad = "모르겠습니다"
+    ns = {"json": json, "Path": Path, "NUM_GEN": gp.K}
+    _nb_funcs("colab-grpo-04", ("read_jsonl", "_check_ids", "write_texts", "write_samples"), ns)
+    ns["model"] = types.SimpleNamespace(eval=lambda: None)
+    ns["greedy_text"] = lambda r: GOOD if int(r["id"][3:6]) % 2 else bad
+    ns["sample_texts"] = lambda r, n, seed: (
+        [GOOD] * (int(r["id"][3:6]) % (n + 1)) + [bad] * (n - int(r["id"][3:6]) % (n + 1))
+    )
+    rows = [_row(i) for i in range(10)]
+    ns["write_texts"](rows[:4], tmp_path / "probe.jsonl")
+    ns["write_texts"](rows, tmp_path / "probe.jsonl")  # 이어 돎
+    ns["write_samples"](
+        rows,
+        tmp_path / "samples.jsonl",
+        tmp_path / "probe.jsonl",
+        [r["id"] for r in rows[:9]],
+        lambda i: 0,
+    )
+    by_id = {r["id"]: r for r in rows}
+    g = rl_judge.grade(by_id, tmp_path / "samples.jsonl")
+    assert [g[r["id"]]["ok"] for r in rows] == [i % 2 for i in range(10)]
+    assert [g[r["id"]]["m"] for r in rows] == [i % (gp.K + 1) for i in range(9)] + [None]
+    assert rl_judge.grade(by_id, tmp_path / "probe.jsonl")[rows[0]["id"]]["m"] is None
+
+    # ㉳ 2단계 — 노트북이 채점 파일에서 고르는 문항 = rl_judge._shaky
+    nb = json.loads((gp.HERE / "colab_grpo.ipynb").read_text(encoding="utf-8"))
+    src = "".join(next(c for c in nb["cells"] if c.get("id") == "colab-grpo-12-samples")["source"])
+    line = next(x.strip() for x in src.splitlines() if x.strip().startswith("shaky = "))
+    scored = [{"id": i, **x} for i, x in g.items()]
+    ns2 = {"scored": scored, "NUM_GEN": gp.K}
+    exec(line, ns2)
+    o_m = {i: x["m"] for i, x in g.items()}
+    assert sorted(ns2["shaky"]) == rl_judge._shaky(o_m, o_m) and ns2["shaky"]
+
+    # 단계 셀 kl 목록 → veto의 kl(값 하나 = 단계 하나)
+    _nb_funcs("colab-grpo-12-hold", ("kl_steps",), ns)
+    state = {"log_history": [{"kl": 0.1 * s, "step": s} for s in (2, 1, 3)] + [{"step": 3}]}
+    _, kl = ns["kl_steps"](state, 3)
+    assert kl == [0.1 * s for s in (1, 2, 3)]
+    (tmp_path / "kl.json").write_text(json.dumps(kl))
+    assert rl_judge._kl(tmp_path / "kl.json") == kl
+    assert rl_judge.veto(g, g, kl)["da"] is True
+
+
 def test_two_part_run_matches_one_run(tmp_path):
     """고르기를 두 번에 나눠(1부 목록 → 1부 + 2부 목록) 같은 예측 파일에 이어 써도 한 번에 돈 것과 예측·고른 줄이 같다"""
     top = gp.TOP
