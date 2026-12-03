@@ -825,7 +825,7 @@ RESEAL = "audit --probe → probe build → probe manip → probe seal 다시"  
 
 def seal_problem(folder: Path = R6) -> str | None:
     """고르기(grpo_pick --data r6) 앞 확인 — 봉인(probe.sha256)이 build 기록의 시험지와 같고 비교 줄 파일(6차 SFT·
-    묶음·검증 줄)이 기록 그대로면 None. C′를 늘려(§3.2) pool·hold가 바뀌었거나 봉인이 없으면 다시 돌 차례를 낸다 —
+    묶음·검증 줄)·시험지가 기록 그대로면 None. C′를 늘려(§3.2) pool·hold가 바뀌었거나 봉인이 없으면 다시 돌 차례를 낸다 —
     시험지 ↔ 새 C′ 문장 격리와 낯섦 ②를 새 묶음으로 다시 본다(§6.3·§6.5)"""
     path, sealed = folder / PROBE_RECORD_NAME, folder / PROBE_SEAL_NAME
     if not path.exists() or not sealed.exists():
@@ -833,6 +833,9 @@ def seal_problem(folder: Path = R6) -> str | None:
     rec = json.loads(path.read_text(encoding="utf-8"))
     if sealed.read_text(encoding="utf-8").split()[0] != rec["probe"]:
         return f"봉인이 build 기록의 시험지와 다르다 — {RESEAL}"
+    probe = folder / PROBE.name
+    if not probe.exists() or _sha(probe) != rec["probe"]:
+        return f"봉인 뒤 시험지(probe.jsonl)가 바뀜 — {RESEAL}"
     if stale := _stale_refs(folder, rec):
         return f"봉인 뒤 비교 줄 파일이 바뀜 {stale} — {RESEAL}"
     return None

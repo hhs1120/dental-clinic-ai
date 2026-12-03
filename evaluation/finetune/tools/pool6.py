@@ -300,6 +300,15 @@ def expanded() -> bool:
     return any(s["stage"] == GRPO7_MORE_STAGE for s in _read_skeletons(C7_SKELETONS_FILE))
 
 
+def pool_stale() -> str | None:
+    """늘렸는데(expanded) 고르기 목록(PICK6)에 늘린 단계 뼈대의 줄이 하나도 없으면 — 늘린 뒤 묶음을 다시 빌드하지
+    않았다(§3.2). 관문·고르기가 옛 목록으로 돌지 않게 멈춘다"""
+    more = {s["id"] for s in _read_skeletons(C7_SKELETONS_FILE) if s["stage"] == GRPO7_MORE_STAGE}
+    if not more or any(_sk(r["id"]) in more for r in grpo_pick._read(PICK6)):
+        return None
+    return f"C′를 늘렸는데 {PICK6.name}에 늘린 뼈대 줄이 없다 — pool6 build를 먼저"
+
+
 def skeletons_cmd(more: list[int] | None, jobs: int) -> int:
     """C′ 뼈대 → C7_SKELETONS_FILE. more(고를 줄, 채점한 줄)면 늘리기 — 한 번만, id를 이어서 덧붙인다"""
     if why := r6.holdout_missing():

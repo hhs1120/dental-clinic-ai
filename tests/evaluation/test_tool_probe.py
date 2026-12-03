@@ -866,9 +866,13 @@ def test_seal_problem_when_refs_change_after_seal(tmp_path):
     assert "pool.jsonl" in why and order in why
     _refs(tmp_path)
     assert pr.seal_problem(tmp_path) is None
-    pr.write_record(
-        tmp_path
-    )  # 다시 build만 하고 봉인 안 함 — 시험지가 바뀌었으면 봉인과 기록이 다르다
+    sealed = (tmp_path / "probe.jsonl").read_text(encoding="utf-8")
+    (tmp_path / "probe.jsonl").write_text('{"id": "봉인 뒤 고친 문항"}\n', encoding="utf-8")
+    assert order in pr.seal_problem(tmp_path)  # 봉인 뒤 시험지를 고쳤다
+    (tmp_path / "probe.jsonl").write_text(sealed, encoding="utf-8")
+    assert pr.seal_problem(tmp_path) is None
+    # 다시 build만 하고 봉인 안 함 — 시험지가 바뀌었으면 봉인과 기록이 다르다
+    pr.write_record(tmp_path)
     (tmp_path / "probe.jsonl").write_text('{"id": "pb-002-f:1"}\n', encoding="utf-8")
     pr.write_record(tmp_path)
     assert order in pr.seal_problem(tmp_path)

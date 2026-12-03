@@ -29,7 +29,8 @@
 - pick --data r6(6차, 4B RL 설계 §3·§4.2): 6차 묶음의 고르기 목록(pool6.PICK6 — 검증 줄 뼈대 빼고)을 같은 생성으로
   채점하고 관문 표(고를 줄 selectable · 두 기준 GATE_PICK·GATE_MIN · 판정 한 줄)와 출처(C′·C)별 표를 낸다. --gate는
   관문만 보고 고른 파일을 쓰지 않는다. 늘렸는지는 파일에서 읽는다 — C′ 뼈대(pool6.C7_SKELETONS_FILE)에 늘린 단계
-  (pool6.GRPO7_MORE_STAGE) 뼈대가 있으면 늘린 뒤의 기준(GATE_MIN, 늘리기 안내 없음). 고르기(--gate 없이)는 시험지 봉인이
+  (pool6.GRPO7_MORE_STAGE) 뼈대가 있으면 늘린 뒤의 기준(GATE_MIN, 늘리기 안내 없음) — 그때 고르기 목록에 늘린
+  뼈대 줄이 없으면 묶음을 다시 빌드하지 않은 것이라 멈춘다(pool6.pool_stale). 고르기(--gate 없이)는 시험지 봉인이
   지금 비교 줄(pool·hold)과 맞을 때만 돈다(probe.seal_problem — C′를 늘렸으면 시험지 격리·낯섦을 다시). 고르기는
   pick6(가운데 → m=1 → m=7, 늘 맞히는 줄 EASY_SHARE) → data/r6/grpo_train_hard_<모델 이름>.jsonl — 관문 pass일 때만
   (아니면 옛 파일도 지우고 종료 코드 1, write_hard). 5차 pick(EASY_SHARE5)은 재현용으로 그대로
@@ -497,6 +498,9 @@ def main(argv=None) -> int:
 
         if args.cmd != "pick" or args.pool or not pool6.PICK6.exists():
             print(f"--data r6은 pick만(--pool 없이), {pool6.PICK6} 필요 — pool6 build 먼저")
+            return 1
+        if why := pool6.pool_stale():
+            print(why)
             return 1
         if not args.gate and (why := probe.seal_problem()):
             print(why)

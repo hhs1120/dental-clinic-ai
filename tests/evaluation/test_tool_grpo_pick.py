@@ -642,11 +642,12 @@ def test_main_r6_gate_failure_writes_no_hard_file(tmp_path, monkeypatch, capsys)
     monkeypatch.setattr(pool6, "C7_SKELETONS_FILE", c7)
     hard = gp.hard_path("m", tmp_path)
     # 늘렸는지는 파일에서 — C′ 뼈대에 GRPO7_MORE_STAGE 뼈대가 있으면 늘린 뒤 기준(GATE_MIN)
-    for stages, verdict in (
-        ([pool6.GRPO7_STAGE], "more"),
-        ([pool6.GRPO7_STAGE, pool6.GRPO7_MORE_STAGE], "stop"),
-    ):
-        c7.write_text(json.dumps([{"id": f"gq-{i}", "stage": s} for i, s in enumerate(stages)]))
+    first = [{"id": "gq-0", "stage": pool6.GRPO7_STAGE}]
+    more = [
+        {"id": pool6._sk(rows[0]["id"]), "stage": pool6.GRPO7_MORE_STAGE}
+    ]  # 고르기 목록에 든 뼈대
+    for skels, verdict in ((first, "more"), (first + more, "stop")):
+        c7.write_text(json.dumps(skels))
         hard.write_text("옛 파일\n", encoding="utf-8")
         assert gp.main(["pick", "m", "--data", "r6"]) == 1
         assert not hard.exists()
@@ -655,6 +656,12 @@ def test_main_r6_gate_failure_writes_no_hard_file(tmp_path, monkeypatch, capsys)
         assert ("--more" in out) == (verdict == "more")  # 늘린 뒤에는 늘리기 안내 없음
     with pytest.raises(SystemExit):
         gp.main(["pick", "m", "--data", "r6", "--expanded"])  # 사람 플래그 없음
+    # 늘렸는데 고르기 목록에 늘린 뼈대 줄이 없다 — 늘린 뒤 pool6 build를 안 돌렸다(관문·고르기 모두 멈춤)
+    c7.write_text(json.dumps(first + [{"id": "gq-999", "stage": pool6.GRPO7_MORE_STAGE}]))
+    for extra in ([], ["--gate"]):
+        hard.write_text("옛 파일\n", encoding="utf-8")
+        assert gp.main(["pick", "m", "--data", "r6", *extra]) == 1
+        assert "pool6 build를 먼저" in capsys.readouterr().out and hard.exists()
 
 
 def test_main_r6_pick_stops_when_probe_seal_stale(tmp_path, monkeypatch, capsys):
@@ -675,7 +682,17 @@ def test_main_r6_pick_stops_when_probe_seal_stale(tmp_path, monkeypatch, capsys)
     sqlite3.connect(db).close()
     monkeypatch.setattr(gp, "output_paths", lambda: {"source": db})
     monkeypatch.setattr(audit, "proc_words", lambda conn: ())
+    monkeypatch.setattr(pool6, "C7_SKELETONS_FILE", tmp_path / "skeletons_c7.json")  # 늘리지 않음
     called = []
     monkeypatch.setattr(gp, "run", lambda *a: called.append(1) or {})
     assert gp.main(["pick", "m", "--data", "r6"]) == 1
     assert "봉인 낡음" in capsys.readouterr().out and not called
+    # --gate는 봉인을 보지 않는다 — 생성까지 간다
+    from evaluation.finetune.tools import skeletons
+
+    (tmp_path / "out").mkdir()
+    monkeypatch.setattr(gp, "HERE", tmp_path)
+    monkeypatch.setattr(skeletons, "_seed", lambda: 1)
+    monkeypatch.setattr(gp, "make_generate", lambda *a: None)
+    gp.main(["pick", "m", "--data", "r6", "--gate"])
+    assert called and "봉인 낡음" not in capsys.readouterr().out
