@@ -180,7 +180,7 @@ N_ITEMS = 1200
 
 
 def _clusters():
-    """1,200문항 — 40%는 환자 없음(뼈대마다 묶음), 나머지는 환자 하나에 3문항"""
+    """1,200문항 — 40%는 환자 없음(뼈대마다 묶음), 나머지는 환자 묶음에 3문항 또는 6문항"""
     return [f"sk:{i}" if i % 5 < 2 else f"C-{i // 15}-{i % 5 // 3}" for i in range(N_ITEMS)]
 
 
@@ -219,6 +219,7 @@ def test_r1_requires_both_and_seed_rule_and_no_veto():
     # min(G) ≤ max(K) — 검정은 유의해도 시드 규칙에 걸린다
     bad = {**s, "K1": list(s["G2"]), "K2": list(s["O"])}
     r = rj.r1(bad, cl, NO_VETO)
+    assert r["a_p"] < rj.ALPHA and r["b_p"] < rj.ALPHA  # 검정은 유의 — 실패 까닭은 시드 규칙
     assert not r["seed_rule"] and not r["ok"]
     assert not rj.r1(bad, cl, {})["ok"]
     # ㉯가 유의하지 않음(K = G)
@@ -350,3 +351,35 @@ def test_cli_score_r1_report(tmp_path, capsys, monkeypatch):
     log.write_text(json.dumps({"log_history": [{"loss": 1.0}, {"kl": 0.2}]}))
     rj.main(["veto", str(rows), str(texts), str(texts), "--kl", str(log)])
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["da"]
+
+
+def test_merge_clusters_joins_shared_patients():
+    """정답 환자 단위(§7.2) — {A}·{A+B}·{B}는 한 묶음, {C}·"sk:" id는 따로"""
+    m = rj.merge_clusters(["C-1", "C-1+C-2", "C-2", "C-3", "sk:pb-1", "sk:pb-2"])
+    assert m[0] == m[1] == m[2] == "C-1+C-2"
+    assert m[3] == "C-3" and m[4:] == ["sk:pb-1", "sk:pb-2"]
+    # 겹친 셋이 한 묶음이면 모두 이겨도 뒤집기 두 가지(p ≈ 0.5)
+    assert rj.cluster_perm_p([1.0, 1.0, 1.0], ["A", "A+B", "B"], n=20_000) == pytest.approx(
+        0.5, abs=0.02
+    )
+
+
+def test_report_family_table_per_run(monkeypatch):
+    """갈래별 표는 차림마다(G1·G2·K1·K2) — 처음 보는 / 익숙한 · −1"""
+    monkeypatch.setattr(rj, "PERM_N", 500)
+    monkeypatch.setattr(rj, "BOOT_N", 100)
+    meta, arms = _probe_fixture(_scores())
+    arms["K+"] = {i: dict(x) for i, x in arms["O"].items()}
+    vetoes = {g: {"ga": False, "na": False, "da": False, "r1_reject": False} for g in ("G1", "G2")}
+    out = rj.report(arms, meta, vetoes)
+    assert "| 갈래 | 문항 | O | G1 | G2 | K1 | K2 | K+ (참고) | G 평균 | K 평균 |" in out
+    # F1(i % 8 == 0)은 출발점이 모두 틀림 — G2는 wrong[10:70] 중 F1 문항을 고침
+    f1 = [i for i in range(N_ITEMS) if i % 8 == 0]
+    g2 = sum(_scores()["G2"][i] for i in f1) / len(f1)
+    assert f"| F1 | {len(f1)} | 0.0% / 100.0% · 0 | " in out
+    assert f" | {100 * g2:.1f}% / 100.0% · 0 | " in out
+
+
+def test_stab_pool_needs_start():
+    with pytest.raises(ValueError, match="O"):
+        rj._stab_lines({"G1": {}}, "(가)")

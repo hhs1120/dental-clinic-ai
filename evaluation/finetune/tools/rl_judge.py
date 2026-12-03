@@ -139,12 +139,38 @@ def veto(start: dict, step: dict, kl: list[float] | None) -> dict:
 # ── R1(§7.2) ─────────────────────────────────────────────
 
 
+def merge_clusters(clusters: list[str]) -> list[str]:
+    """환자가 겹치는 묶음을 하나로(§7.2 정답 환자 단위) — probe.cluster_of는 환자 여럿을 "+"로 이어 {A+B}가 {A}·{B}와
+    다른 id가 되므로, 환자를 공유하는 id를 이어 붙여(union-find) 연결된 환자 전체를 정렬해 "+"로 이은 id로 바꾼다.
+    "sk:" id(환자 없음 — 뼈대 하나)는 그대로"""
+    parent: dict[str, str] = {}
+
+    def find(x: str) -> str:
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for c in clusters:
+        if not c.startswith("sk:"):
+            first, *rest = c.split("+")
+            find(first)
+            for x in rest:
+                parent[find(x)] = find(first)
+    groups = defaultdict(set)
+    for x in list(parent):
+        groups[find(x)].add(x)
+    name = {r: "+".join(sorted(g)) for r, g in groups.items()}
+    return [c if c.startswith("sk:") else name[find(c.split("+")[0])] for c in clusters]
+
+
 def _cluster_sums(d: list[float], clusters: list[str]) -> tuple[np.ndarray, np.ndarray]:
-    """묶음 id 차례(정렬)로 묶음 합 D_c와 문항 수 — 길이가 다르면 ValueError"""
+    """묶음 id 차례(정렬)로 묶음 합 D_c와 문항 수 — 환자가 겹치는 묶음은 합친다(merge_clusters). 길이가 다르면
+    ValueError"""
     if len(d) != len(clusters):
         raise ValueError(f"d {len(d)}개와 묶음 {len(clusters)}개가 다르다")
     total, count = defaultdict(float), defaultdict(int)
-    for x, c in zip(d, clusters, strict=True):
+    for x, c in zip(d, merge_clusters(clusters), strict=True):
         total[c] += x
         count[c] += 1
     keys = sorted(total)
@@ -212,7 +238,7 @@ def _compare(scores: dict[str, list[int]], clusters: list[str]) -> dict:
 
 def r1(scores: dict[str, list[int]], clusters: list[str], vetoed: dict[str, bool]) -> dict:
     """주 판정(§7.2) — scores는 차림(ARMS) → 문항별 맞음(0·1, clusters와 같은 차례), vetoed는 G 시드 → 마지막 단계가
-    (가)·(나)에 걸렸는지. ok = ㉮·㉯ 둘 다 p < ALPHA, 시드 규칙, G 시드 모두 거부 결과가 있고 걸리지 않음"""
+    (가)·(나)에 걸렸는지(bool — False여야 "안 걸림"으로 센다, 0·None은 거부 결과 없음과 같다). ok = ㉮·㉯ 둘 다 p < ALPHA, 시드 규칙, G 시드 모두 거부 결과가 있고 걸리지 않음"""
     out = _compare(scores, clusters)
     out["seed_rule"] = seed_rule(
         sum(scores["O"]),
@@ -286,6 +312,8 @@ def _m_of(grades: dict) -> dict:
 
 def _stab_lines(arms: dict[str, dict], title: str) -> list[str]:
     """㉳ 표 — 출발점 표본이 있는 문항만, G1 대 K1(주)·G2 대 K2(나란히)"""
+    if "O" not in arms:
+        raise ValueError("㉳ (가)는 O(출발점) 표본 채점이 있어야 한다")
     o_m = _m_of(arms["O"])
     if all(m is None for m in o_m.values()):
         return [f"- {title}: (표본 없음)", ""]
@@ -382,7 +410,7 @@ def report(
             f"{_pp(acc['familiar'] - acc['unseen'])} | {neg['unseen']} | {neg['familiar']} |"
         )
     lines += _drop_lines(arms, meta, ids)
-    lines += _family_lines(arms, meta, ids)
+    lines += _family_lines(arms, meta, ids, order)
     lines += ["## ㉳ 흔들림 → 늘 만점(§7.3)", ""]
     lines += _stab_lines(
         {a: {i: arms[a][i] for i in ids["unseen"]} for a in order}, "(나) 주 — 시험지 처음 보는 쪽"
@@ -430,27 +458,30 @@ def _drop_lines(arms: dict, meta: dict, ids: dict) -> list[str]:
     return lines + [""]
 
 
-def _family_lines(arms: dict, meta: dict, ids: dict) -> list[str]:
-    """갈래별 표(§6.4 — 보고용) — 갈래마다 처음 보는 / 익숙한 쪽 정답률(G·K는 두 시드 평균)"""
+def _family_lines(arms: dict, meta: dict, ids: dict, order: list[str]) -> list[str]:
+    """갈래별 표(§6.4·§7.6 — 보고용) — 갈래·차림마다 처음 보는 / 익숙한 쪽 정답률과 처음 보는 쪽 −1 수, 덧붙여 G·K
+    두 시드 평균"""
+    head = [f"{a} (참고)" if a == "K+" else a for a in order] + ["G 평균", "K 평균"]
     lines = [
-        "## 갈래별(처음 보는 / 익숙한)",
+        "## 갈래별(처음 보는 / 익숙한 · 처음 보는 쪽 −1)",
         "",
-        "| 갈래 | 문항 | O | G | K |",
-        "|---|---|---|---|---|",
+        f"| 갈래 | 문항 | {' | '.join(head)} |",
+        "|---|---|" + "---|" * len(head),
     ]
     fams = sorted({meta[i]["family"] for s in SIDES for i in ids[s]})
     for f in fams:
+        in_f = {s: [i for i in ids[s] if meta[i]["family"] == f] for s in SIDES}
+
+        def acc(names: tuple[str, ...], side: str, in_f: dict = in_f) -> float:
+            return statistics.fmean(arms[a][i]["ok"] for a in names for i in in_f[side])
+
         cells = []
-        for names in (("O",), SEEDS["G"], SEEDS["K"]):
-            acc = {
-                s: statistics.fmean(
-                    arms[a][i]["ok"] for a in names for i in ids[s] if meta[i]["family"] == f
-                )
-                for s in SIDES
-            }
-            cells.append(f"{_pct(acc['unseen'])} / {_pct(acc['familiar'])}")
-        n = sum(meta[i]["family"] == f for i in ids["unseen"])
-        lines.append(f"| {f} | {n} | {' | '.join(cells)} |")
+        for a in order:
+            neg = sum(arms[a][i]["neg"] for i in in_f["unseen"])
+            cells.append(f"{_pct(acc((a,), 'unseen'))} / {_pct(acc((a,), 'familiar'))} · {neg}")
+        for names in (SEEDS["G"], SEEDS["K"]):
+            cells.append(f"{_pct(acc(names, 'unseen'))} / {_pct(acc(names, 'familiar'))}")
+        lines.append(f"| {f} | {len(in_f['unseen'])} | {' | '.join(cells)} |")
     return lines + [""]
 
 
