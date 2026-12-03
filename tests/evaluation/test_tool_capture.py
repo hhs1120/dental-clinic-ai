@@ -5,10 +5,11 @@
 
 import copy
 import json
+from datetime import datetime
 
 import pytest
 
-from backend import assistant
+from backend import assistant, emr_bridge
 from evaluation import assistant as ev
 from evaluation.assistant_scenarios import C, D, U
 from evaluation.finetune.tools.capture import ScriptedGateway, capture, script_for, with_recovery
@@ -86,7 +87,15 @@ TWO_TURNS = [
 def test_capture_input_matches_real_turn(conn, tmp_path, monkeypatch):
     """잡힌 예의 system·messages·tools가 실제 로컬 도구 단계 assistant.turn(날짜 표 켬)이 게이트웨이에 넘긴 것과
     같다 — 같은 시나리오를 기록용 게이트웨이(같은 대본)로 assistant.turn을 직접 돌려 비교. 앞 턴 답은 replies 글이
-    들어간다. 잡기가 끝나면 DATE_TABLE은 원래대로"""
+    들어간다. 잡기가 끝나면 DATE_TABLE은 원래대로. 초안 행의 잡은 시각(emr_bridge created_at — 도구 결과 글에 든다)은
+    벽시계라 두 실행이 초 경계를 넘으면 글이 달라진다 — 시각을 고정한다"""
+
+    class Fixed(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 2, 10, 0, 0)
+
+    monkeypatch.setattr(emr_bridge, "datetime", Fixed)
     kw = _kw(conn, tmp_path)
     sc = {"id": "t1", "type": "booking", "turns": [{"user": t["user"]} for t in TWO_TURNS]}
     scripts = [script_for(t) for t in TWO_TURNS]
