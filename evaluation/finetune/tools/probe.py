@@ -28,11 +28,13 @@ round6._early_slots)를 시험 단계 난수(PROBE_STAGE)로 돌려 뽑는다.
   must(그 턴까지 must 값)}, id <뼈대 id>-f|u:<예 번호>
 - 블라인드 검사(§2.4·§6.2): build가 남긴 후보 짝(PROBE_PAIRS)을 check-export가 ctx_check.export(PROBE_SET, blind)로 낸다 —
   6차 SFT·C′를 검사한 에이전트와 다른 에이전트가 두 쪽을 섞어 쪽 표시 없이 읽고, 결과는 ctx_check import probe. 한쪽이라도
-  걸리면 짝째 빼고 다시 채우지 않는다(1.3배 여유로 채운다)
+  걸리면 짝째 빼고 다시 채우지 않는다(1.3배 여유로 채운다). check-export는 짝마다 보인 글의 해시를 남기고, 다시 build한
+  글이 판정받은 글과 다르면 그 짝은 판정을 쓰지 않고 뺀다
 - 크기·자르기: 크기 규칙·갈래 몫은 말투 작업 전 뼈대 채움 수로만(size_plan — §6.2), 자르기는 검사를 지나 남은 짝의
-  빌드한 줄 갈래로 갈래 몫 차례(trim — 갈래 안 표본 층 돌기, PROBE_TRIM_STAGE) → PROBE. build는 시험지·6차 SFT(sft_train.jsonl)의 sha256을 PROBE_RECORD_NAME에 남기고, seal은 그 기록과
-  지금 파일이 같을 때만 PROBE_SEAL_NAME을 쓴다(6차 SFT 글 확정 뒤에만 — 낯섦 비교 글이 바뀌면 다시 build)
-- 조작 확인(manip_check, §6.3): 낯섦 = 직원 말에서 must 값을 뺀 낱말 두 개 묶음 중 비교 글에 없는 비율. 처음 보는 쪽 −
+  빌드한 줄 갈래로 갈래 몫 차례(trim — 갈래 안 표본 층 돌기, PROBE_TRIM_STAGE) → PROBE. build는 시험지·비교 줄 파일(SEAL_REF_FILES)의
+  sha256을 PROBE_RECORD_NAME에 남기고, seal은 그 기록과 지금 파일이 모두 같고 audit --probe가 통과할 때만 PROBE_SEAL_NAME을
+  쓴다(6차 SFT·묶음 글 확정 뒤에만 — 비교 글이 바뀌면 다시 build)
+- 조작 확인(manip_check, §6.3): 낯섦 = 직원 말에서 그 줄의 must 값을 낱말째 뺀 낱말 두 개 묶음 중 비교 글에 없는 비율. 처음 보는 쪽 −
   익숙한 쪽 중앙값이 6차 SFT 기준 MANIP_SFT_MIN·묶음(C·C′) 기준 MANIP_POOL_MIN 이상이어야 ok
 
 처음 보는 쪽 Gemini CLI 경로(사람): `split unseen`이 낸 조각(llm/probe/unseen/jobs/chunks/phrasing-NNN.jsonl)마다 사람이
@@ -59,6 +61,7 @@ import itertools
 import json
 import math
 import random
+import re
 import statistics
 import sys
 from collections import Counter, defaultdict
@@ -120,6 +123,9 @@ PROBE_BUILD_STAGE = "tool_probe_build"  # 뼈대마다 시험 줄 고르는 난�
 PROBE_TRIM_STAGE = "tool_probe_trim"  # 갈래 몫으로 자르는 난수 단계(§6.2)
 MANIP_SFT_MIN = 0.10  # 조작 확인 ① 6차 SFT 직원 말 기준 낯섦 중앙값 차 하한(§6.3)
 MANIP_POOL_MIN = 0.05  # 조작 확인 ② 문제 묶음(C·C′) 직원 말 기준 하한(§6.3)
+# 봉인이 build 때와 같기를 보는 비교 줄 파일(data/r6) — audit --probe가 문장을 견주는 6차 SFT·검증 줄·묶음(pool.jsonl =
+# pool6.POOL6, 조작 확인 ②의 비교 글)
+SEAL_REF_FILES = audit.PROBE_REF_FILES
 
 
 # ── 갈래·몫·크기 ────────────────────────────────────────────
@@ -160,17 +166,10 @@ def need(target: int = PROBE_TARGET) -> dict[str, int]:
 
 def size_rule(fill: dict[str, int]) -> int:
     """처음 보는 말투 쪽 문항 수(§6.4) — 뼈대 채움 수(갈래 → 수, 몫과 견준다. 1.3배 몫이 아니다)가 1,500 몫을 다 채우면
-    1,500, 아니면 1,200 몫(못 채운 갈래의 모자란 수는 F1·F5가 채움이 몫을 넘는 만큼 합쳐 받는다 — 한쪽이 못 받으면 다른
-    쪽이 받는다) — 받을 여유가 없으면 모자란 만큼 줄어 채운 수가 된다. 1,200 아래로 내려가도 규칙은 그대로(그 수로 두고 검정력을 다시 계산해 적는다)"""
-    full = quotas(PROBE_TARGET)
-    if all(fill.get(f, 0) >= q for f, q in full.items()):
-        return PROBE_TARGET
-    base = quotas(PROBE_FLOOR)
-    short = sum(max(0, q - fill.get(f, 0)) for f, q in base.items())
-    room = sum(
-        max(0, fill.get(f, 0) - base[f]) for f in SHARE_FAMILIES
-    )  # F1·F5가 합쳐 받을 수 있는 수
-    return sum(min(q, fill.get(f, 0)) for f, q in base.items()) + min(short, room)
+    1,500, 아니면 1,200 몫(못 채운 갈래의 모자란 수는 F1·F5가 채움이 몫을 넘는 만큼 받는다) — 받을 여유가 없으면 모자란
+    만큼 줄어 채운 수가 된다. 1,200 아래로 내려가도 규칙은 그대로(그 수로 두고 검정력을 다시 계산해 적는다). 규칙은
+    plan_quotas 한 벌 — 그 갈래별 몫의 합"""
+    return sum(plan_quotas(fill).values())
 
 
 # ── 뼈대의 줄 ───────────────────────────────────────────────
@@ -595,18 +594,49 @@ def ctx_rows(pairs: list[list[dict]]) -> list[dict]:
     return [{**r, "pair": r["meta"]["pair"], "side": r["meta"]["side"]} for p in pairs for r in p]
 
 
+def pair_hash(pair: list[dict]) -> str:
+    """짝이 검사에서 보인 글(ctx_check.dialogs의 두 쪽 turns·gold)의 sha256 — 도구 결과의 실행 시각처럼 검사에 보이지
+    않는 것은 들지 않는다"""
+    shown = [[d["turns"], d["gold"]] for d in cc.dialogs(ctx_rows([pair]))]
+    return hashlib.sha256(
+        json.dumps(shown, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
+
+def judged_path(private: Path) -> Path:
+    """check-export가 낸 짝마다 보인 글의 sha256(시험지 말 대신 해시만, data/r6)"""
+    return private / f"{PROBE_SET}.judged.json"
+
+
 def check_export(pairs: list[list[dict]], root: Path, private: Path, seed) -> list[Path]:
-    """블라인드 검사 조각(ctx_check.export blind — 두 쪽 섞음, 쪽·짝 표시 없음, 지도는 private에만)"""
-    return cc.export(PROBE_SET, ctx_rows(pairs), root, seed, blind=True, private=private)
+    """블라인드 검사 조각(ctx_check.export blind — 두 쪽 섞음, 쪽·짝 표시 없음, 지도는 private에만). 낸 짝의 보인 글
+    해시를 judged_path에 더한다(다시 낸 짝은 새 해시로)"""
+    paths = cc.export(PROBE_SET, ctx_rows(pairs), root, seed, blind=True, private=private)
+    path = judged_path(private)
+    judged = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    judged |= {p[0]["meta"]["pair"]: pair_hash(p) for p in pairs}
+    path.write_text(json.dumps(judged, ensure_ascii=False, indent=1), encoding="utf-8")
+    return paths
 
 
 def after_check(
     pairs: list[list[dict]], root: Path = r6.LLM_ROOT, private: Path = R6
-) -> tuple[list[list[dict]], list[str]]:
-    """판정 뒤 남는 짝(한쪽이라도 걸린 짝은 짝째 — ctx_check.dropped, 다시 채우지 않음), 판정이 없는 짝 id"""
+) -> tuple[list[list[dict]], list[str], list[str]]:
+    """(남는 짝, 판정이 없는 짝 id, 판정받은 글과 지금 글이 달라 뺀 짝 id). 남는 짝 = 판정이 있고 판정받은 글 그대로이며
+    한쪽도 걸리지 않은 짝(걸린 짝은 짝째 — ctx_check.dropped, 다시 채우지 않음)"""
     seen, gone = cc.checked(root, PROBE_SET, private), cc.dropped(root, PROBE_SET, private)
-    missing = sorted({p[0]["meta"]["pair"] for p in pairs} - seen)
-    return [p for p in pairs if p[0]["meta"]["pair"] not in gone], missing
+    path = judged_path(private)
+    judged = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    kept, missing, changed = [], [], []
+    for p in pairs:
+        pid = p[0]["meta"]["pair"]
+        if pid not in seen or pid not in judged:
+            missing.append(pid)
+        elif judged[pid] != pair_hash(p):
+            changed.append(pid)
+        elif pid not in gone:
+            kept.append(p)
+    return kept, sorted(missing), sorted(changed)
 
 
 def plan_quotas(fill: dict[str, int]) -> dict[str, int]:
@@ -676,24 +706,43 @@ def trim(pairs: list[list[dict]], quotas: dict[str, int], seed) -> list[list[dic
 # ── 낯섦·조작 확인(§6.3) ─────────────────────────────────────
 
 
-def _word_pairs(text: str, drop: list[str]) -> list[tuple[str, ...]]:
-    """must 값을 지운 글의 낱말 두 개 묶음(줄 — 턴 — 을 넘지 않는다). 묶음이 없으면 낱말 하나씩"""
-    for w in drop:
-        text = text.replace(w, " ")
+def _must_re(words) -> re.Pattern | None:
+    """must 값을 낱말째 찾는 정규식 — 앞에 한글·숫자가 붙지 않고, 숫자로 끝나면 뒤에도 숫자가 붙지 않는다(phrasing.said와
+    같은 경계 — "2"가 "12월"의 2를 지우지 않는다). 뒤에 붙는 조사는 된다. 긴 것부터"""
+    words = sorted({w for w in words if w}, key=lambda w: (-len(w), w))
+    if not words:
+        return None
+    alt = "|".join(re.escape(w) + (r"(?!\d)" if w[-1].isdigit() else "") for w in words)
+    return re.compile(f"(?<![가-힣0-9])(?:{alt})")
+
+
+def _grams(text: str, drop: re.Pattern | None) -> tuple[list[tuple], list[str]]:
+    """must 값을 지운 글의 (낱말 두 개 묶음, 낱말) — 묶음은 줄(턴)을 넘지 않는다"""
+    if drop is not None:
+        text = drop.sub(" ", text)
     lines = [line.split() for line in text.splitlines()]
-    pairs = [tuple(ws[i : i + 2]) for ws in lines for i in range(len(ws) - 1)]
-    return pairs or [(w,) for ws in lines for w in ws]
+    return [tuple(ws[i : i + 2]) for ws in lines for i in range(len(ws) - 1)], [
+        w for ws in lines for w in ws
+    ]
 
 
 def novelty(texts: list[str], ref: list[str], must: list[list[str]]) -> list[float]:
-    """글마다 낯섦 — 낱말 두 개 묶음 중 비교 글(ref)에 한 번도 없는 비율. must 값(모든 글의 must를 합친 것, 긴 것부터)은
-    글과 비교 글 양쪽에서 지운다 — 이름·날짜·시술이 달라 낯설게 세지 않게. 지운 뒤 낱말이 없으면 0"""
-    drop = sorted({w for ws in must for w in ws if w}, key=lambda w: (-len(w), w))
-    seen = {p for t in ref for p in _word_pairs(t, drop)}
+    """글마다 낯섦 — 낱말 두 개 묶음 중 비교 글(ref)에 한 번도 없는 비율. 글은 그 글의 must 값(must[i])만 낱말째
+    지우고, 비교 글은 모든 must 값을 지운다 — 이름·날짜·시술이 달라 낯설게 세지 않게. 지운 뒤 묶음이 없고 낱말만 하나면
+    비교 글의 낱말과 견주고(묶음과 견주어 늘 1이 되지 않게), 낱말도 없으면 0"""
+    union = _must_re(w for ws in must for w in ws)
+    pairs, words = set(), set()
+    for t in ref:
+        ps, ws = _grams(t, union)
+        pairs.update(ps)
+        words.update(ws)
     out = []
-    for t in texts:
-        ps = _word_pairs(t, drop)
-        out.append(sum(p not in seen for p in ps) / len(ps) if ps else 0.0)
+    for t, own in zip(texts, must, strict=True):
+        ps, ws = _grams(t, _must_re(own))
+        if ps:
+            out.append(sum(p not in pairs for p in ps) / len(ps))
+        else:
+            out.append(sum(w not in words for w in ws) / len(ws) if ws else 0.0)
     return out
 
 
@@ -713,7 +762,7 @@ def manip_check(rows: list[dict], sft_texts: list[str], pool_texts: list[str]) -
         return med["unseen"] - med["familiar"]
 
     union = sorted({w for m in must for w in m})
-    self_ = novelty(pool_texts, sft_texts, [union]) if pool_texts else []
+    self_ = novelty(pool_texts, sft_texts, [union] * len(pool_texts)) if pool_texts else []
     sft, pool = gap(sft_texts), gap(pool_texts)
     return {
         "sft": sft,
@@ -739,27 +788,31 @@ def _sha(path: Path) -> str:
 
 
 def write_record(folder: Path = R6) -> None:
-    """build 기록 — 시험지와 그때의 6차 SFT(sft_train.jsonl, 없으면 None) sha256"""
-    sft = folder / "sft_train.jsonl"
-    rec = {"probe": _sha(folder / PROBE.name), "sft_train": _sha(sft) if sft.exists() else None}
+    """build 기록 — 시험지와 그때의 비교 줄 파일(SEAL_REF_FILES — 6차 SFT·검증 줄·묶음, 없으면 None) sha256"""
+    refs = {n: _sha(folder / n) if (folder / n).exists() else None for n in SEAL_REF_FILES}
+    rec = {"probe": _sha(folder / PROBE.name), "refs": refs}
     (folder / PROBE_RECORD_NAME).write_text(json.dumps(rec) + "\n", encoding="utf-8")
 
 
-def seal(folder: Path = R6) -> str:
-    """시험지 봉인 — build 기록과 지금 6차 SFT·시험지 sha256이 같을 때만 probe.sha256을 쓰고 시험지 sha256을 돌려준다.
-    아니면 ValueError(6차 SFT 글 확정 뒤 build를 다시 — 낯섦 비교 글이 바뀌었다)"""
+def seal(folder: Path = R6, audit_ok=None) -> str:
+    """시험지 봉인 — build 기록과 지금 비교 줄 파일 전부·시험지 sha256이 같고 audit --probe가 통과할 때만(§6.5 — 실패면
+    시험지를 쓰지 않는다) probe.sha256을 쓰고 시험지 sha256을 돌려준다. 아니면 ValueError(6차 SFT·묶음 글 확정 뒤 build를
+    다시 — 낯섦·문장 비교 글이 바뀌었다). audit_ok None이면 audit.probe_main()을 돌린다"""
     path = folder / PROBE_RECORD_NAME
     if not path.exists():
         raise ValueError("probe build 기록 없음 — build 먼저")
     rec = json.loads(path.read_text(encoding="utf-8"))
-    sft = folder / "sft_train.jsonl"
-    if rec["sft_train"] is None or not sft.exists() or _sha(sft) != rec["sft_train"]:
-        raise ValueError(
-            "6차 SFT(sft_train.jsonl)가 build 때와 다르거나 없다 — SFT 확정 뒤 probe build 다시"
-        )
+    for n in SEAL_REF_FILES:
+        f, want = folder / n, rec["refs"].get(n)
+        if want is None or not f.exists() or _sha(f) != want:
+            raise ValueError(
+                f"비교 줄 파일 {n}이 build 때와 다르거나 없다 — 6차 SFT·묶음 확정 뒤 probe build 다시"
+            )
     probe = folder / PROBE.name
     if not probe.exists() or _sha(probe) != rec["probe"]:
         raise ValueError("시험지(probe.jsonl)가 build 뒤 바뀌었다 — probe build 다시")
+    if not (audit_ok or (lambda: audit.probe_main() == 0))():
+        raise ValueError("audit --probe 실패 — 시험지를 쓰지 않는다(4B RL 설계 §6.5)")
     (folder / PROBE_SEAL_NAME).write_text(f"{rec['probe']}  {PROBE.name}\n", encoding="utf-8")
     return rec["probe"]
 
@@ -901,7 +954,9 @@ def build_cmd(jobs: int) -> int:
     print("뺀 짝:", dict(drops.most_common()))
     if missing:
         print(f"비교 줄 파일 없음 {missing} — 6차 SFT·묶음을 만든 뒤 build 다시(seal이 막는다)")
-    kept, waiting = after_check(clean)
+    kept, waiting, changed = after_check(clean)
+    if changed:
+        print(f"판정받은 글과 지금 글이 달라 뺀 짝 {len(changed)}: {changed[:5]}")
     if len(waiting) == len(clean):
         print(
             "다음: probe check-export → 블라인드 검사(다른 에이전트) → ctx_check import probe → probe build"
@@ -942,9 +997,10 @@ def main(argv=None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for name in ("skeletons", "build"):
-        sp = sub.add_parser(name)
-        sp.add_argument("--jobs", type=int, default=workers.default_jobs())
+    sp = sub.add_parser("skeletons")
+    sp.add_argument("--jobs", type=int, default=1)
+    sp = sub.add_parser("build")
+    sp.add_argument("--jobs", type=int, default=workers.default_jobs())
     sp = sub.add_parser("export")
     sp.add_argument("side", choices=SIDES)
     sp.add_argument("--jobs", type=int, default=workers.default_jobs())

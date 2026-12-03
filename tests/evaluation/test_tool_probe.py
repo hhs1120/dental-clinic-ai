@@ -653,28 +653,46 @@ def test_manip_check_thresholds():
     assert pr.manip_check(rows, ["ㄱㄱ 부탁염"], sft)["ok"] is False
 
 
+def _refs(folder, text="a"):
+    for n in pr.SEAL_REF_FILES:
+        (folder / n).write_text(f'{{"id": "{n}-{text}"}}\n', encoding="utf-8")
+
+
 def test_seal_refuses_before_r6_text_final(tmp_path):
-    """build가 남긴 기록(시험지·6차 SFT sha256)과 지금 파일이 같아야 봉인 — SFT가 없거나 build 뒤 바뀌면 멈춤"""
+    """build가 남긴 기록(시험지·비교 줄 파일 전부 sha256)과 지금 파일이 같고 audit --probe가 통과해야 봉인 — 비교 파일이
+    없거나 build 뒤 바뀌었거나, 시험지가 바뀌었거나, audit이 실패하면 멈춤"""
+    ok = lambda: True  # noqa: E731
+    assert set(pr.SEAL_REF_FILES) >= {"sft_train.jsonl", pr.pool6_rows().name}
     with pytest.raises(ValueError, match="build"):
-        pr.seal(tmp_path)
+        pr.seal(tmp_path, audit_ok=ok)
     (tmp_path / "probe.jsonl").write_text('{"id": "pb-001-f:1"}\n', encoding="utf-8")
-    pr.write_record(tmp_path)  # SFT 없을 때 build
+    pr.write_record(tmp_path)  # 비교 파일 없을 때 build
     with pytest.raises(ValueError, match="sft_train"):
-        pr.seal(tmp_path)
-    (tmp_path / "sft_train.jsonl").write_text('{"id": "tr-001-1:1"}\n', encoding="utf-8")
+        pr.seal(tmp_path, audit_ok=ok)
+    _refs(tmp_path)
     with pytest.raises(ValueError, match="sft_train"):
-        pr.seal(tmp_path)  # SFT가 build 뒤에 생겼다
+        pr.seal(tmp_path, audit_ok=ok)  # 비교 파일이 build 뒤에 생겼다
     pr.write_record(tmp_path)
-    sha = pr.seal(tmp_path)
+    with pytest.raises(ValueError, match="audit"):
+        pr.seal(tmp_path, audit_ok=lambda: False)  # audit --probe 실패면 쓰지 않는다
+    assert not (tmp_path / "probe.sha256").exists()
+    sha = pr.seal(tmp_path, audit_ok=ok)
     assert sha == hashlib.sha256((tmp_path / "probe.jsonl").read_bytes()).hexdigest()
     assert (tmp_path / "probe.sha256").read_text(encoding="utf-8").split()[0] == sha
-    (tmp_path / "sft_train.jsonl").write_text('{"id": "tr-001-1:2"}\n', encoding="utf-8")
-    with pytest.raises(ValueError, match="sft_train"):
-        pr.seal(tmp_path)  # build 뒤 SFT가 바뀌었다
+    for n in pr.SEAL_REF_FILES:  # 비교 파일 어느 하나라도 바뀌면 멈춤
+        before = (tmp_path / n).read_text(encoding="utf-8")
+        (tmp_path / n).write_text('{"id": "changed"}\n', encoding="utf-8")
+        with pytest.raises(ValueError, match=n):
+            pr.seal(tmp_path, audit_ok=ok)
+        (tmp_path / n).write_text(before, encoding="utf-8")
+    (tmp_path / "hold.jsonl").unlink()
+    with pytest.raises(ValueError, match="hold.jsonl"):
+        pr.seal(tmp_path, audit_ok=ok)
+    _refs(tmp_path)
     pr.write_record(tmp_path)
     (tmp_path / "probe.jsonl").write_text('{"id": "pb-002-f:1"}\n', encoding="utf-8")
     with pytest.raises(ValueError, match="probe"):
-        pr.seal(tmp_path)  # 시험지가 build 뒤 바뀌었다
+        pr.seal(tmp_path, audit_ok=ok)  # 시험지가 build 뒤 바뀌었다
 
 
 def test_clusters_have_no_empty_id():
@@ -729,10 +747,21 @@ def test_flagged_side_drops_pair(tmp_path):
             "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in out), encoding="utf-8"
         )
     assert cc.import_verdicts(pr.PROBE_SET, root, private)["flag"] == 1
-    kept, missing = pr.after_check(pairs, root, private)
-    assert [p[0]["meta"]["pair"] for p in kept] == ["pb-002", "pb-003"]
-    assert missing == ["pb-003"]  # 판정이 없는 짝
+    kept, missing, changed = pr.after_check(pairs, root, private)
+    assert [p[0]["meta"]["pair"] for p in kept] == ["pb-002"]
+    assert missing == ["pb-003"] and changed == []  # 판정이 없는 짝은 남기지 않고 알린다
     assert cc.to_refill(root, pr.PROBE_SET, private) == set()  # 다시 채우지 않는다
+    # 다시 빌드한 글이 판정받은 글과 다르면 판정을 쓰지 않고 뺀다
+    again = json.loads(json.dumps(pairs))
+    again[1][1]["prompt"][1]["content"] = again[1][1]["prompt"][1]["content"].replace(
+        "2번 ㄱ", "2번 ㄱㄱ"
+    )
+    kept, missing, changed = pr.after_check(again, root, private)
+    assert kept == [] and changed == ["pb-002"]
+    # 판정 글에 들지 않는 것(도구 결과의 실행 시각 등)이 달라도 같은 짝
+    again = json.loads(json.dumps(pairs))
+    again[1][0]["prompt"].append({"role": "tool", "content": "created_at 2026-12-03T10:00"})
+    assert [p[0]["meta"]["pair"] for p in pr.after_check(again, root, private)[0]] == ["pb-002"]
 
 
 def _sk_family(n, fam):
@@ -758,3 +787,33 @@ def test_size_is_decided_by_skeleton_counts_not_built_rows():
     # 뼈대가 F7 몫을 못 채우면 1,200 규칙 — 줄이 아무리 많아도
     short = [s for s in skels if s["family"] != "F7"]
     assert pr.size_plan(short)[0] == pr.size_rule(pr.skeleton_fill(short)) < pr.PROBE_TARGET
+
+
+def test_novelty_removes_only_own_must_at_word_start():
+    """그 줄의 must 값만 낱말째 지운다 — 다른 줄의 must "2"가 "12월"의 2를 지우지 않는다"""
+    # 비교 글에 "1 월"이 있어도 첫째 줄의 "12월"은 둘째 줄 must "2"로 깨지지 않는다
+    got = pr.novelty(
+        ["12월 잡아 줘", "김철수 2번 잡아 줘"], ["1 월 잡아 줘"], [[], ["김철수", "2"]]
+    )
+    assert got[0] == 0.5  # (12월, 잡아) ✗ · (잡아, 줘) ✓
+    # 다른 줄의 must 이름은 이 줄에서 지우지 않는다
+    got = pr.novelty(["김철수 잡아 줘", "박영희 잡아 줘"], ["잡아 줘"], [["박영희"], ["김철수"]])
+    assert got == [0.5, 0.5]
+
+
+def test_novelty_one_word_compares_words():
+    """지운 뒤 낱말이 하나면 비교 글의 낱말과 견준다(묶음과 견주어 늘 1이 되지 않게)"""
+    assert pr.novelty(["네"], ["네 알겠어요"], [[]]) == [0.0]
+    assert pr.novelty(["ㅇㅋ"], ["네 알겠어요"], [[]]) == [1.0]
+
+
+def test_size_rule_is_plan_quotas_sum():
+    for fill in (pr.quotas(1500), {**pr.quotas(1200), "F7": 30}, {"F1": 3}):
+        assert pr.size_rule(fill) == sum(pr.plan_quotas(fill).values())
+
+
+def test_skeletons_default_jobs_stays_one(monkeypatch):
+    got = {}
+    monkeypatch.setattr(pr, "skeletons_cmd", lambda jobs: got.setdefault("jobs", jobs) and 0)
+    pr.main(["skeletons"])
+    assert got["jobs"] == 1
