@@ -96,22 +96,23 @@ def need(target: int = PROBE_TARGET) -> dict[str, int]:
 
 def size_rule(fill: dict[str, int]) -> int:
     """처음 보는 말투 쪽 문항 수(§6.4) — 뼈대 채움 수(갈래 → 수, 몫과 견준다. 1.3배 몫이 아니다)가 1,500 몫을 다 채우면
-    1,500, 아니면 1,200 몫(못 채운 갈래의 모자란 수는 F1·F5에 몫 비율대로 나눠 받는다) — 받을 여유가 없으면 모자란 만큼
-    줄어 채운 수가 된다. 1,200 아래로 내려가도 규칙은 그대로(그 수로 두고 검정력을 다시 계산해 적는다)"""
+    1,500, 아니면 1,200 몫(못 채운 갈래의 모자란 수는 F1·F5가 채움이 몫을 넘는 만큼 합쳐 받는다 — 한쪽이 못 받으면 다른
+    쪽이 받는다) — 받을 여유가 없으면 모자란 만큼 줄어 채운 수가 된다. 1,200 아래로 내려가도 규칙은 그대로(그 수로 두고 검정력을 다시 계산해 적는다)"""
     full = quotas(PROBE_TARGET)
     if all(fill.get(f, 0) >= q for f, q in full.items()):
         return PROBE_TARGET
     base = quotas(PROBE_FLOOR)
     short = sum(max(0, q - fill.get(f, 0)) for f, q in base.items())
-    share = sum(base[f] for f in SHARE_FAMILIES)
-    extra = largest_remainder({f: base[f] * short / share for f in SHARE_FAMILIES}, short)
-    return sum(min(q + extra.get(f, 0), fill.get(f, 0)) for f, q in base.items())
+    room = sum(
+        max(0, fill.get(f, 0) - base[f]) for f in SHARE_FAMILIES
+    )  # F1·F5가 합쳐 받을 수 있는 수
+    return sum(min(q, fill.get(f, 0)) for f, q in base.items()) + min(short, room)
 
 
 # ── 뼈대의 줄 ───────────────────────────────────────────────
 
 
-def _script(t: dict) -> list[dict]:
+def _script(t: dict, rejects: Counter | None = None) -> list[dict]:
     """뼈대 턴 → 대본 [{name, args, train, fails?}] — capture.script_for에 초안 실패 턴의 실패할 초안(examples._turn_script)·
     시술 말 회복 호출(said_proc)·이름으로 부르는 환자의 이름 조회(앞에)를 더한 어림"""
     script = capture.script_for(t)
@@ -122,7 +123,8 @@ def _script(t: dict) -> list[dict]:
         try:
             script = capture.with_recovery(script, t["said_proc"])
         except ValueError:
-            pass
+            if rejects is not None:
+                rejects["회복 호출 자리 없음(said_proc)"] += 1
     who = t.get("who")
     if (
         who
@@ -135,19 +137,19 @@ def _script(t: dict) -> list[dict]:
     return script
 
 
-def lines(sk: dict) -> list[dict]:
+def lines(sk: dict, rejects: Counter | None = None) -> list[dict]:
     """뼈대에서 시험 문항이 될 수 있는 줄 — {turn, call, kind, family}. 줄 하나 = 대본의 호출 하나(턴 끝 done_tools 포함),
     종류(kind)는 앞 호출 → 행동(kinds.row_kind와 같은 모양, 꼬리표 없음)이고 갈래는 family(kind)"""
     out = []
     for k, t in enumerate(sk["plan"][2:]):
         prior: list[str] = []
-        for j, s in enumerate(_script(t)):
+        for j, s in enumerate(_script(t, rejects)):
             if s["train"]:
                 kind = f"{' > '.join(prior) or '-'} → {kinds.action(s)}"
                 out.append({"turn": k, "call": j, "kind": kind, "family": family(kind)})
             name = s["name"]
-            if "procedure" in (s.get("fails") or ""):
-                name += f"!{s['fails']}"
+            if s.get("fails"):
+                name += f"!{s['fails']}"  # 실패한 호출은 코드가 무엇이든 앞 호출에 !코드(kinds.prior_of)
             elif not s["train"]:
                 name += "!unknown_procedure"  # 회복 예의 틀린 호출 — 같은 오류가 앞에 보인다
             elif name == "query_patient" and t.get("mode") == sks.HOMONYM_OPEN:
@@ -180,6 +182,14 @@ def _avoid_months(clinic, months: tuple[str, ...]) -> set[str]:
     for y in range(clinic.range_start.year - 1, clinic.today.year + 2):
         out |= {f"{y}-{m:02d}" for m in range(1, 13)}
     return out - set(months)
+
+
+def inside_months(sk: dict, months: tuple[str, ...] = PROBE_MONTHS) -> bool:
+    """정답 날·달 인자와 기준일 창이 모두 months 안인가(§6.2) — 정답(turns)이 있는 뼈대"""
+    keys = scenario_keys(sk)
+    touched = {d[:7] for d in keys["day"]} | keys["month"]
+    touched |= {d.isoformat()[:7] for d in window_days(date.fromisoformat(sk["today"]))}
+    return touched <= set(months)
 
 
 def _read(path: Path) -> list[dict]:
@@ -245,7 +255,7 @@ def make_skeletons(
                 if not got:
                     continue
                 by_family: dict[str, list[dict]] = {}
-                for x in lines(got):
+                for x in lines(got, rejects):
                     if left[x["family"]] > 0:
                         by_family.setdefault(x["family"], []).append(x)
                 if not by_family:
@@ -276,7 +286,8 @@ def make_skeletons(
 def skeletons_cmd(jobs: int = 1) -> int:
     from generator.paths import output_paths
 
-    if not holdout_patients(part="probe"):
+    hold = holdout_patients(part="probe")
+    if not hold:
         print(
             "시험지 환자가 없습니다 — 먼저 사람 단계 H1(assistant_reserve holdout)을 하세요(4B RL 설계 §6.5)"
         )
@@ -285,7 +296,7 @@ def skeletons_cmd(jobs: int = 1) -> int:
     conn = sks.gold_conn(paths["source"], paths["app"])
     rejects, errors = Counter(), []
     try:
-        rows = make_skeletons(conn, clinic, sks.taken_keys(), _seed(), rejects=rejects)
+        rows = make_skeletons(conn, clinic, sks.taken_keys(), _seed(), probe=hold, rejects=rejects)
         built = {
             s["id"]: s
             for s in sks.build_skeletons(conn, clinic, rows, errors, jobs=jobs, paths=paths)
@@ -293,13 +304,15 @@ def skeletons_cmd(jobs: int = 1) -> int:
     finally:
         conn.close()
     new = [
-        s | {"split": "train", "turns": built[s["id"]]["turns"]} for s in rows if s["id"] in built
+        s | {"split": "probe", "turns": built[s["id"]]["turns"]} for s in rows if s["id"] in built
     ]
-    inside = [s for s in new if not (scenario_keys(s)["patient"] - holdout_patients(part="probe"))]
+    keep = [s for s in new if inside_months(s) and not scenario_keys(s)["patient"] - hold]
+    out_of = len(new) - len(keep)
+    inside = keep
     r6.write_skeletons(inside, PROBE_SKELETONS)
     fill = Counter(s["family"] for s in inside)
     print(
-        f"시험지 뼈대 {len(inside)}개(뽑은 수 {len(rows)}, 정답 계산 탈락 {len(errors)}) → {PROBE_SKELETONS}"
+        f"시험지 뼈대 {len(inside)}개(뽑은 수 {len(rows)}, 정답 계산 탈락 {len(errors)}, 달·환자 밖 {out_of}) → {PROBE_SKELETONS}"
     )
     print("갈래별 채움:", {f: fill[f] for f in FAMILY_QUOTA_1200}, "· 목표 뼈대:", need())
     print(f"크기 규칙 → 처음 보는 말투 {size_rule(fill)}문항")

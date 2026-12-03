@@ -91,6 +91,12 @@ def test_size_rule():
     # 모자란 18은 F1·F5에 나눠 받는다 — F1·F5에 여유가 있으면 1,200, 없으면 채운 수(F17)
     assert pr.size_rule({**pr.quotas(1200), "F7": 30, "F1": 216 + 18, "F5": 192 + 18}) == 1200
     assert pr.size_rule({**pr.quotas(1200), "F7": 30}) == 1182
+    # F1이 몫 그대로라 못 받으면 F5가 받는다(거꾸로도) — 한쪽 여유만 있어도 1,200
+    assert pr.size_rule({**pr.quotas(1200), "F7": 30, "F5": 192 + 100}) == 1200
+    assert pr.size_rule({**pr.quotas(1200), "F7": 30, "F1": 216 + 100}) == 1200
+    assert (
+        pr.size_rule({**pr.quotas(1200), "F7": 30, "F5": 192 + 10}) == 1192
+    )  # 받을 수 있는 만큼만
     # 한 갈래도 못 채움(0)이어도 같은 규칙, 1,200 아래로 내려도 규칙을 안 바꾼다
     assert pr.size_rule({**pr.quotas(1200), "F7": 0}) == 1200 - 48
     # 갈래가 채움 표에 없으면 0
@@ -123,6 +129,43 @@ def test_lines_follow_scripts_and_families():
     assert got == [(0, 0, "F2"), (0, 1, "F3"), (0, 2, "F5"), (1, 0, "F6")]
 
 
+def test_inside_months_checks_gold_days_months_and_window():
+    def sk(today, day=None, month=None):
+        args = {"date": day} if day else {"month": month}
+        tool = "prep_rows" if day else "recon_days"
+        return {"today": today, "turns": [{"gold": {"tools": [tool], "args": args, "end": None}}]}
+
+    assert pr.inside_months(sk("2026-01-21", day="2026-01-22"))
+    assert not pr.inside_months(sk("2026-01-21", day="2026-03-02"))  # 정답 날이 밖
+    assert not pr.inside_months(sk("2026-01-21", month="2026-04"))  # 달 인자가 밖
+    assert not pr.inside_months(sk("2025-12-29", day="2026-01-02"))  # 기준일 창이 12월에 걸림
+    assert not pr.inside_months(sk("2026-02-20", day="2026-02-21"))  # 창이 3월에 걸림
+
+
+def test_failed_calls_mark_their_code_whatever_it_is():
+    """실패한 호출 뒤 줄은 코드가 시술 이름이 아니어도 앞 호출에 !코드가 붙어 회복 F8(kinds.prior_of)"""
+    fail = {"args": {"chart_no": "C-00003", "date": "2026-06-10", "procedure": "스케일링"}}
+    for code in ("no_slot", "unknown_procedure"):
+        t = {
+            "user": "C-00003 내일 잡아 줘",
+            "calls": [],
+            "end": {"no_write": True},
+            "ref": None,
+            "who": "C-00003",
+            "fail": {**fail, "code": code},
+        }
+        got = pr.lines({"plan": ["train", "booking", t]})
+        assert [x["family"] for x in got] == ["F3", "F8"], code
+        assert got[1]["kind"] == f"draft_appointment!{code} → done_tools"
+
+
+def test_recovery_without_a_callable_turn_is_counted():
+    t = {"user": "x", "calls": [], "end": None, "ref": None, "who": None, "said_proc": "임플"}
+    rejects = Counter()
+    pr.lines({"plan": ["train", "booking", t]}, rejects)
+    assert rejects["회복 호출 자리 없음(said_proc)"] == 1
+
+
 def _make(rich, n=6, **kw):
     return pr.make_skeletons(
         rich,
@@ -150,19 +193,12 @@ def test_probe_skeletons_inside_months_and_probe_patients(rich):
         assert days <= set(MONTHS)  # 기준일 창
         assert {d[:7] for d in keys["day"]} | keys["month"] <= set(MONTHS)  # 정답 날·달
         assert keys["patient"] <= PROBE  # 정답 환자
-        assert not r6_touches_other(s)
+        assert pr.inside_months(b, MONTHS)
         assert s["stage"] == pr.PROBE_STAGE and s["family"] in pr.FAMILY_QUOTA_1200
         # 고른 줄은 그 뼈대 줄 중 그 갈래의 하나
         ls = [(x["turn"], x["call"]) for x in pr.lines(s) if x["family"] == s["family"]]
         assert (s["line"]["turn"], s["line"]["call"]) in ls
     assert len({sks.plan_key(s["plan"]) for s in out}) == len(out)  # 서로 같은 뼈대 없음
-
-
-def r6_touches_other(s):
-    """시험 전용 달이 아닌 달에 기준일 창이 걸리면 True"""
-    return not {d.isoformat()[:7] for d in v.window_days(date.fromisoformat(s["today"]))} <= set(
-        MONTHS
-    )
 
 
 def test_probe_skeletons_skip_existing_plans(rich):
