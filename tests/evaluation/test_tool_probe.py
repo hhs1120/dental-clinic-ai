@@ -165,6 +165,19 @@ def test_recovery_without_a_callable_turn_is_counted():
     rejects = Counter()
     pr.lines({"plan": ["train", "booking", t]}, rejects)
     assert rejects["회복 호출 자리 없음(said_proc)"] == 1
+    # 셈은 남긴 뼈대 기준 — 턴이 둘이어도 뼈대 하나, 회복 없는 뼈대는 세지 않는다
+    ok = {**t, "said_proc": None}
+    assert (
+        pr.recovery_misses([{"plan": ["train", "booking", t, t]}, {"plan": ["a", "b", ok]}]) == 1
+    )
+
+
+def test_draw_does_not_count_recovery_of_dropped_attempts(rich, monkeypatch):
+    """뽑기(make_skeletons)는 뽑다 버린 시도의 회복 자리 셈을 rejects에 섞지 않는다"""
+    seen = []
+    real = pr.lines
+    monkeypatch.setattr(pr, "lines", lambda sk, rejects=None: seen.append(rejects) or real(sk))
+    assert _make(rich, 3) and seen and all(r is None for r in seen)
 
 
 def _make(rich, n=6, **kw):
@@ -734,18 +747,22 @@ def test_flagged_side_drops_pair(tmp_path):
     blind = json.loads(cc.blind_map_path(private, pr.PROBE_SET).read_text(encoding="utf-8"))
     bad = next(i for i, m in blind.items() if m["key"] == "pb-001-u")
     cc.results_dir(root).mkdir(parents=True)
-    for p in paths:
-        out = [
-            {
-                "id": d["id"],
-                "verdict": "flag" if d["id"] == bad else "pass",
-                "reason": "② 이어지지 않음" if d["id"] == bad else "",
-            }
-            for d in (json.loads(x) for x in p.read_text(encoding="utf-8").splitlines())
-        ]
-        (cc.results_dir(root) / f"{p.stem}.claude-code.jsonl").write_text(
-            "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in out), encoding="utf-8"
-        )
+
+    def answer(paths, bad):
+        for p in paths:
+            out = [
+                {
+                    "id": d["id"],
+                    "verdict": "flag" if d["id"] == bad else "pass",
+                    "reason": "② 이어지지 않음" if d["id"] == bad else "",
+                }
+                for d in (json.loads(x) for x in p.read_text(encoding="utf-8").splitlines())
+            ]
+            (cc.results_dir(root) / f"{p.stem}.claude-code.jsonl").write_text(
+                "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in out), encoding="utf-8"
+            )
+
+    answer(paths, bad)
     assert cc.import_verdicts(pr.PROBE_SET, root, private)["flag"] == 1
     kept, missing, changed = pr.after_check(pairs, root, private)
     assert [p[0]["meta"]["pair"] for p in kept] == ["pb-002"]
@@ -762,6 +779,14 @@ def test_flagged_side_drops_pair(tmp_path):
     again = json.loads(json.dumps(pairs))
     again[1][0]["prompt"].append({"role": "tool", "content": "created_at 2026-12-03T10:00"})
     assert [p[0]["meta"]["pair"] for p in pr.after_check(again, root, private)[0]] == ["pb-002"]
+    # 다시 내면(import 전) 옛 회차 판정은 쓰지 않는다 — 낸 뒤 회차의 판정만 받는다
+    paths = pr.check_export(pairs[:2], root, private, seed=5)
+    kept, missing, changed = pr.after_check(pairs, root, private)
+    assert kept == [] and missing == ["pb-001", "pb-002", "pb-003"] and changed == []
+    answer(paths, None)
+    assert cc.import_verdicts(pr.PROBE_SET, root, private)["flag"] == 0
+    kept, missing, changed = pr.after_check(pairs, root, private)
+    assert [p[0]["meta"]["pair"] for p in kept] == ["pb-002"] and missing == ["pb-003"]
 
 
 def _sk_family(n, fam):

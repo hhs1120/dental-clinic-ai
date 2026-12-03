@@ -28,8 +28,8 @@ round6._early_slots)를 시험 단계 난수(PROBE_STAGE)로 돌려 뽑는다.
   must(그 턴까지 must 값)}, id <뼈대 id>-f|u:<예 번호>
 - 블라인드 검사(§2.4·§6.2): build가 남긴 후보 짝(PROBE_PAIRS)을 check-export가 ctx_check.export(PROBE_SET, blind)로 낸다 —
   6차 SFT·C′를 검사한 에이전트와 다른 에이전트가 두 쪽을 섞어 쪽 표시 없이 읽고, 결과는 ctx_check import probe. 한쪽이라도
-  걸리면 짝째 빼고 다시 채우지 않는다(1.3배 여유로 채운다). check-export는 짝마다 보인 글의 해시를 남기고, 다시 build한
-  글이 판정받은 글과 다르면 그 짝은 판정을 쓰지 않고 뺀다
+  걸리면 짝째 빼고 다시 채우지 않는다(1.3배 여유로 채운다). check-export는 짝마다 보인 글의 해시와 낸 때 회차를 남기고(그 뒤
+  회차 판정만 받는다), 다시 build한 글이 판정받은 글과 다르면 그 짝은 판정을 쓰지 않고 뺀다
 - 크기·자르기: 크기 규칙·갈래 몫은 말투 작업 전 뼈대 채움 수로만(size_plan — §6.2), 자르기는 검사를 지나 남은 짝의
   빌드한 줄 갈래로 갈래 몫 차례(trim — 갈래 안 표본 층 돌기, PROBE_TRIM_STAGE) → PROBE. build는 시험지·비교 줄 파일(SEAL_REF_FILES)의
   sha256을 PROBE_RECORD_NAME에 남기고, seal은 그 기록과 지금 파일이 모두 같고 audit --probe가 통과할 때만 PROBE_SEAL_NAME을
@@ -221,6 +221,16 @@ def lines(sk: dict, rejects: Counter | None = None) -> list[dict]:
     return out
 
 
+def recovery_misses(skels: list[dict]) -> int:
+    """회복 호출 자리가 없는 시술 말(said_proc) 턴을 가진 뼈대 수 — 남긴 뼈대 기준(뽑다 버린 시도는 세지 않는다)"""
+    n = 0
+    for sk in skels:
+        c: Counter = Counter()
+        lines(sk, c)
+        n += c["회복 호출 자리 없음(said_proc)"] > 0
+    return n
+
+
 # ── 뽑기 ────────────────────────────────────────────────────
 
 
@@ -318,7 +328,7 @@ def make_skeletons(
                 if not got:
                     continue
                 by_family: dict[str, list[dict]] = {}
-                for x in lines(got, rejects):
+                for x in lines(got):
                     if left[x["family"]] > 0:
                         by_family.setdefault(x["family"], []).append(x)
                 if not by_family:
@@ -604,17 +614,19 @@ def pair_hash(pair: list[dict]) -> str:
 
 
 def judged_path(private: Path) -> Path:
-    """check-export가 낸 짝마다 보인 글의 sha256(시험지 말 대신 해시만, data/r6)"""
+    """check-export가 낸 짝마다 {hash: 보인 글의 sha256, round: 낸 때 판정 기록의 마지막 회차}(시험지 말 대신 해시만,
+    data/r6)"""
     return private / f"{PROBE_SET}.judged.json"
 
 
 def check_export(pairs: list[list[dict]], root: Path, private: Path, seed) -> list[Path]:
     """블라인드 검사 조각(ctx_check.export blind — 두 쪽 섞음, 쪽·짝 표시 없음, 지도는 private에만). 낸 짝의 보인 글
-    해시를 judged_path에 더한다(다시 낸 짝은 새 해시로)"""
+    해시와 낸 때의 마지막 판정 회차를 judged_path에 더한다(다시 낸 짝은 새 해시·회차로 — 옛 회차 판정은 쓰지 않는다)"""
     paths = cc.export(PROBE_SET, ctx_rows(pairs), root, seed, blind=True, private=private)
     path = judged_path(private)
     judged = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    judged |= {p[0]["meta"]["pair"]: pair_hash(p) for p in pairs}
+    last = max(cc.last_round(root, PROBE_SET, private).values(), default=0)
+    judged |= {p[0]["meta"]["pair"]: {"hash": pair_hash(p), "round": last} for p in pairs}
     path.write_text(json.dumps(judged, ensure_ascii=False, indent=1), encoding="utf-8")
     return paths
 
@@ -622,17 +634,17 @@ def check_export(pairs: list[list[dict]], root: Path, private: Path, seed) -> li
 def after_check(
     pairs: list[list[dict]], root: Path = r6.LLM_ROOT, private: Path = R6
 ) -> tuple[list[list[dict]], list[str], list[str]]:
-    """(남는 짝, 판정이 없는 짝 id, 판정받은 글과 지금 글이 달라 뺀 짝 id). 남는 짝 = 판정이 있고 판정받은 글 그대로이며
-    한쪽도 걸리지 않은 짝(걸린 짝은 짝째 — ctx_check.dropped, 다시 채우지 않음)"""
-    seen, gone = cc.checked(root, PROBE_SET, private), cc.dropped(root, PROBE_SET, private)
+    """(남는 짝, 판정이 없는 짝 id, 판정받은 글과 지금 글이 달라 뺀 짝 id). 남는 짝 = 마지막으로 낸 뒤 회차의 판정이
+    있고 판정받은 글 그대로이며 한쪽도 걸리지 않은 짝(걸린 짝은 짝째 — ctx_check.dropped, 다시 채우지 않음)"""
+    seen, gone = cc.last_round(root, PROBE_SET, private), cc.dropped(root, PROBE_SET, private)
     path = judged_path(private)
     judged = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     kept, missing, changed = [], [], []
     for p in pairs:
         pid = p[0]["meta"]["pair"]
-        if pid not in seen or pid not in judged:
+        if pid not in judged or seen.get(pid, 0) <= judged[pid]["round"]:
             missing.append(pid)
-        elif judged[pid] != pair_hash(p):
+        elif judged[pid]["hash"] != pair_hash(p):
             changed.append(pid)
         elif pid not in gone:
             kept.append(p)
@@ -845,12 +857,12 @@ def skeletons_cmd(jobs: int = 1) -> int:
     ]
     keep = [s for s in new if inside_months(s) and not scenario_keys(s)["patient"] - hold]
     out_of = len(new) - len(keep)
-    inside = keep
-    r6.write_skeletons(inside, PROBE_SKELETONS)
-    fill = Counter(s["family"] for s in inside)
+    r6.write_skeletons(keep, PROBE_SKELETONS)
+    fill = Counter(s["family"] for s in keep)
     print(
-        f"시험지 뼈대 {len(inside)}개(뽑은 수 {len(rows)}, 정답 계산 탈락 {len(errors)}, 달·환자 밖 {out_of}) → {PROBE_SKELETONS}"
+        f"시험지 뼈대 {len(keep)}개(뽑은 수 {len(rows)}, 정답 계산 탈락 {len(errors)}, 달·환자 밖 {out_of}) → {PROBE_SKELETONS}"
     )
+    print(f"회복 호출 자리 없음(said_proc) 뼈대 {recovery_misses(keep)}")
     print("갈래별 채움:", {f: fill[f] for f in FAMILY_QUOTA_1200}, "· 목표 뼈대:", need())
     print(f"크기 규칙 → 처음 보는 말투 {size_rule(fill)}문항")
     print(f"뽑다 버린 수 {sum(rejects.values())}:", dict(rejects.most_common(12)))

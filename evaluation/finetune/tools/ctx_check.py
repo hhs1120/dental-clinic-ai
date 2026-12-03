@@ -3,7 +3,7 @@
 
 - 입력: 이미 빌드된 줄 파일(jsonl, grpo 줄 모양 — `prompt`의 앞 대화·이번 말, `gold_turn`, `meta.turn`). 줄이 아니라
   대화(변형 = 뼈대 id + 변형 번호, `variant_key`) 하나가 검사 단위다. 시험지 줄은 짝 열쇠 `pair`·쪽 `side`를 더 가진다
-- 걸림 기준은 CRITERIA 그대로. 걸린 대화는 같은 뼈대로 말만 다시 채워(말투 작업과 같은 경로) 6차 전용 덮어쓰기 캐시
+- 걸림 기준은 criteria(blind) 그대로(시험지만 BLIND_CRITERIA 덧붙임). 걸린 대화는 같은 뼈대로 말만 다시 채워(말투 작업과 같은 경로) 6차 전용 덮어쓰기 캐시
   CHECK_CACHE에 쓴다 — 키에 SFT6_CHECK_STAGE. 5차 llm/cache.jsonl은 읽기만(overlay는 사본을 돌려준다). 다시 채운 뒤에도
   걸리면 그 변형만 뺀다(dropped). 시험지(blind)는 다시 채우지 않고 한쪽이라도 걸리면 짝째 뺀다
 - 폴더: 조각 `<root>/jobs/ctx/ctx-<세트>-NNN.jsonl`, 결과 `<root>/results/ctx/ctx-<세트>-NNN.claude-code.jsonl`(둘 다
@@ -21,7 +21,8 @@ Claude Code 경로: export가 낸 조각마다 보조 에이전트(general-purpo
 > `<조각>`은 JSONL이고 한 줄이 대화 하나다 — `id`, `turns`(`user` 직원 말, `reply` 비서 답, 마지막 답은 빈칸일 수
 > 있다), `gold`(턴마다 그 말이 가르칠 도구 호출 `tools`·`args` — 뼈대의 정답). 아래 기준으로 대화마다 통과 또는 걸림을
 > 정한다. 맞춤법·말투 취향은 걸지 않는다.
-> 기준: (이 모듈의 CRITERIA 글을 그대로 붙여 준다)
+> 기준: (이 모듈의 criteria(blind) 글을 그대로 붙여 준다 — export가 찍는다. 시험지 조각만 "낯선 표현 자체는 걸지
+> 않는다"가 붙는다)
 > 1. 대화마다 직접 읽고 판단한다(코드나 규칙으로 찍어내지 않는다).
 > 2. `evaluation/finetune/tools/llm/r6/results/ctx/<조각 파일 이름에서 .jsonl을 뺀 것>.claude-code.jsonl`에 대화마다 한 줄
 >    `{"id": <대화 id>, "verdict": "pass" | "flag", "reason": <걸림이면 어느 기준(①~④)과 이유 한 문장, 통과면 빈 문자열>}`
@@ -47,9 +48,9 @@ CRITERIA = (
     "② 앞 대화와 이어지지 않거나 뜻이 정해지지 않는 말. "
     "③ 뼈대가 가르치려는 상황(날짜 없음·시술 없음 등)을 말이 드러내지 못하거나 정답(gold)과 어긋남. "
     "④ 말이 뼈대에 없는 조건을 덧붙인 경우만(뼈대에 없는 날짜·시각·사람·요구가 끼어듦). "
-    "뼈대 조합 자체의 현실성은 걸지 않는다. 맞춤법·말투 취향은 걸지 않는다. "
-    "낯선 표현 자체는 걸지 않는다."
+    "뼈대 조합 자체의 현실성은 걸지 않는다. 맞춤법·말투 취향은 걸지 않는다."
 )
+BLIND_CRITERIA = " 낯선 표현 자체는 걸지 않는다."  # 시험지(blind)에만 — 처음 보는 쪽 말투를 낯섦으로 걸지 않게(§6.4)
 CHUNK = 90  # 조각 하나의 대화 수(설계 §2.4 — 80~100)
 SFT6_CHECK_STAGE = "tool_train_sft6_check"  # 다시 채운 말의 덮어쓰기 캐시 키 단계(§2.4)
 CHECK_CACHE = phrasing.LLM_DIR / "r6" / "check_cache.jsonl"
@@ -57,6 +58,17 @@ BLIND_STAGE = "tool_ctx_blind"  # 시험지 조각 섞기 난수 단계(§6.4)
 DIALOG_AFTER = "앞 대화:\n"
 NOW_MARK = "이번 말: "
 TODAY_MARK = "\n오늘: "
+
+
+def criteria(blind: bool) -> str:
+    """에이전트에 붙여 줄 걸림 기준 — 시험지(blind) 조각만 BLIND_CRITERIA를 덧붙인다"""
+    return CRITERIA + (BLIND_CRITERIA if blind else "")
+
+
+def _check_name(set_name: str) -> None:
+    """세트 이름에 '-'가 있으면 조각 glob(ctx-<세트>-*)이 다른 세트의 조각을 잡는다 — 막는다"""
+    if "-" in set_name:
+        raise ValueError(f"세트 이름 {set_name!r}에 '-' — 조각 이름이 다른 세트와 겹친다")
 
 
 def split_key(variant_key: str) -> tuple[str, int]:
@@ -77,6 +89,8 @@ def _history(text: str) -> list[tuple[str, str]]:
             continue
         elif turns and turns[-1][1]:
             turns[-1][1] += "\n" + line
+        elif line.strip():
+            print(f"앞 대화의 표시 없는 줄을 버림: {line[:40]!r}", file=sys.stderr)
     return [(u, r.strip()) for u, r in turns]
 
 
@@ -142,7 +156,8 @@ def _chunk_path(root: Path, set_name: str, n: int) -> Path:
 
 
 def _blind_chunks(items: list[dict], size: int, rng: random.Random) -> list[list[dict]]:
-    """짝 두 쪽이 서로 다른 조각에 들게 나눈다 — 짝 차례를 섞고 j번째 짝의 한 쪽은 j % k, 다른 쪽은 그 다음 칸 이후"""
+    """짝 두 쪽이 서로 다른 조각에 들게 나눈다 — 짝 차례를 섞고 j번째 짝의 한 쪽은 j % k, 다른 쪽은 다른 조각 중
+    가장 적게 찬 곳(같으면 난수로) — 조각마다 size + 1 이하"""
     pairs: dict[str, list[dict]] = defaultdict(list)
     for d in items:
         pairs[d["pair"]].append(d)
@@ -160,7 +175,9 @@ def _blind_chunks(items: list[dict], size: int, rng: random.Random) -> list[list
         rng.shuffle(sides)
         c = j % k
         chunks[c].append(sides[0])
-        chunks[(c + 1 + rng.randrange(k - 1)) % k].append(sides[1])
+        others = [i for i in range(k) if i != c]
+        low = min(len(chunks[i]) for i in others)
+        chunks[rng.choice([i for i in others if len(chunks[i]) == low])].append(sides[1])
     for c in chunks:
         rng.shuffle(c)
     return [c for c in chunks if c]
@@ -175,8 +192,14 @@ def export(
     chunk: int = CHUNK,
     private: Path = r6.R6,
 ) -> list[Path]:
-    """줄 → 조각 파일 목록. 옛 조각(같은 세트)은 지운다. blind면 짝 두 쪽을 섞고 쪽·짝 표시를 지운 id(c-NNNN)로 내며
-    id → {key, pair}는 조각 밖 지도 파일에만 둔다(§6.4)"""
+    """줄 → 조각 파일 목록. 옛 조각(같은 세트)은 지운다. blind면 짝 두 쪽을 섞고 쪽·짝 표시를 지운 id(c-<세트>-NNNN)로
+    내며 id → {key, pair}는 조각 밖 지도 파일에만 둔다(§6.4). 판정 기록이 있는 세트를 다른 방식(blind·일반)으로 내면
+    옛 기록이 섞이므로 멈춘다(다른 세트 이름으로)"""
+    _check_name(set_name)
+    if any(e["blind"] != blind for e in _log(root, private) if e["set"] == set_name):
+        raise ValueError(
+            f"세트 {set_name}은 다른 방식(blind {not blind})의 판정 기록이 있다 — 다른 세트 이름으로"
+        )
     found = dialogs(rows)
     jobs_dir(root).mkdir(parents=True, exist_ok=True)
     for old in jobs_dir(root).glob(f"ctx-{set_name}-*.jsonl"):
@@ -242,6 +265,7 @@ def _log(root: Path, private: Path) -> list[dict]:
 def import_verdicts(set_name: str, root: Path, private: Path = r6.R6) -> dict[str, int]:
     """그 세트의 결과 파일 → 판정 기록에 한 회차로 추가하고 그 세트의 결과 파일만 치운다. 조각에 있는데 판정이 없는
     대화 수를 missing으로 센다(있으면 기록하지 않는다). blind 세트는 지도로 짝 열쇠에 되돌려 data/r6 기록에 쓴다"""
+    _check_name(set_name)
     expected = [
         d["id"]
         for f in sorted(jobs_dir(root).glob(f"ctx-{set_name}-*.jsonl"))
@@ -293,6 +317,15 @@ def flagged(root: Path, set_name: str, private: Path = r6.R6) -> set[str]:
 def checked(root: Path, set_name: str, private: Path = r6.R6) -> set[str]:
     """판정 기록이 있는 열쇠(통과·걸림 무관) — 6차 빌드가 판정 없는 train 변형을 잡는다(§2.4)"""
     return {e["key"] for e in _log(root, private) if e["set"] == set_name}
+
+
+def last_round(root: Path, set_name: str, private: Path = r6.R6) -> dict[str, int]:
+    """열쇠마다 판정 기록의 마지막 회차 — 시험지 check-export가 낸 뒤 회차의 판정만 받게(§6.2)"""
+    out: dict[str, int] = {}
+    for e in _log(root, private):
+        if e["set"] == set_name:
+            out[e["key"]] = max(out.get(e["key"], 0), e["round"])
+    return out
 
 
 def latest_flagged(root: Path, set_name: str, private: Path = r6.R6) -> set[str]:
@@ -378,6 +411,7 @@ def main(argv=None) -> int:
         seed = _seed() if args.seed is None else args.seed
         for p in export(args.set, rows, root, seed, blind=args.blind):
             print(p)
+        print(f"기준(에이전트 지시에 그대로):\n{criteria(args.blind)}")
         return 0
     report = import_verdicts(args.set, root)
     print(", ".join(f"{k} {v}" for k, v in report.items()))

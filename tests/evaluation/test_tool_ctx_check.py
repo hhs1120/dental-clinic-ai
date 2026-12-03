@@ -243,3 +243,46 @@ def test_blind_needs_two_sided_pairs_and_plain_export_clears_map(tmp_path):
     assert cc.blind_map_path(priv, "test").exists()
     cc.export("test", [row("tr-001-1", 1, 0, ["말"])], tmp_path, seed=1, private=priv)
     assert not cc.blind_map_path(priv, "test").exists()  # 옛 지도가 남아 섞이지 않는다
+
+
+def test_blind_chunks_stay_within_size(tmp_path):
+    """시험지 조각도 chunk 크기 안팎(많아야 하나 넘음) — 짝 다른 쪽은 가장 적게 찬 다른 조각에"""
+    for seed in range(5):
+        for size in (3, 10):
+            paths = cc.export(
+                "test", pairs(45), tmp_path, seed=seed, blind=True, chunk=size, private=tmp_path
+            )
+            assert max(len(chunk_dialogs([p])) for p in paths) <= size + 1
+
+
+def test_set_name_without_dash_and_mode_is_fixed(tmp_path):
+    """세트 이름에 '-'가 있으면 조각 glob이 다른 세트를 잡는다 — 막는다. 판정 기록이 있는 세트는 blind·일반을 바꿔
+    내지 않는다(옛 기록이 섞인다)"""
+    priv = tmp_path / "priv"
+    with pytest.raises(ValueError, match="-"):
+        cc.export("sft6-x", [row("tr-001-1", 1, 0, ["말"])], tmp_path, seed=1, private=priv)
+    with pytest.raises(ValueError, match="-"):
+        cc.import_verdicts("sft6-x", tmp_path, priv)
+    cc.export("test", pairs(1), tmp_path, seed=1, blind=True, private=priv)
+    ids = [d["id"] for d in chunk_dialogs(sorted(cc.jobs_dir(tmp_path).glob("ctx-test-*")))]
+    cc.results_dir(tmp_path).mkdir(parents=True)
+    (cc.results_dir(tmp_path) / "ctx-test-000.claude-code.jsonl").write_text(
+        "".join(json.dumps({"id": i, "verdict": "pass", "reason": ""}) + "\n" for i in ids),
+        encoding="utf-8",
+    )
+    assert cc.import_verdicts("test", tmp_path, priv)["pass"] == 2
+    with pytest.raises(ValueError, match="blind"):
+        cc.export("test", [row("tr-001-1", 1, 0, ["말"])], tmp_path, seed=1, private=priv)
+
+
+def test_unfamiliar_wording_rule_only_for_blind():
+    """'낯선 표현 자체는 걸지 않음'은 시험지(blind) 지시에만 — 학습 줄 검사에는 붙지 않는다"""
+    assert "낯선 표현" not in cc.CRITERIA and "낯선 표현" in cc.criteria(blind=True)
+    assert cc.criteria(blind=False) == cc.CRITERIA
+
+
+def test_history_warns_on_unmarked_line(capsys):
+    """표시(직원·AI 비서·카드) 없는 줄이 답 앞에 오면 버리되 경고한다"""
+    got = cc._history("직원: 첫 말\n이어지는 직원 말\nAI 비서: 답\n둘째 줄")
+    assert got == [("첫 말", "답\n둘째 줄")]
+    assert "이어지는 직원 말" in capsys.readouterr().err
