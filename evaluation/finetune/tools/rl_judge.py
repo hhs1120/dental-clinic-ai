@@ -13,7 +13,11 @@
 - 함께 내는 것(§7.3): 익숙한 쪽 같은 표, 떨어짐(익숙한 − 처음 보는) 비교(짝 문항 차의 차를 같은 순열 검정 — 판정 아님),
   갈래별 표, 차림별 짐작 초안(−1) 수, ㉳(stabilized — 출발점 표본 1≤m≤SAMPLE_N−1인 문항 중 m=SAMPLE_N이 된 비율, G 대 K
   짝 McNemar). report가 §7.6 항목 표를 마크다운으로 낸다 — 이 모듈이 계산하지 않는 항목(EXTRA_ITEMS)은 extra로 받아
-  그대로 적고 없으면 "(미기입)". 성공 문장(SUCCESS_LINE)은 R1이 설 때만, §1.1 한 줄(HEADLINE)은 조작 확인(§6.3)도 넘을 때만
+  그대로 적고 없으면 "(미기입)". 성공 문장(SUCCESS_LINE)은 R1이 설 때만, §1.1 한 줄(HEADLINE)은 조작 확인(§6.3)도 넘을 때만.
+  검증 줄 표(§8.1 — 대조군도 같은 검증 줄을 채점해 표에): --hold-arm 차림마다 맞힌 수·−1
+- stage(R7 확인, §7.4): stage_eval 출력(out/stage_<label>_<분할>.jsonl) S·G1·G2·K1·K2 → 시나리오 단위 과제 성공
+  (assistant_score.score_run과 같은 정의), 짝 McNemar 한쪽(G1·G2 대 S, G1 대 K1·G2 대 K2), 방향(G 두 시드 평균 ≥ S,
+  ≥ K 두 시드 평균) 참·거짓. 유의는 요구하지 않는다
 
 채점 파일(score의 출력): 줄마다 {id, ok, neg, m}. 차림 이름은 O·G1·G2·K1·K2(·K+ 참고).
 
@@ -22,7 +26,10 @@
   python -m evaluation.finetune.tools.rl_judge r1 PROBE --arm O=… --arm G1=… --arm G2=… --arm K1=… --arm K2=… \
       --veto G1=OUT.json --veto G2=OUT.json
   python -m evaluation.finetune.tools.rl_judge report PROBE --arm …(r1과 같음, K+=… 참고) --veto … \
-      [--pool PICKED --pool-arm O=… …] [--manip MANIP.json] [--extra EXTRA.json] [--out REPORT.md]
+      [--pool PICKED --pool-arm O=… …] [--hold-arm NAME=SCORED …] [--manip MANIP.json] [--extra EXTRA.json] \
+      [--out REPORT.md]
+  python -m evaluation.finetune.tools.rl_judge stage --split dev3|dev2 --arm S=… --arm G1=… --arm G2=… --arm K1=… \
+      --arm K2=…
 
 ROWS·PROBE·PICKED는 줄 파일(jsonl, PROBE는 meta {pair, side, family, cluster}), TEXTS·START·STEP은 노트북 글 파일,
 LOG는 학습 기록(JSON — 숫자 목록, {kl} 목록, 또는 trainer_state의 log_history), EXTRA는 EXTRA_ITEMS 이름 → 글
@@ -51,6 +58,7 @@ SAMPLE_N = 8  # ㉳ 문항마다 온도 표본 수 — m = SAMPLE_N이면 늘 �
 _CHUNK = 5_000  # 뒤집기·다시 뽑기를 한 번에 계산하는 줄 수(메모리)
 SEEDS = {"G": ("G1", "G2"), "K": ("K1", "K2")}  # 시드 평균을 내는 차림(§7.2)
 ARMS = ("O", *SEEDS["G"], *SEEDS["K"])  # 판정에 쓰는 차림 — O = 출발점 S의 끝
+STAGE_ARMS = ("S", *SEEDS["G"], *SEEDS["K"])  # R7 확인 차림(§7.4 — stage_eval 이름표)
 SIDES = ("unseen", "familiar")  # 시험지 두 쪽(probe.SIDES) — 판정은 처음 보는 쪽
 EXTRA_ITEMS = (  # §7.6 항목 중 이 모듈이 계산하지 않아 extra로 받는 것
     "관문 결과",
@@ -338,11 +346,12 @@ def report(
     vetoes: dict[str, dict],
     *,
     pool: dict[str, dict] | None = None,
+    hold: dict[str, dict] | None = None,
     manip: dict | None = None,
     extra: dict[str, str] | None = None,
 ) -> str:
     """§7.6 보고 표(마크다운) — arms는 차림 → 시험지 채점(grade 결과, 두 쪽 모두), meta는 시험지 id → meta, vetoes는
-    G 시드 → veto 결과, pool은 고른 줄 채점(㉳ (가) 참고), manip은 probe.manip_check 결과, extra는 EXTRA_ITEMS → 글.
+    G 시드 → veto 결과, pool은 고른 줄 채점(㉳ (가) 참고), hold는 차림 → 검증 줄 채점(§8.1 표), manip은 probe.manip_check 결과, extra는 EXTRA_ITEMS → 글.
     시험지 문항이 빠진 차림이 있으면 ValueError"""
     extra = extra or {}
     order = [a for a in (*ARMS, "K+") if a in arms]
@@ -417,7 +426,15 @@ def report(
     )
     if pool:
         lines += _stab_lines(pool, "(가) 참고 — 고른 줄(K가 정답을 봤으므로 일반화 증거 아님)")
-    lines += ["## 조작 확인(§6.3)", ""]
+    lines += ["## 검증 줄(§8.1 — 차림마다 같은 검증 줄)", ""]
+    if hold:
+        lines += ["| 차림 | 줄 | 맞힘 | −1 |", "|---|---|---|---|"]
+        for a, g in hold.items():
+            ok, neg = sum(x["ok"] for x in g.values()), sum(x["neg"] for x in g.values())
+            lines.append(f"| {a} | {len(g)} | {ok} | {neg} |")
+    else:
+        lines.append("- (미기입)")
+    lines += ["", "## 조작 확인(§6.3)", ""]
     if manip:
         lines.append(
             f"- 6차 SFT 기준 차 {manip['sft']:.3f} · 묶음 기준 차 {manip['pool']:.3f} · "
@@ -487,6 +504,60 @@ def _family_lines(arms: dict, meta: dict, ids: dict, order: list[str]) -> list[s
     return lines + [""]
 
 
+# ── R7 확인 — dev3·dev2 도구 단계(§7.4) ─────────────────────
+
+
+def stage_success(scenarios: list[dict], rows: list[dict]) -> dict[str, int]:
+    """stage_eval 줄 → 시나리오 id → 과제 성공(0·1) — score_run과 같은 정의(턴 meta 포함). 줄 없는 시나리오는 뺀다"""
+    from evaluation.assistant_score import score_run
+
+    by_id = {r["id"]: r for r in rows}
+    return {
+        sc["id"]: int(score_run([sc], [by_id[sc["id"]]])["task_success"] == 1)
+        for sc in scenarios
+        if sc["id"] in by_id
+    }
+
+
+def stage_check(success: dict[str, dict[str, int]]) -> dict:
+    """차림(STAGE_ARMS) → 시나리오 성공 → {n, rate, p: 짝 → McNemar 한쪽 p(앞 차림이 이김), direction}. 방향 = G 두 시드
+    평균 ≥ S, ≥ K 두 시드 평균(§7.4). 차림마다 시나리오 집합이 다르면 ValueError"""
+    ids = sorted(success["S"])
+    for a in STAGE_ARMS:
+        if sorted(success[a]) != ids:
+            raise ValueError(f"{a}의 시나리오가 S와 다르다 — 같은 분할·A 줄로 돈 stage_eval인지")
+    rate = {a: statistics.fmean(success[a][i] for i in ids) for a in STAGE_ARMS}
+    pairs = [(g, "S") for g in SEEDS["G"]] + list(zip(SEEDS["G"], SEEDS["K"], strict=True))
+    p = {}
+    for x, y in pairs:
+        b = sum(success[x][i] > success[y][i] for i in ids)
+        c = sum(success[y][i] > success[x][i] for i in ids)
+        p[f"{x} 대 {y}"] = mcnemar_one_sided(b, c)
+    g = statistics.fmean(rate[a] for a in SEEDS["G"])
+    k = statistics.fmean(rate[a] for a in SEEDS["K"])
+    return {"n": len(ids), "rate": rate, "p": p, "direction": g >= rate["S"] and g >= k}
+
+
+def stage_lines(res: dict, split: str) -> list[str]:
+    lines = [
+        f"## R7 확인 — {split} 도구 단계(시나리오 {res['n']})",
+        "",
+        "| 차림 | 과제 성공 |",
+        "|---|---|",
+    ]
+    lines += [f"| {a} | {_pct(r)} |" for a, r in res["rate"].items()]
+    lines += ["", "| 짝 | 한쪽 p(앞이 이김) |", "|---|---|"]
+    lines += [f"| {k} | {v:.5f} |" for k, v in res["p"].items()]
+    verdict = "참" if res["direction"] else "거짓"
+    return lines + ["", f"- 방향(G 두 시드 평균 ≥ S, ≥ K 두 시드 평균): {verdict}"]
+
+
+def _stage_scenarios(split: str) -> list[dict]:
+    from evaluation.assistant import load_scenarios
+
+    return load_scenarios(split)
+
+
 # ── CLI ─────────────────────────────────────────────────
 
 
@@ -542,9 +613,13 @@ def main(argv: list[str] | None = None) -> None:
         p.add_argument("--veto", action="append", help="G 시드=veto 출력 JSON")
     p.add_argument("--pool", type=Path, help="고른 줄 파일(㉳ (가) 참고)")
     p.add_argument("--pool-arm", action="append", help="차림=고른 줄 채점 파일")
+    p.add_argument("--hold-arm", action="append", help="차림=검증 줄 채점 파일(§8.1 표)")
     p.add_argument("--manip", type=Path)
     p.add_argument("--extra", type=Path)
     p.add_argument("--out", type=Path)
+    p = sub.add_parser("stage")
+    p.add_argument("--split", choices=("dev3", "dev2"), required=True)
+    p.add_argument("--arm", action="append", required=True, help="차림=stage_eval 출력 파일")
     a = ap.parse_args(argv)
 
     def read_json(path: Path):
@@ -567,6 +642,14 @@ def main(argv: list[str] | None = None) -> None:
         if a.out:
             a.out.write_text(text + "\n", encoding="utf-8")
         print(text)
+        return
+    if a.cmd == "stage":
+        scs = _stage_scenarios(a.split)
+        got = _named(a.arm, _jsonl)
+        if set(got) != set(STAGE_ARMS):
+            raise SystemExit(f"--arm은 {', '.join(STAGE_ARMS)} 모두")
+        res = stage_check({n: stage_success(scs, rows) for n, rows in got.items()})
+        print("\n".join(stage_lines(res, a.split)))
         return
     meta = {i: r["meta"] for i, r in _rows(a.probe).items()}
     arms = _named(a.arm, _grades)
@@ -592,6 +675,7 @@ def main(argv: list[str] | None = None) -> None:
         meta,
         vetoes,
         pool=pool,
+        hold=_named(a.hold_arm, _grades) or None,
         manip=read_json(a.manip) if a.manip else None,
         extra=read_json(a.extra) if a.extra else None,
     )

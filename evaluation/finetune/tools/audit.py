@@ -79,6 +79,7 @@ recover·done_after의 "요청 없는 초안"·tokens 비율. 풀 + grpo_train�
 
 6차(--data r6, 4B RL 설계 §2.5): 같은 검사를 data/r6의 줄 파일로(뼈대는 skeletons.json + skeletons_r6.json), 더해서
 - boost: 학습 전 4B 0점 보강 대상 층(round6.boost_strata)마다 train 줄 ≥ kinds.RARE_MAX
+- 시험 전용 달: verify check_r6_months 그대로(§2.2 — make verify와 같은 함수)
 reserved는 5차·6차 모두 holdout(dev3·시험지) 환자도 본다(reserved_set — holdout이 없으면 5차와 같다).
 shortfall(실패한 하한 칸 → 모자란 줄 수)·row_cells(줄이 세는 칸)는 규칙을 바꾸지 않는 구조 함수 — round6 build의 흔한
 층 상한·되살리기(§2.1)가 읽는다
@@ -1945,6 +1946,14 @@ def main(argv=None) -> int:
         folder, skeleton_files = round6.R6, [SKELETONS, round6.R6_SKELETONS]
         boost = round6.boost_strata()
     checks, counts, n = run_checks(folder, skeleton_files, boost)
+    if (
+        args.data == "r6"
+    ):  # 시험 전용 달(4B RL 설계 §2.2) — make verify와 같은 검사를 H2 길목에서도
+        from generator.verify import assistant_scenarios as av
+
+        checks["시험 전용 달(verify check_r6_months)"] = [
+            f"{x['file']} {x['id']} {x['problem']}" for x in av.check_r6_months(None, None)
+        ]
     print(f"train {n}행 · 종류별 표 → {folder / 'audit_kinds.txt'}")
     for k, c in sorted(counts.items()):
         print(f"  짝 {k}: {c}")

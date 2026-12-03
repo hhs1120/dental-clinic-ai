@@ -396,3 +396,61 @@ def test_family_table_one_sided_family_and_neg_both_sides():
 def test_stab_pool_needs_start():
     with pytest.raises(ValueError, match="O"):
         rj._stab_lines({"G1": {}}, "(가)")
+
+
+def _stage_sc(i):
+    gold = {"tools": ["prep_rows"], "args": {"date": "2026-12-02"}, "end": None}
+    return {"id": f"as-{i:03d}", "type": "lookup", "turns": [{"user": "x", "gold": gold}]}
+
+
+def _stage_row(i, ok):
+    call = {"name": "prep_rows", "args": {"date": "2026-12-02"}, "ok": True}
+    return {
+        "id": f"as-{i:03d}",
+        "turns": [{"tool_calls": [call] if ok else [], "end_state": None}],
+    }
+
+
+def test_stage_scenario_success_mcnemar_and_direction(tmp_path, capsys, monkeypatch):
+    """R7 확인(4B RL 설계 §7.4) — stage_eval 줄 → 시나리오 단위 과제 성공, 짝 McNemar 한쪽(G 시드 대 S·대 같은 시드 K),
+    방향(G 두 시드 평균 ≥ S, ≥ K 두 시드 평균)"""
+    scs = [_stage_sc(i) for i in range(20)]
+    wins = {"S": 10, "G1": 16, "G2": 14, "K1": 12, "K2": 13}
+    rows = {a: [_stage_row(i, i < n) for i in range(20)] for a, n in wins.items()}
+    got = rj.stage_check({a: rj.stage_success(scs, r) for a, r in rows.items()})
+    assert got["n"] == 20 and got["rate"]["G1"] == 0.8
+    assert got["p"]["G1 대 S"] == pytest.approx(rj.mcnemar_one_sided(6, 0))
+    assert got["p"]["G2 대 K2"] == pytest.approx(rj.mcnemar_one_sided(1, 0))
+    assert got["direction"] is True
+    rows["K1"] = [_stage_row(i, True) for i in range(20)]  # K 평균 16.5 > G 평균 15
+    assert (
+        rj.stage_check({a: rj.stage_success(scs, r) for a, r in rows.items()})["direction"]
+        is False
+    )
+    # 차림마다 시나리오가 다르면 멈춤
+    short = {a: rj.stage_success(scs, r) for a, r in rows.items()}
+    short["S"].pop("as-000")
+    with pytest.raises(ValueError):
+        rj.stage_check(short)
+    # CLI — stage_eval 출력 파일을 차림별로
+    args = []
+    for a, r in rows.items():
+        f = tmp_path / f"stage_{a}_dev3.jsonl"
+        f.write_text("".join(json.dumps(x) + "\n" for x in r), encoding="utf-8")
+        args += ["--arm", f"{a}={f}"]
+    monkeypatch.setattr(rj, "_stage_scenarios", lambda split: scs if split == "dev3" else None)
+    rj.main(["stage", "--split", "dev3", *args])
+    out = capsys.readouterr().out
+    assert "G1 대 S" in out and "방향" in out and "거짓" in out
+
+
+def test_report_hold_arms_table(monkeypatch):
+    """§8.1 대조군도 같은 검증 줄을 채점해 표에 — --hold-arm 차림마다 맞힌 수·−1"""
+    monkeypatch.setattr(rj, "PERM_N", 500)
+    monkeypatch.setattr(rj, "BOOT_N", 100)
+    meta, arms = _probe_fixture(_scores())
+    vetoes = {g: {"ga": False, "na": False, "da": False, "r1_reject": False} for g in ("G1", "G2")}
+    hold = {"K1": _grades(ok=IDS[:15], neg=("a",)), "S": _grades()}
+    out = rj.report(arms, meta, vetoes, hold=hold)
+    assert "| K1 | 29 | 15 | 1 |" in out and f"| S | 29 | {len(IDS)} | 0 |" in out
+    assert "검증 줄" in rj.report(arms, meta, vetoes)  # 없으면 (미기입)

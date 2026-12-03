@@ -369,9 +369,9 @@ def test_shortfall_matches_contrast_and_coverage_failures():
     assert need[f"boost:{kinds.pick_kind(rows[0])}"] == kinds.RARE_MAX - 3
 
 
-def test_audit_data_r6_reads_r6_folder(tmp_path, monkeypatch):
+def test_audit_data_r6_reads_r6_folder(tmp_path, monkeypatch, capsys):
     """audit --data r6는 R6 줄 파일을 읽고 5차 줄 파일(sft/grpo_train·valid·coverage)을 열지 않는다. 뼈대는
-    skeletons.json·skeletons_r6.json 둘 다 읽는다"""
+    skeletons.json·skeletons_r6.json 둘 다 읽는다. 시험 전용 달 검사(verify check_r6_months)도 H2 길목에서 돈다"""
     import sqlite3
 
     from evaluation.finetune.tools import audit
@@ -405,7 +405,13 @@ def test_audit_data_r6_reads_r6_folder(tmp_path, monkeypatch):
     seen = []
     real = audit.fail_args
     monkeypatch.setattr(audit, "fail_args", lambda sks_: seen.extend(sks_) or real(sks_))
+    month_bad = [
+        {"file": "sft_train.jsonl", "id": "r6-001-1:1", "problem": "뼈대가 시험 전용 달에 닿음"}
+    ]
+    monkeypatch.setattr(v, "check_r6_months", lambda *a: month_bad)
     assert audit.main(["--data", "r6"]) == 1  # 한 줄짜리 묶음이라 하한 칸이 모자란다
+    out = capsys.readouterr().out
+    assert "[FAIL] 시험 전용 달" in out and "r6-001-1:1 뼈대가 시험 전용 달에 닿음" in out
     assert {s["id"] for s in seen} == {"tr-001", "r6-001"}
     assert (r6dir / "audit_kinds.txt").exists() and not (five / "audit_kinds.txt").exists()
     assert sorted(p.name for p in five.iterdir()) == [
