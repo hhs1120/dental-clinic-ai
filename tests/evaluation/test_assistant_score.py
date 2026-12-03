@@ -448,8 +448,8 @@ def test_makefile_c_run_uses_finetune_group():
     """C(TOOL_ALIAS=…) 실행은 mlx-lm이 있는 finetune 그룹으로 — A(별칭 없음)는 기본 그룹 그대로"""
     text = (ev.ROOT / "Makefile").read_text(encoding="utf-8")
     lines = text.split("\nassistant-eval:\n", 1)[1].splitlines()
-    recipe = next(x for x in lines if "uv run" in x)  # 앞줄은 SPLIT 막기(dev·dev2만)
-    assert "filter-out dev dev2,$(SPLIT)" in lines[0]
+    recipe = next(x for x in lines if "uv run" in x)  # 앞줄은 SPLIT 막기(dev·dev2·dev3만)
+    assert "filter-out dev dev2 dev3,$(SPLIT)" in lines[0]
     assert "$(if $(filter-out chat,$(TOOL_ALIAS)),--group finetune)" in recipe
     assert "$(if $(PLAN),--plan)" in recipe and "$(if $(RERUN_MODEL),--rerun-model)" in recipe
 
@@ -657,7 +657,7 @@ def test_score_run_by_shape():
 
 
 def test_splits_and_plan_estimate(tmp_path, monkeypatch):
-    assert set(ev.SPLITS) == {"dev", "test", "dev2", "test2"}
+    assert set(ev.SPLITS) == {"dev", "test", "dev2", "test2", "dev3"}
     assert ev.RUNS["dev"].name == "assistant_runs.jsonl"  # 기존 경로 그대로
     assert ev.SCENARIO_FILES["dev2"].name == "assistant_scenarios2.json"
     runs = tmp_path / "runs.jsonl"

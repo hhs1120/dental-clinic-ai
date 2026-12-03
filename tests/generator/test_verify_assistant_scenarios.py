@@ -298,7 +298,7 @@ def _dev3_valid():
     return out
 
 
-def _dev3_check(tmp_path, check, ext=None, holdout=True):
+def _dev3_check(tmp_path, check, ext=None, holdout=True, as_dict=False):
     ext2 = _ext_valid()
     ext3 = _dev3_valid() if ext is None else ext
     (tmp_path / "assistant_scenarios.json").write_text(
@@ -311,7 +311,10 @@ def _dev3_check(tmp_path, check, ext=None, holdout=True):
         reserved["holdout"] = {
             "dev3": {
                 "patients": {
-                    "booking": sorted({c for s in ext3 for c in av.scenario_keys(s)["patient"]})
+                    "booking": [
+                        {"chart_no": c, "source": "visited"} if as_dict else c
+                        for c in sorted({c for s in ext3 for c in av.scenario_keys(s)["patient"]})
+                    ]
                 },
                 "extra": {},
             },
@@ -324,13 +327,20 @@ def _dev3_check(tmp_path, check, ext=None, holdout=True):
 def test_dev3_file_passes_and_is_checked_by_its_own_counts(tmp_path):
     assert _dev3_check(tmp_path, verify.check_assistant_ext_scenarios) == []
     assert _dev3_check(tmp_path, verify.check_assistant_ext_isolation) == []
+    # dev3는 모양을 옮겨 나눌 수 있다(EXT_REALLOCATED) — 모양별 수가 아니라 합만 본다
     ext3 = _dev3_valid()
     ext3[0]["shape"] = "L2"
-    bad = _dev3_check(tmp_path, verify.check_assistant_ext_scenarios, ext3)
-    assert {(v["split"], v["shape"]) for v in bad if "expected" in v} >= {
-        ("dev3", "L1"),
-        ("dev3", "L2"),
-    }
+    assert _dev3_check(tmp_path, verify.check_assistant_ext_scenarios, ext3) == []
+    short = _dev3_valid()[:-1]
+    bad = _dev3_check(tmp_path, verify.check_assistant_ext_scenarios, short)
+    assert {(v["split"], v.get("shape")) for v in bad if "expected" in v} == {("dev3", "합")}
+
+
+def test_dev3_holdout_entries_as_dicts(tmp_path):
+    """holdout 항목은 build_holdout이 쓰는 {chart_no, source} dict — 글자와 같은 결과"""
+    assert _dev3_check(tmp_path, verify.check_assistant_ext_isolation, as_dict=True) == []
+    bad = _dev3_check(tmp_path, verify.check_assistant_ext_isolation, as_dict=True, holdout=False)
+    assert {v["problem"] for v in bad} == {"떼어 두지 않은 환자"}
 
 
 def test_dev3_patient_must_be_in_holdout_and_not_shared_with_dev2(tmp_path):

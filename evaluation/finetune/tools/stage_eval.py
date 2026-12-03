@@ -239,9 +239,9 @@ def main(argv=None) -> int:
     p.add_argument("--yes-paid", action="store_true", help="로컬이 아닌(과금) 별칭도 돌린다")
     p.add_argument(
         "--split",
-        choices=("dev", "dev2"),
+        choices=("dev", "dev2", "dev3"),
         default="dev",
-        help="dev2 = 확장 평가셋(A 줄은 dev2 실행 기록, 결과는 out/stage_<label>_dev2.jsonl)",
+        help="dev2·dev3 = 확장 평가셋(A 줄은 그 분할 실행 기록, 결과는 out/stage_<label>_<분할>.jsonl)",
     )
     p.add_argument(
         "--no-ground",

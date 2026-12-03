@@ -246,6 +246,9 @@ EXT_FULL_PAIRS = (
     ("train", "dev3"),
 )
 EXT_PATIENT_PAIRS = (("dev", "dev2"), ("test", "test2"), ("dev", "dev3"), ("dev2", "dev3"))
+# 모양 수를 옮겨 나누는 확장 — 떼어 둔 환자로 못 만드는 모양의 몫을 만들 수 있는 모양에 나눈다(4B RL 설계 §9.2,
+# evaluation/assistant_scenarios3.py reallocate). EXT_SHAPE_COUNTS는 목표로 두고 합만 본다
+EXT_REALLOCATED = ("dev3",)
 
 
 def ext_type_counts(split: str) -> dict[str, int]:
@@ -272,8 +275,9 @@ def _load_ext(ctx) -> list[dict] | None:
 
 
 def check_assistant_ext_scenarios(conn, ctx):
-    """AI 비서 확장 평가셋 구성(ground_truth/assistant_scenarios2.json) — 분할은 dev2·test2, 모양별 수가
-    EXT_SHAPE_COUNTS(유형은 EXT_SHAPE_TYPES로 정해짐), id는 분할마다 EXT_ID_START부터 차례로(as-NNN, 유일),
+    """AI 비서 확장 평가셋 구성(ground_truth/assistant_scenarios2.json·assistant_scenarios3.json) — 분할은
+    dev2·test2·dev3, 모양별 수가 EXT_SHAPE_COUNTS(EXT_REALLOCATED 분할은 합만 — 모양 몫을 옮겨 나눈다, 유형은
+    EXT_SHAPE_TYPES로 정해짐), id는 분할마다 EXT_ID_START부터 차례로(as-NNN, 유일),
     턴 모양·gold 칸·끝 상태는 기존 평가셋과 같은 규칙(_shape). 파일이 없으면 검사 없음"""
     scenarios = _load_ext(ctx)
     if scenarios is None:
@@ -283,6 +287,13 @@ def check_assistant_ext_scenarios(conn, ctx):
     present = {sp for p in _ext_paths(ctx) for sp in EXT_FILES[p.name]}
     for split, want in EXT_SHAPE_COUNTS.items():
         if split not in present:  # dev3 파일이 아직 없으면 그 분할은 묻지 않는다
+            continue
+        if split in EXT_REALLOCATED:
+            got = sum(n[split, shape] for shape in EXT_SHAPE_TYPES)
+            if got != sum(want.values()):
+                bad.append(
+                    {"split": split, "shape": "합", "got": got, "expected": sum(want.values())}
+                )
             continue
         for shape, k in want.items():
             if n[split, shape] != k:
@@ -324,12 +335,14 @@ def _reserved(ctx) -> dict[str, set[str]]:
     for section in ("patients", "extra"):
         for split, by in data.get(section, {}).items():
             out[split] |= {p["chart_no"] for ps in by.values() for p in ps}
-    # holdout(4B RL 설계 §9.1) — 환자는 chart_no 글자로 둔다
+    # holdout(4B RL 설계 §9.1) — 항목은 {chart_no, source}(evaluation.assistant_reserve.build_holdout), 글자도 받는다
     for section in ("patients", "extra"):
         for split, parts in data.get("holdout", {}).items():
             if isinstance(parts, dict):
                 by = parts.get(section, {})
-                out[split] |= {c for cs in by.values() for c in cs}
+                out[split] |= {
+                    p["chart_no"] if isinstance(p, dict) else p for ps in by.values() for p in ps
+                }
     return out
 
 

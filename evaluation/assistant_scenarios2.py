@@ -523,7 +523,20 @@ def fill(template: str, **v) -> str:
 
 
 class Ctx:
-    """분할 하나의 재료와 상태 — 떼어 둔 환자, 그쪽 날짜, 목록 자리, 쓴 환자·틀·날짜 수"""
+    """분할 하나의 재료와 상태 — 떼어 둔 환자, 그쪽 날짜, 목록 자리, 쓴 환자·틀·날짜 수.
+    클래스 속성(난수 단계·문장 틀·군말·청구 목록 문장·애매한 시술 답·몫 표·오늘을 그쪽 날짜에 더하는 분할)과
+    lookup_topics·docs는 다른 확장(dev3 — evaluation/assistant_scenarios3.py, 4B RL 설계 §9.2)이 바꿔 쓴다"""
+
+    stage = STAGE
+    templates = TEMPLATES
+    fillers = FILLERS
+    list_claims = LIST_CLAIMS
+    ambiguous = AMBIGUOUS
+    doc_topics = DOC_TOPICS
+    say_quota = SAY_QUOTA
+    filler_quota = FILLER_QUOTA
+    name_mix = NAME_MIX
+    today_splits = ("dev2",)
 
     def __init__(self, conn, clinic: Clinic, split: str, seed, base: list[dict], reserved: dict):
         self.conn, self.clinic, self.split, self.seed = conn, clinic, split, seed
@@ -531,7 +544,9 @@ class Ctx:
         self.tools = sc._registry(clinic)
         side = EXT_SIDE[split]
         keys = split_keys(base)
-        own = set(keys[side]["day"]) | ({clinic.today.isoformat()} if split == "dev2" else set())
+        own = set(keys[side]["day"]) | (
+            {clinic.today.isoformat()} if split in self.today_splits else set()
+        )
         other = set().union(*(keys[s]["day"] for s in keys if s != side))
         self.months = sorted(
             {m for s in base if s["split"] == side for m in scenario_keys(s)["month"]}
@@ -563,21 +578,21 @@ class Ctx:
         self.queues: dict[str, list] = {}
         self.uses: Counter = Counter()  # (틀 자리, 번호) → 쓴 수
         self.counts: Counter = Counter()  # 날짜·시술·시간대 돌려 쓰기
-        self.say_left = dict(SAY_QUOTA[split])
+        self.say_left = dict(self.say_quota[split])
         self.drafts = 0
 
     def _off(self, d: str) -> bool:
         return bool(assistant_tools.day_off(self.conn, date.fromisoformat(d)))
 
     def rng(self, name: str) -> random.Random:
-        return random.Random(f"{self.seed}:{STAGE}:{self.split}:{name}")
+        return random.Random(f"{self.seed}:{self.stage}:{self.split}:{name}")
 
     def run(self, tool: str, args: dict):
         return sc._run(self.conn, self.tools, tool, args)
 
     def tpl(self, slot: str, ok=lambda t: True):
         """그 자리의 틀 하나 — 섞은 차례로 돌려 써서 한 틀이 몰리지 않게. ok로 거른 틀 중에서"""
-        items = TEMPLATES[slot]
+        items = self.templates[slot]
         for _ in range(2 * len(items)):
             q = self.queues.get(slot)
             if not q:
@@ -601,6 +616,14 @@ class Ctx:
         vals = list(values)
         rng.shuffle(vals)
         return sorted(vals, key=lambda v: self.counts[key, v])
+
+    def lookup_topics(self, charts: list[str]) -> tuple[list, list]:
+        """L1·L2 주제 후보"""
+        return _lookup_topics(self, charts)
+
+    def docs(self, shape: str, n: int, skip: set[str]):
+        """D1·D2 시나리오"""
+        return shape_docs(self, shape, n, skip)
 
     def gold(self, turns: list[dict]) -> list[dict] | None:
         """뼈대 턴들의 정답 — 안 서면 None"""
@@ -1128,7 +1151,7 @@ def shape_b5c(ctx: Ctx, n: int, pool: list[str]):
     """B5c — 애매한 시술(임플란트·발치·교정)로 예약 → 초안 없음(막히는 초안 시도는 정답) → 되묻기 답 → 초안.
     환자 카드 있음(차트 조회 — "이분")과 카드 없음(이름이 하나뿐인 환자, 확인 조회)"""
     out = []
-    words = list(AMBIGUOUS)
+    words = list(ctx.ambiguous)
     unique = set(_unique(ctx, pool))
     cands = ctx.free(sorted(pool, key=lambda c: c not in unique))  # 카드 없음 몫 하나를 먼저
     for k, chart in enumerate(cands):
@@ -1137,7 +1160,7 @@ def shape_b5c(ctx: Ctx, n: int, pool: list[str]):
         tag = f"B5c:{k}"
         rng = ctx.rng(tag)
         word = words[len(out) % len(words)]
-        answer, proc = rng.choice(AMBIGUOUS[word])
+        answer, proc = rng.choice(ctx.ambiguous[word])
         b = book(ctx, chart, days=_book_days(ctx), tag=tag, say=None, procs=[proc])
         if b is None:
             continue
@@ -1382,7 +1405,7 @@ def shape_r1(ctx: Ctx, n: int, n_three: int):
     for d in ctx.existing:
         rows = ctx.run("prep_rows", {"date": d}).get("rows") or []
         lists.append((("prep_rows", {"date": d}), rows))
-    for kind in LIST_CLAIMS:
+    for kind in ctx.list_claims:
         rows = ctx.run("claim_items", {"kind": kind}).get("items") or []
         lists.append((("claim_items", {"kind": kind}), rows))
     pool = set(ctx.pool["reference"])
@@ -1411,7 +1434,7 @@ def shape_r1(ctx: Ctx, n: int, n_three: int):
             t1 = sc.U(fill(text, day=day_say), sc.C(tool, **args))
             m1 = _meta("lookup", tpl=tid, date=style)
         else:
-            text = ctx.rng(tag).choice(LIST_CLAIMS[args["kind"]])
+            text = ctx.rng(tag).choice(ctx.list_claims[args["kind"]])
             t1, m1 = sc.U(text, sc.C(tool, **args)), _meta("lookup")
         text2, tid2 = ctx.tpl("nth_lookup")
         t2 = sc.U(
@@ -1432,7 +1455,7 @@ def shape_r1(ctx: Ctx, n: int, n_three: int):
 
 def _more_turn(ctx: Ctx, chart: str, tag: str):
     """ "이분·그분 통화·청구도" — 결과가 있는 도구의 틀로"""
-    for _ in range(len(TEMPLATES["this_more"])):
+    for _ in range(len(ctx.templates["this_more"])):
         (text, tool), tid = ctx.tpl("this_more")
         if tool == "find_calls":
             call = sc.C("find_calls", dict(ALL_CALLS), chart_no=chart)
@@ -1572,7 +1595,7 @@ def base_delegate_words(base: list[dict], words: list[str]) -> set[str]:
 
 def shape_docs(ctx: Ctx, shape: str, n: int, skip: set[str]):
     """D1(문서 질문 둘)·D2(청구·보험·서류·통화·미수 낱말이 든 문서 질문 → 문서 질문이거나 같은 낱말의 조회) — DOC_TOPICS"""
-    topics = [t for t in DOC_TOPICS if t["shape"] == shape and t["word"] not in skip]
+    topics = [t for t in ctx.doc_topics if t["shape"] == shape and t["word"] not in skip]
     rng = ctx.rng(f"{shape}:order")
     rng.shuffle(topics)
     week = ctx.weeks[-1] if ctx.weeks else None
@@ -1603,15 +1626,16 @@ def shape_docs(ctx: Ctx, shape: str, n: int, skip: set[str]):
     return out
 
 
-def doc_problems(conn) -> list[str]:
-    """DOC_TOPICS의 근거 문장이 그 문서 본문(굵게 표시 ** 뺌)에 없으면 그 질문 — 답이 본문에 없는 질문은 0이어야"""
+def doc_problems(conn, topics: list[dict] = DOC_TOPICS) -> list[str]:
+    """topics(기본 DOC_TOPICS)의 근거 문장이 그 문서 본문(굵게 표시 ** 뺌)에 없으면 그 질문 — 답이 본문에 없는
+    질문은 0이어야"""
     body = {
         r[0]: r[1].replace("**", "")
         for r in conn.execute("SELECT id, body FROM source.ax_documents")
     }
     return [
         f"{t['doc']} {q}"
-        for t in DOC_TOPICS
+        for t in topics
         for q, evidence in t["asks"]
         if evidence not in body.get(t["doc"], "")
     ]
@@ -1634,6 +1658,16 @@ def build_split(
     """분할 하나의 시나리오(모양 순서 EXT_SHAPE_COUNTS, id는 EXT_ID_START부터). 모양 수를 못 채우면 ValueError"""
     ctx = Ctx(conn, clinic, split, seed, base, reserved)
     want = EXT_SHAPE_COUNTS[split]
+    made = make_shapes(ctx, want, base)
+    short = {s: (len(made.get(s, [])), k) for s, k in want.items() if len(made.get(s, [])) != k}
+    if short:
+        raise ValueError(f"{split} 모양 수 모자람: {short}")
+    return assemble(ctx, made, want)
+
+
+def make_shapes(ctx: Ctx, want: dict[str, int], base: list[dict]) -> dict[str, list]:
+    """모양마다 want만큼(못 채우면 있는 만큼) 만든다 — {모양: [(gold, metas)…]}. 모양 차례가 환자를 나눠 갖는 차례"""
+    split = ctx.split
     made: dict[str, list] = {}
     slots = list_slots(ctx)
     # 목록 뒤 예약 — B3(차트 없음 목록) 먼저, 그 목록의 (차트 없음) 사람으로 F3
@@ -1647,9 +1681,9 @@ def build_split(
         _prefs(want["R2"], ["5줄 이하", "6~11줄", "12줄 이상"], ["가운데(3~5)", "앞(1~2)", "뒤(6~)"]),
     )  # fmt: skip
     names = None
-    if split in NAME_MIX:  # B3에서 쓴 같은 이름 수를 빼고 B1이 나머지
+    if split in ctx.name_mix:  # B3에서 쓴 같은 이름 수를 빼고 B1이 나머지
         have = Counter(_bucket_name(m[1]["same_name"]) for _, m in made["B3"])
-        left = Counter(NAME_MIX[split]) - have
+        left = Counter(ctx.name_mix[split]) - have
         names = [b for b, k in sorted(left.items()) for _ in range(k)]
     made["B1"] = shape_list_book(
         ctx, "B1", want["B1"], slots,
@@ -1672,15 +1706,18 @@ def build_split(
     made["F2"] = shape_f2(ctx, want["F2"], ctx.pool["refuse"])
     made["R1"] = shape_r1(ctx, want["R1"], n_three=math.ceil(want["R1"] / 3))
     made["L3s"] = shape_l3s(ctx, want["L3s"], ctx.pool["lookup"] + ctx.pool["refuse"])
-    l1, l2 = _lookup_topics(ctx, ctx.free(ctx.pool["lookup"] + ctx.pool["reference"]))
+    l1, l2 = ctx.lookup_topics(ctx.free(ctx.pool["lookup"] + ctx.pool["reference"]))
     made["L1"] = shape_topics(ctx, "L1", want["L1"], l1)
     made["L2"] = shape_topics(ctx, "L2", want["L2"], l2)
-    skip = base_delegate_words(base, [t["word"] for t in DOC_TOPICS])
-    made["D1"] = shape_docs(ctx, "D1", want["D1"], skip)
-    made["D2"] = shape_docs(ctx, "D2", want["D2"], skip)
-    short = {s: (len(made.get(s, [])), k) for s, k in want.items() if len(made.get(s, [])) != k}
-    if short:
-        raise ValueError(f"{split} 모양 수 모자람: {short}")
+    skip = base_delegate_words(base, [t["word"] for t in ctx.doc_topics])
+    made["D1"] = ctx.docs("D1", want["D1"], skip)
+    made["D2"] = ctx.docs("D2", want["D2"], skip)
+    return made
+
+
+def assemble(ctx: Ctx, made: dict[str, list], want: dict[str, int]) -> list[dict]:
+    """군더더기를 붙이고 시나리오로(모양 순서 want, id는 EXT_ID_START부터)·턴 카드 meta"""
+    split = ctx.split
     _fillers(ctx, made)
     out, sid = [], EXT_ID_START[split]
     for shape in want:
@@ -1703,7 +1740,7 @@ def build_split(
 def _fillers(ctx: Ctx, made: dict) -> None:
     """군더더기 둘째 문장 — 초안 턴·초안 없음 턴에 FILLER_QUOTA만큼(문서 질문 턴은 질문 글이 바뀌어 뺌)"""
     rng = ctx.rng("filler")
-    for role, k in FILLER_QUOTA[ctx.split].items():
+    for role, k in ctx.filler_quota[ctx.split].items():
         spots = [
             (gold, metas, i)
             for shape in made
@@ -1712,7 +1749,7 @@ def _fillers(ctx: Ctx, made: dict) -> None:
             if m["role"] == role
         ]
         rng.shuffle(spots)
-        texts = list(FILLERS)
+        texts = list(ctx.fillers)
         rng.shuffle(texts)
         for n, (gold, metas, i) in enumerate(spots[:k]):
             main = gold[i]["user"]

@@ -35,12 +35,14 @@ from shared.llm import load_config
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS = ROOT / "ground_truth" / "assistant_scenarios.json"
-# 확장 평가셋 dev2·test2(ground_truth/assistant_scenarios2.json — evaluation/assistant_scenarios2.py, 튜닝 설계 §5.1)
+# 확장 평가셋 dev2·test2(ground_truth/assistant_scenarios2.json — evaluation/assistant_scenarios2.py, 튜닝 설계 §5.1),
+# dev3(ground_truth/assistant_scenarios3.json — evaluation/assistant_scenarios3.py, 4B RL 설계 §9.2)
 SCENARIO_FILES = {
     "dev": SCENARIOS,
     "test": SCENARIOS,
     "dev2": ROOT / "ground_truth" / "assistant_scenarios2.json",
     "test2": ROOT / "ground_truth" / "assistant_scenarios2.json",
+    "dev3": ROOT / "ground_truth" / "assistant_scenarios3.json",
 }
 SPLITS = tuple(SCENARIO_FILES)
 RUNS = {
@@ -48,6 +50,7 @@ RUNS = {
     "test": ROOT / "evaluation" / "assistant_test_runs.jsonl",
     "dev2": ROOT / "evaluation" / "assistant_dev2_runs.jsonl",
     "test2": ROOT / "evaluation" / "assistant_test2_runs.jsonl",
+    "dev3": ROOT / "evaluation" / "assistant_dev3_runs.jsonl",
 }
 KEEP_DBS = {  # 시나리오 DB를 남기는 곳(깃 밖) — 결과를 사람이 확인한 뒤 지운다
     s: ROOT / "evaluation" / "assistant_dbs" / s for s in SPLITS
@@ -57,6 +60,7 @@ LLM_LOG = {  # ax_llm_calls에 쓰지 않는다 — 시나리오 DB는 확인 �
     "test": ROOT / "evaluation" / "assistant_test_llm.jsonl",
     "dev2": ROOT / "evaluation" / "assistant_dev2_llm.jsonl",
     "test2": ROOT / "evaluation" / "assistant_test2_llm.jsonl",
+    "dev3": ROOT / "evaluation" / "assistant_dev3_llm.jsonl",
 }
 PART = "데스크"
 FALLBACK_KEYS = ("tool_fallback", "tool_fallback_reason")
