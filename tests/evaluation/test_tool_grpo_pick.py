@@ -199,6 +199,37 @@ def test_sft_notebook_round6_and_ctl_mode():
     assert "LOAD_4BIT = False" in src
 
 
+def _sft_settings(monkeypatch, **subs):
+    """colab_sft 설정 셀을 가짜 torch(bf16 GPU)로 실행한 이름공간 — subs는 셀 글의 바꿔 끼울 줄"""
+    import sys
+    import types
+
+    nb = json.loads((gp.HERE / "colab_sft.ipynb").read_text(encoding="utf-8"))
+    src = "".join(next(c for c in nb["cells"] if c.get("id") == "colab-sft-02")["source"])
+    for old, new in subs.items():
+        assert src.count(old) == 1, old
+        src = src.replace(old, new)
+    cuda = types.SimpleNamespace(
+        get_device_capability=lambda: (8, 9), get_device_name=lambda: "L4"
+    )
+    fake = types.SimpleNamespace(cuda=cuda, bfloat16="bf16", float16="fp16")
+    monkeypatch.setitem(sys.modules, "torch", fake)
+    ns = {}
+    exec(src, ns)
+    return ns
+
+
+def test_sft_notebook_ctl_settings(monkeypatch):
+    """대조군 설정 — 실행 이름 4b-ctl6-<학습률 꼬리>-s<시드>, 줄 단위 누적 8(4B RL 설계 §5.1·§10.3)"""
+    ctl = {'MODE = "sft"': 'MODE = "ctl"'}
+    ns = _sft_settings(monkeypatch, **ctl)
+    assert ns["RUN"] == "4b-ctl6-1e4-s1" and ns["LR"] == 1e-4 and ns["SEED"] == 1
+    assert ns["GRAD_ACC"] == 8 and ns["MERGE_TURNS"] is False
+    ns = _sft_settings(monkeypatch, **ctl, **{"else CTL_LRS[0]": "else CTL_LRS[1]"})
+    assert ns["RUN"] == "4b-ctl6-3e5-s1"
+    assert _sft_settings(monkeypatch)["RUN"] == "4b-sft6"
+
+
 def test_constants_match_grpo_notebook():
     """GRPO 그룹 크기·온도·출력 상한이 노트북과 같아야 고른 줄이 GRPO가 볼 신호와 같다"""
     assert _nb_value("NUM_GEN") == gp.K
