@@ -100,3 +100,16 @@ def test_grade_fails_on_id_mismatch(tmp_path):
     )
     with pytest.raises(ValueError):
         rj.grade({"a": _row("a")}, path)
+
+
+def test_grade_rejects_reward_samples(tmp_path):
+    path = tmp_path / "texts.jsonl"
+    path.write_text(json.dumps({"id": "a", "text": GOOD, "samples": [1.5, -1.0]}) + "\n")
+    with pytest.raises(ValueError):
+        rj.grade({"a": _row("a")}, path)
+
+
+def test_veto_needs_same_ids():
+    short = {i: g for i, g in same.items() if i != IDS[0]}
+    with pytest.raises(ValueError):
+        rj.veto(same, short, None)

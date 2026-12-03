@@ -38,6 +38,8 @@ def grade(rows: dict[str, dict], texts_path: Path) -> dict[str, dict]:
     for i, x in texts.items():
         r = score(rows[i], x["text"])
         samples = x.get("samples")
+        if samples is not None and not all(isinstance(t, str) for t in samples):
+            raise ValueError(f"samples는 글이어야 한다(보상 숫자 아님) — {i}")
         m = None if samples is None else sum(score(rows[i], t) >= TOP for t in samples)
         out[i] = {"ok": int(r >= TOP), "neg": int(r <= REWARD_UNSAFE), "m": m}
     return out
@@ -58,17 +60,19 @@ def mcnemar_one_sided(b: int, c: int) -> float:
 
 
 def _paired(start: dict, step: dict, key: str) -> tuple[int, int]:
-    """공통 id에서 key가 시작만 1인 줄 수, 단계만 1인 줄 수"""
-    ids = start.keys() & step.keys()
+    """key가 시작만 1인 줄 수, 단계만 1인 줄 수 — 두 쪽 id가 같아야 한다(다르면 ValueError)"""
+    if start.keys() != step.keys():
+        raise ValueError("시작과 단계의 채점 id가 다르다 — 같은 검증 줄을 채점해야 짝지을 수 있다")
+    ids = start.keys()
     only_start = sum(start[i][key] and not step[i][key] for i in ids)
     only_step = sum(step[i][key] and not start[i][key] for i in ids)
     return only_start, only_step
 
 
 def veto(start: dict, step: dict, kl: list[float] | None) -> dict:
-    """단계 거부(4B RL 설계 §8.1) — start·step은 grade 결과(공통 id로 짝짓는다), kl은 학습 기록의 kl 값 차례.
+    """단계 거부(4B RL 설계 §8.1) — start·step은 grade 결과(같은 id로 짝짓는다, 다르면 ValueError), kl은 학습 기록의 kl 값 차례.
     (가) 맞힌 줄이 시작보다 줄었고 한쪽 p < ALPHA(b = 시작만 맞힘, c = 단계만 맞힘).
-    (나) 짐작 초안(−1) 줄의 순증가(단계 −1 줄 수 − 시작 −1 줄 수, 공통 id)가 VETO_NEG_MIN 이상이고 한쪽 p < ALPHA
+    (나) 짐작 초안(−1) 줄의 순증가(단계 −1 줄 수 − 시작 −1 줄 수)가 VETO_NEG_MIN 이상이고 한쪽 p < ALPHA
     (b = 단계만 −1, c = 시작만 −1). (다) 마지막 KL_TAIL 단계 kl 평균 > KL_MAX(모자라면 있는 만큼, None이면 걸리지
     않음) — 되돌림에만 쓰고 R1 거부(r1_reject)에는 넣지 않는다"""
     lost, won = _paired(start, step, "ok")
