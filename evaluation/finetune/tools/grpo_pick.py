@@ -29,7 +29,8 @@
 - pick --data r6(6차, 4B RL 설계 §3·§4.2): 6차 묶음의 고르기 목록(pool6.PICK6 — 검증 줄 뼈대 빼고)을 같은 생성으로
   채점하고 관문 표(고를 줄 selectable · 두 기준 GATE_PICK·GATE_MIN · 판정 한 줄)와 출처(C′·C)별 표를 낸다. --gate는
   관문만 보고 고른 파일을 쓰지 않는다, --expanded는 C′를 늘린 뒤의 기준(GATE_MIN). 고르기는 pick6(가운데 → m=1 → m=7,
-  늘 맞히는 줄 EASY_SHARE) → data/r6/grpo_train_hard_<모델 이름>.jsonl. 5차 pick(EASY_SHARE5)은 재현용으로 그대로
+  늘 맞히는 줄 EASY_SHARE) → data/r6/grpo_train_hard_<모델 이름>.jsonl — 관문 pass일 때만(아니면 옛 파일도 지우고
+  종료 코드 1, write_hard). 5차 pick(EASY_SHARE5)은 재현용으로 그대로
 - K·GRPO_TEMP·출력 상한(LOCAL_MAX_TOKENS)은 GRPO 노트북 NUM_GEN·TEMPERATURE·MAX_NEW_TOKENS와 같아야 한다(테스트가 비교)
 
   uv run --group finetune python -m evaluation.finetune.tools.grpo_pick check <앞 차수 모델> [--n 400]
@@ -182,7 +183,8 @@ def m_of(p: dict) -> int:
 
 
 def _band(p: dict) -> str:
-    """6차 고르기 몫 — easy(표본 모두 만점) · mid(2 ≤ m ≤ K−2) · m1 · m7(m = K−1) · none(zero·flat — 고르지 않음)"""
+    """6차 고르기 몫 — easy(표본 모두 만점) · mid(2 ≤ m ≤ K−2) · m1 · m7(m = K−1) · none(zero·flat — 고르지 않음).
+    K는 그 줄의 표본 수 len(samples) — pick이 줄마다 같은 --k개를 내는 전제(기본 K, 노트북 NUM_GEN과 같게)"""
     sig = signal(p)
     if sig != "mixed":
         return "easy" if sig == "easy" else "none"
@@ -253,6 +255,18 @@ def pick6(
     k = min(len(easy), round(len(hard) * EASY_SHARE / (1 - EASY_SHARE))) if hard else 0
     easy = sample(easy, k, f"{seed}:easy", procs)
     return _order(hard + easy, seed, procs)
+
+
+def write_hard(out: Path, chosen: list[dict], verdict: str | None = None) -> bool:
+    """고른 줄 파일을 쓴다(썼으면 True). 6차(verdict 있음)는 관문 pass일 때만 — more·stop이면 쓰지 않고 옛 파일도
+    지운다(노트북이 이름으로 읽어 실패 관문 파일이 올라가지 않게, 4B RL 설계 §3.2)"""
+    if verdict not in (None, "pass"):
+        out.unlink(missing_ok=True)
+        return False
+    out.write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in chosen), encoding="utf-8"
+    )
+    return True
 
 
 def table(preds: list[dict]) -> list[str]:
@@ -504,6 +518,7 @@ def main(argv=None) -> int:
     lines = table([preds[r["id"]] for r in rows])
     if args.cmd == "check":  # 표본이 없다 — 표시는 "앞 차수 모델이 틀리는 종류"라는 뜻
         lines = [x.replace("← SFT로", "← 이번 SFT가 가르칠 것") for x in lines]
+    status = 0
     if args.cmd == "pick":
         if r6:
             chosen = pick6(rows, preds, seed, procs)
@@ -526,21 +541,23 @@ def main(argv=None) -> int:
             lines += source_table(rows, preds, chosen)
         lines.append(f"만점 없는 줄(zero·flat) {len(zero)}(고르지 않음) → out/{stem}_zero.jsonl")
         if r6:
-            lines += gate_table({r["id"]: preds[r["id"]] for r in rows}, args.expanded)
+            preds_r6 = {r["id"]: preds[r["id"]] for r in rows}
+            lines += gate_table(preds_r6, args.expanded)
         if args.gate:
             lines.append(f"관문만 — 고른 파일은 쓰지 않음(고를 줄 {len(chosen)}: {dict(sig)})")
         else:
             out = hard_path(args.name, pool6.R6) if r6 else hard_path(args.name)
-            out.write_text(
-                "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in chosen),
-                encoding="utf-8",
-            )
-            lines.append(f"고른 줄 {len(chosen)}: {dict(sig)} → {out}")
+            verdict = gate(preds_r6, args.expanded) if r6 else None
+            if write_hard(out, chosen, verdict):
+                lines.append(f"고른 줄 {len(chosen)}: {dict(sig)} → {out}")
+            else:
+                lines.append(f"관문 {verdict} — 고른 파일을 쓰지 않음({out} 지움)")
+                status = 1
     report = HERE / "out" / f"{stem}.txt"
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
     print(f"→ {report}")
-    return 0
+    return status
 
 
 if __name__ == "__main__":

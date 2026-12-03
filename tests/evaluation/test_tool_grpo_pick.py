@@ -272,6 +272,9 @@ def test_grpo_notebook_round6():
     assert "FORGET_MAX" not in src  # 2B 고르기 규칙 지움 — 판정은 로컬 rl_judge
     assert "selected_adapters" in src and "shuffle_dataset=False" in src
     assert "LOAD_4BIT = False" in src and "logging_steps=1" in src  # kl.json = 단계마다 값 하나
+    assert (
+        "torch.equal(p.detach().cpu(), t.to(p.dtype))" in src
+    )  # 어댑터 값은 매개변수 dtype으로 비교
 
 
 def _grpo_settings(monkeypatch, cap=(8, 9), **subs):
@@ -463,7 +466,7 @@ def test_pick6_order_mid_then_m1_then_m7_capped():
     assert b["m7"] == (16 + 4) // 3  # floor((가운데 + m1) / 3)
     signal_n = len(got) - b["easy"]
     assert b["m7"] <= gp.M7_SHARE * signal_n
-    assert b["easy"] == round(signal_n * gp.EASY_SHARE / (1 - gp.EASY_SHARE))  # 고른 파일의 10%
+    assert signal_n == 26 and b["easy"] == 3  # 고른 파일의 10%: round(26 × 0.1 / 0.9)
     assert b["zero"] == b["flat"] == 0
     assert len({r["id"] for r in got}) == len(got)
     assert gp.pick6(rows, preds, 1) == got  # 같은 시드면 같은 줄·차례
@@ -536,3 +539,17 @@ def test_pick_result_unchanged_for_round5(monkeypatch):
     monkeypatch.setattr(gp, "HEAD", 40)
     assert digest(gp.pick(rows, preds, 1)) == "c019aab329bfc242"
     assert digest(gp.pick(rows, preds, 1, cap=60)) == "1e2ac126b076dbd7"
+
+
+def test_write_hard_r6_only_when_gate_passes(tmp_path):
+    """6차 고른 파일은 관문 pass일 때만 — more·stop이면 쓰지 않고 옛 파일도 지운다(노트북이 이름으로 읽는다,
+    4B RL 설계 §3.2). 5차(verdict 없음)는 늘 쓴다"""
+    out = tmp_path / "grpo_train_hard_x.jsonl"
+    rows = [_row(1), _row(2)]
+    assert gp.write_hard(out, rows, "pass") is True
+    assert len(out.read_text(encoding="utf-8").splitlines()) == 2
+    for verdict in ("more", "stop"):
+        out.write_text("옛 파일\n", encoding="utf-8")
+        assert gp.write_hard(out, rows, verdict) is False and not out.exists()
+    assert gp.write_hard(out, rows) is True
+    assert len(out.read_text(encoding="utf-8").splitlines()) == 2
