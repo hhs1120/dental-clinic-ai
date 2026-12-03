@@ -642,7 +642,10 @@ def after_check(
     kept, missing, changed = [], [], []
     for p in pairs:
         pid = p[0]["meta"]["pair"]
-        if pid not in judged or seen.get(pid, 0) <= judged[pid]["round"]:
+        mark = judged.get(pid)
+        if (
+            not isinstance(mark, dict) or seen.get(pid, 0) <= mark["round"]
+        ):  # 옛 모양(해시 글)은 판정 없음
             missing.append(pid)
         elif judged[pid]["hash"] != pair_hash(p):
             changed.append(pid)

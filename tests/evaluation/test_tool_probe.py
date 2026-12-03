@@ -787,6 +787,12 @@ def test_flagged_side_drops_pair(tmp_path):
     assert cc.import_verdicts(pr.PROBE_SET, root, private)["flag"] == 0
     kept, missing, changed = pr.after_check(pairs, root, private)
     assert [p[0]["meta"]["pair"] for p in kept] == ["pb-002"] and missing == ["pb-003"]
+    # 옛 모양 judged(값이 해시 글)는 판정 없음으로 — 오류 없이 다시 내기를 기다린다
+    path = pr.judged_path(private)
+    old = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({k: v["hash"] for k, v in old.items()}), encoding="utf-8")
+    kept, missing, changed = pr.after_check(pairs, root, private)
+    assert kept == [] and missing == ["pb-001", "pb-002", "pb-003"]
 
 
 def _sk_family(n, fam):

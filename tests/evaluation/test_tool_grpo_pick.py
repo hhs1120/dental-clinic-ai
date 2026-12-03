@@ -553,3 +553,36 @@ def test_write_hard_r6_only_when_gate_passes(tmp_path):
         assert gp.write_hard(out, rows, verdict) is False and not out.exists()
     assert gp.write_hard(out, rows) is True
     assert len(out.read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_main_r6_gate_failure_writes_no_hard_file(tmp_path, monkeypatch, capsys):
+    """pick --data r6에서 관문이 more·stop이면 종료 코드 1, 고른 파일 없음(옛 파일도 지움), 판정 줄"""
+    import sqlite3
+
+    from evaluation.finetune.tools import audit, pool6, skeletons
+
+    rows, preds = _bucket_rows(mid=3, easy=1)  # 고를 줄 3 — 처음 기준 GATE_PICK 미달
+    (tmp_path / "models" / "m").mkdir(parents=True)
+    (tmp_path / "models" / "m" / "config.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "out").mkdir()
+    pick = tmp_path / "picklist.jsonl"
+    pick.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    db = tmp_path / "source.sqlite"
+    sqlite3.connect(db).close()
+    monkeypatch.setattr(gp, "MODELS", tmp_path / "models")
+    monkeypatch.setattr(gp, "HERE", tmp_path)
+    monkeypatch.setattr(gp, "output_paths", lambda: {"source": db})
+    monkeypatch.setattr(audit, "proc_words", lambda conn: ())
+    monkeypatch.setattr(skeletons, "_seed", lambda: 1)
+    monkeypatch.setattr(pool6, "PICK6", pick)
+    monkeypatch.setattr(pool6, "R6", tmp_path)
+    monkeypatch.setattr(gp, "make_generate", lambda *a: None)
+    monkeypatch.setattr(
+        gp, "run", lambda rows, *a: {r["id"]: {**preds[r["id"]], "kind": "k"} for r in rows}
+    )
+    hard = gp.hard_path("m", tmp_path)
+    for expanded, verdict in (([], "more"), (["--expanded"], "stop")):
+        hard.write_text("옛 파일\n", encoding="utf-8")
+        assert gp.main(["pick", "m", "--data", "r6", *expanded]) == 1
+        assert not hard.exists()
+        assert f"관문 {verdict} — 고른 파일을 쓰지 않음" in capsys.readouterr().out
