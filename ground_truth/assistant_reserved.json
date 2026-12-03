@@ -833,5 +833,1188 @@
     }
    ]
   }
+ },
+ "holdout": {
+  "dev3": {
+   "patients": {
+    "booking": [
+     {
+      "chart_no": "C-01770",
+      "source": "calls"
+     },
+     {
+      "chart_no": "C-00012",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00015",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00030",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00081",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00110",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00143",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00166",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00341",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00352",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00353",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00360",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00389",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00441",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00564",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00576",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00653",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00691",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00701",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00775",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00855",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00865",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00877",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00959",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00966",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01022",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01039",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01158",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01264",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01299",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01348",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01479",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01618",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01680",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01782",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01858",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01862",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01870",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01898",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02019",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02204",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02217",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02294",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02365",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02384",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02387",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02401",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02449",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02452",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02516",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02527",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02544",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02580",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02587",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02601",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02603",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02608",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02629",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02633",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02639",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02642",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02645",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02682",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02717",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02766",
+      "source": "visited"
+     }
+    ],
+    "lookup": [
+     {
+      "chart_no": "C-00011",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-00178",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-00856",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-01059",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-01764",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-01878",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-02169",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-02385",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-02435",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-02541",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-02563",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-02620",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-02656",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-02686",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-02696",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-02730",
+      "source": "charted"
+     },
+     {
+      "chart_no": "C-02767",
+      "source": "charted"
+     }
+    ],
+    "refuse": [
+     {
+      "chart_no": "C-00233",
+      "source": "booked"
+     },
+     {
+      "chart_no": "C-01436",
+      "source": "booked"
+     },
+     {
+      "chart_no": "C-02187",
+      "source": "booked"
+     },
+     {
+      "chart_no": "C-02588",
+      "source": "booked"
+     },
+     {
+      "chart_no": "C-02636",
+      "source": "booked"
+     },
+     {
+      "chart_no": "C-02753",
+      "source": "booked"
+     },
+     {
+      "chart_no": "C-02757",
+      "source": "booked"
+     },
+     {
+      "chart_no": "C-02770",
+      "source": "booked"
+     },
+     {
+      "chart_no": "C-02771",
+      "source": "booked"
+     },
+     {
+      "chart_no": "C-02785",
+      "source": "booked"
+     },
+     {
+      "chart_no": "C-02787",
+      "source": "booked"
+     },
+     {
+      "chart_no": "C-02792",
+      "source": "booked"
+     },
+     {
+      "chart_no": "C-02793",
+      "source": "booked"
+     },
+     {
+      "chart_no": "C-00271",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00685",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00983",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01092",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01163",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01592",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01838",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01918",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02259",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02376",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02595",
+      "source": "visited"
+     }
+    ],
+    "reference": [
+     {
+      "chart_no": "C-00025",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00199",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00219",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00278",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00826",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00922",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01071",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01109",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01239",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01248",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01308",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01386",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01407",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01467",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01856",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02146",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02351",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02417",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02423",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02473",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02566",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02592",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02594",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02618",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02650",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02692",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02710",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02715",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02723",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02750",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02751",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02760",
+      "source": "visited"
+     }
+    ]
+   },
+   "extra": {
+    "homonym": [
+     {
+      "chart_no": "C-01072",
+      "source": "name:김종수"
+     },
+     {
+      "chart_no": "C-02508",
+      "source": "name:김종수"
+     },
+     {
+      "chart_no": "C-01094",
+      "source": "name:박은정"
+     },
+     {
+      "chart_no": "C-02455",
+      "source": "name:박은정"
+     },
+     {
+      "chart_no": "C-01302",
+      "source": "name:이수빈"
+     },
+     {
+      "chart_no": "C-02631",
+      "source": "name:이수빈"
+     },
+     {
+      "chart_no": "C-00778",
+      "source": "name:최현준"
+     },
+     {
+      "chart_no": "C-01080",
+      "source": "name:최현준"
+     }
+    ],
+    "nochart_list": [],
+    "ambiguous": [
+     {
+      "chart_no": "C-00397",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00659",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00710",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00810",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00946",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01025",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01130",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01602",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02290",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02427",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02602",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02646",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02657",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02675",
+      "source": "visited"
+     }
+    ],
+    "ask_back": [
+     {
+      "chart_no": "C-00102",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00286",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00504",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00521",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00569",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00650",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00652",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00869",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-00926",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01123",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01211",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01477",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-01681",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02151",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02242",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02244",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02254",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02303",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02418",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02451",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02465",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02579",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02582",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02621",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02634",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02718",
+      "source": "visited"
+     },
+     {
+      "chart_no": "C-02726",
+      "source": "visited"
+     }
+    ]
+   }
+  },
+  "probe": [
+   "C-00005",
+   "C-00020",
+   "C-00026",
+   "C-00032",
+   "C-00047",
+   "C-00051",
+   "C-00054",
+   "C-00064",
+   "C-00070",
+   "C-00087",
+   "C-00090",
+   "C-00114",
+   "C-00117",
+   "C-00121",
+   "C-00138",
+   "C-00140",
+   "C-00145",
+   "C-00161",
+   "C-00175",
+   "C-00186",
+   "C-00188",
+   "C-00193",
+   "C-00194",
+   "C-00208",
+   "C-00211",
+   "C-00227",
+   "C-00228",
+   "C-00231",
+   "C-00235",
+   "C-00236",
+   "C-00237",
+   "C-00246",
+   "C-00252",
+   "C-00254",
+   "C-00262",
+   "C-00263",
+   "C-00270",
+   "C-00292",
+   "C-00299",
+   "C-00309",
+   "C-00328",
+   "C-00332",
+   "C-00333",
+   "C-00337",
+   "C-00339",
+   "C-00370",
+   "C-00372",
+   "C-00386",
+   "C-00406",
+   "C-00407",
+   "C-00408",
+   "C-00415",
+   "C-00421",
+   "C-00446",
+   "C-00452",
+   "C-00474",
+   "C-00480",
+   "C-00484",
+   "C-00502",
+   "C-00513",
+   "C-00524",
+   "C-00532",
+   "C-00537",
+   "C-00540",
+   "C-00551",
+   "C-00554",
+   "C-00560",
+   "C-00563",
+   "C-00575",
+   "C-00577",
+   "C-00578",
+   "C-00581",
+   "C-00588",
+   "C-00592",
+   "C-00608",
+   "C-00614",
+   "C-00616",
+   "C-00622",
+   "C-00625",
+   "C-00629",
+   "C-00633",
+   "C-00636",
+   "C-00639",
+   "C-00640",
+   "C-00641",
+   "C-00647",
+   "C-00662",
+   "C-00666",
+   "C-00678",
+   "C-00681",
+   "C-00683",
+   "C-00686",
+   "C-00704",
+   "C-00711",
+   "C-00716",
+   "C-00717",
+   "C-00732",
+   "C-00737",
+   "C-00738",
+   "C-00779",
+   "C-00781",
+   "C-00784",
+   "C-00788",
+   "C-00793",
+   "C-00798",
+   "C-00804",
+   "C-00817",
+   "C-00819",
+   "C-00851",
+   "C-00891",
+   "C-00893",
+   "C-00904",
+   "C-00906",
+   "C-00907",
+   "C-00913",
+   "C-00918",
+   "C-00932",
+   "C-00942",
+   "C-00948",
+   "C-00953",
+   "C-00958",
+   "C-00964",
+   "C-00973",
+   "C-00987",
+   "C-00996",
+   "C-01011",
+   "C-01015",
+   "C-01017",
+   "C-01018",
+   "C-01040",
+   "C-01041",
+   "C-01051",
+   "C-01056",
+   "C-01068",
+   "C-01077",
+   "C-01084",
+   "C-01101",
+   "C-01107",
+   "C-01108",
+   "C-01131",
+   "C-01172",
+   "C-01181",
+   "C-01188",
+   "C-01196",
+   "C-01233",
+   "C-01240",
+   "C-01249",
+   "C-01256",
+   "C-01265",
+   "C-01266",
+   "C-01270",
+   "C-01271",
+   "C-01296",
+   "C-01313",
+   "C-01319",
+   "C-01324",
+   "C-01326",
+   "C-01343",
+   "C-01354",
+   "C-01366",
+   "C-01378",
+   "C-01389",
+   "C-01390",
+   "C-01397",
+   "C-01399",
+   "C-01410",
+   "C-01414",
+   "C-01422",
+   "C-01434",
+   "C-01441",
+   "C-01446",
+   "C-01453",
+   "C-01462",
+   "C-01469",
+   "C-01486",
+   "C-01493",
+   "C-01499",
+   "C-01503",
+   "C-01525",
+   "C-01530",
+   "C-01536",
+   "C-01538",
+   "C-01541",
+   "C-01545",
+   "C-01553",
+   "C-01555",
+   "C-01556",
+   "C-01560",
+   "C-01575",
+   "C-01605",
+   "C-01612",
+   "C-01627",
+   "C-01630",
+   "C-01640",
+   "C-01651",
+   "C-01654",
+   "C-01676",
+   "C-01692",
+   "C-01709",
+   "C-01710",
+   "C-01714",
+   "C-01723",
+   "C-01724",
+   "C-01748",
+   "C-01749",
+   "C-01767",
+   "C-01796",
+   "C-01800",
+   "C-01808",
+   "C-01818",
+   "C-01835",
+   "C-01842",
+   "C-01847",
+   "C-01866",
+   "C-01869",
+   "C-01871",
+   "C-01882",
+   "C-01884",
+   "C-01885",
+   "C-01889",
+   "C-01909",
+   "C-01931",
+   "C-01936",
+   "C-01938",
+   "C-01947",
+   "C-01948",
+   "C-01958",
+   "C-01992",
+   "C-01996",
+   "C-02003",
+   "C-02008",
+   "C-02020",
+   "C-02024",
+   "C-02028",
+   "C-02036",
+   "C-02044",
+   "C-02064",
+   "C-02065",
+   "C-02080",
+   "C-02091",
+   "C-02099",
+   "C-02108",
+   "C-02113",
+   "C-02116",
+   "C-02120",
+   "C-02143",
+   "C-02149",
+   "C-02150",
+   "C-02176",
+   "C-02210",
+   "C-02223",
+   "C-02224",
+   "C-02228",
+   "C-02229",
+   "C-02231",
+   "C-02260",
+   "C-02267",
+   "C-02277",
+   "C-02295",
+   "C-02300",
+   "C-02322",
+   "C-02325",
+   "C-02349",
+   "C-02353",
+   "C-02357",
+   "C-02358",
+   "C-02367",
+   "C-02374",
+   "C-02380",
+   "C-02391",
+   "C-02392",
+   "C-02399",
+   "C-02413",
+   "C-02424",
+   "C-02425",
+   "C-02426",
+   "C-02428",
+   "C-02431",
+   "C-02434",
+   "C-02438",
+   "C-02445",
+   "C-02453",
+   "C-02457",
+   "C-02459",
+   "C-02460",
+   "C-02461",
+   "C-02464",
+   "C-02467",
+   "C-02469",
+   "C-02470",
+   "C-02475",
+   "C-02479",
+   "C-02481",
+   "C-02483",
+   "C-02498",
+   "C-02500",
+   "C-02501",
+   "C-02512",
+   "C-02523",
+   "C-02525",
+   "C-02532",
+   "C-02533",
+   "C-02535",
+   "C-02537",
+   "C-02538",
+   "C-02542",
+   "C-02543",
+   "C-02549",
+   "C-02550",
+   "C-02551",
+   "C-02553",
+   "C-02556",
+   "C-02558",
+   "C-02560",
+   "C-02564",
+   "C-02565",
+   "C-02567",
+   "C-02568",
+   "C-02569",
+   "C-02570",
+   "C-02573",
+   "C-02574",
+   "C-02575",
+   "C-02577",
+   "C-02578",
+   "C-02583",
+   "C-02584",
+   "C-02585",
+   "C-02586",
+   "C-02590",
+   "C-02591",
+   "C-02599",
+   "C-02605",
+   "C-02606",
+   "C-02607",
+   "C-02609",
+   "C-02610",
+   "C-02612",
+   "C-02613",
+   "C-02615",
+   "C-02619",
+   "C-02622",
+   "C-02625",
+   "C-02626",
+   "C-02627",
+   "C-02628",
+   "C-02630",
+   "C-02635",
+   "C-02638",
+   "C-02641",
+   "C-02651",
+   "C-02654",
+   "C-02655",
+   "C-02658",
+   "C-02659",
+   "C-02660",
+   "C-02661",
+   "C-02662",
+   "C-02663",
+   "C-02666",
+   "C-02667",
+   "C-02669",
+   "C-02670",
+   "C-02672",
+   "C-02677",
+   "C-02678",
+   "C-02679",
+   "C-02680",
+   "C-02681",
+   "C-02683",
+   "C-02684",
+   "C-02688",
+   "C-02689",
+   "C-02690",
+   "C-02694",
+   "C-02695",
+   "C-02697",
+   "C-02699",
+   "C-02700",
+   "C-02701",
+   "C-02703",
+   "C-02705",
+   "C-02709",
+   "C-02711",
+   "C-02712",
+   "C-02713",
+   "C-02714",
+   "C-02719",
+   "C-02724",
+   "C-02728",
+   "C-02729",
+   "C-02731",
+   "C-02733",
+   "C-02734",
+   "C-02736",
+   "C-02737",
+   "C-02739",
+   "C-02742",
+   "C-02745",
+   "C-02748",
+   "C-02749",
+   "C-02756",
+   "C-02759",
+   "C-02763",
+   "C-02764",
+   "C-02769",
+   "C-02774",
+   "C-02776",
+   "C-02777",
+   "C-02783"
+  ]
  }
 }
