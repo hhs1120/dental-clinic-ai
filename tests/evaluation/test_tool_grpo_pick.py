@@ -241,15 +241,92 @@ def test_constants_match_grpo_notebook():
 
 
 def test_grpo_notebook_reads_pool_files_and_keeps_kl_reference():
-    """노트북이 grpo_pool이 쓰는 풀·검증 줄 파일 이름으로 읽고(출처 확인·단계 고르기), 약한 KL·고른 차례 그대로 돈다"""
-    from evaluation.finetune.tools import grpo_pool
+    """노트북이 pool6 build가 쓰는 6차 묶음·검증 줄 파일 이름으로 읽고(출처 확인·단계 거부), 약한 KL·고른 차례 그대로
+    고른 줄 수만큼 돈다(4B RL 설계 §4.3·§10.3)"""
+    from evaluation.finetune.tools import pool6
+
+    src = _nb_src("colab_grpo.ipynb")
+    assert pool6.R6.name == "r6"
+    assert f'"data/r6/{pool6.POOL6.name}"' in src and f'"data/r6/{pool6.HOLD6.name}"' in src
+    assert 0.02 <= _nb_value("BETA") <= 0.04
+    assert "MAX_STEPS = PASSES * len(rows)" in src  # 단계 수 = 고른 줄 수(데이터 셀이 정한다)
+    assert "shuffle_dataset=False" in src and 'selected_adapters=["default"]' in src
+
+
+def test_grpo_notebook_round6():
+    """4B 6차 — 한 바퀴·그룹 8·β 0.04, 6차 파일, 2B 고르기 규칙(FORGET_MAX)은 지우고 판정은 로컬 rl_judge(4B RL 설계 §10.3)"""
+    from evaluation.finetune.tools import rl_judge
+
+    assert (
+        _nb_value("PASSES") == 1
+        and _nb_value("NUM_GEN") == gp.K == 8
+        and _nb_value("BETA") == 0.04
+    )
+    assert _nb_value("NUM_GEN") == rl_judge.SAMPLE_N  # ㉳ 표본 수
+    src = _nb_src("colab_grpo.ipynb")
+    assert (
+        '"data/r6/pool.jsonl"' in src
+        and '"data/r6/hold.jsonl"' in src
+        and "grpo_train_hard_4b-sft6" in src
+    )
+    assert "FORGET_MAX" not in src  # 2B 고르기 규칙 지움 — 판정은 로컬 rl_judge
+    assert "selected_adapters" in src and "shuffle_dataset=False" in src
+    assert "LOAD_4BIT = False" in src and "logging_steps=1" in src  # kl.json = 단계마다 값 하나
+
+
+def _grpo_settings(monkeypatch, cap=(8, 9), **subs):
+    """colab_grpo 설정 셀을 가짜 torch(cap 세대 GPU, 24GiB)로 실행한 이름공간 — subs는 셀 글의 바꿔 끼울 줄"""
+    import sys
+    import types
 
     nb = json.loads((gp.HERE / "colab_grpo.ipynb").read_text(encoding="utf-8"))
-    src = "".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code")
-    assert f'"data/{grpo_pool.POOL.name}"' in src and f'"data/{grpo_pool.HOLD.name}"' in src
-    assert 0.02 <= _nb_value("BETA") <= 0.04
-    assert _nb_value("MAX_STEPS") <= gp.MAX_PICK  # 고른 줄 안에서 시작해 상한만 올려 이어 간다
-    assert "shuffle_dataset=False" in src and 'selected_adapters=["default"]' in src
+    src = "".join(next(c for c in nb["cells"] if c.get("id") == "colab-grpo-02")["source"])
+    for old, new in subs.items():
+        assert src.count(old) == 1, old
+        src = src.replace(old, new)
+    cuda = types.SimpleNamespace(
+        get_device_capability=lambda: cap,
+        get_device_name=lambda: "L4",
+        get_device_properties=lambda i: types.SimpleNamespace(total_memory=24 * 2**30),
+    )
+    fake = types.SimpleNamespace(cuda=cuda, bfloat16="bf16", float16="fp16")
+    monkeypatch.setitem(sys.modules, "torch", fake)
+    ns = {}
+    exec(src, ns)
+    return ns
+
+
+def test_grpo_notebook_settings(monkeypatch):
+    """실행 이름 4b-grpo6-s<시드>·S 어댑터·고른 파일 이름(grpo_pick이 쓰는 이름), bf16이 없으면 멈춘다(4B RL 설계 §1.2·§1.4)"""
+    import pytest
+
+    from evaluation.finetune.tools import pool6
+
+    ns = _grpo_settings(monkeypatch)
+    assert ns["RUN"] == "4b-grpo6-s1" and ns["SEED"] == 1 and ns["PASSES"] == 1
+    assert ns["LOAD_4BIT"] is False and ns["MAX_STEPS"] is None
+    assert ns["HARD"].name == gp.hard_path("4b-sft6", pool6.R6).name
+    assert ns["SFT_ADAPTER"].parts[-3:] == ("out", "4b-sft6", "adapter")
+    assert _grpo_settings(monkeypatch, **{"SEED = 1": "SEED = 2"})["RUN"] == "4b-grpo6-s2"
+    with pytest.raises(AssertionError, match="bf16"):
+        _grpo_settings(monkeypatch, cap=(7, 5))
+
+
+def test_grpo_notebook_source_of_matches_local():
+    """노트북 출처 표의 source_of가 로컬 grpo_pick.source_of와 같다 — C′를 따로 센다(4B RL 설계 §4.1)"""
+    import ast
+
+    nb = json.loads((gp.HERE / "colab_grpo.ipynb").read_text(encoding="utf-8"))
+    src = "".join(next(c for c in nb["cells"] if c.get("id") == "colab-grpo-04")["source"])
+    fn = next(
+        n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == "source_of"
+    )
+    ns = {}
+    exec(ast.get_source_segment(src, fn), ns)
+    pool = {"gq-001-1:1", "a-4"}
+    for i in ("gq-001-1:1", "gr-002-1:1", "tr-003-1:1", "a-4"):
+        assert ns["source_of"](i, pool) == gp.source_of(i, pool)
+    assert ns["source_of"]("gq-001-1:1", pool) == "C′"
 
 
 def test_two_part_run_matches_one_run(tmp_path):
