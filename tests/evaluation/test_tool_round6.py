@@ -828,3 +828,102 @@ def test_job_inputs_parallel_path_passes_taken(monkeypatch):
         [{"id": "r6-001"}], None, None, app_db=None, source_db=None, jobs=2, taken={"C-9"}
     )
     assert errors == ["잡기 건너뜀"] and seen == {"r6-001": {"C-9"}}
+
+
+# ── 표적 보강(3회차, §2.3) ──────────────────────────────────
+
+
+def _book_plan(entry):
+    return sks.S("train", "lookup", *(t for t, _m in sks.book_word_turns(*entry)))
+
+
+def test_target_seeds_make_the_short_stratum():
+    """표적 보강 문장 — chip마다 9개, 5차 표와 겹치지 않고 서로 다르며, 의도가 book_nodate(예약 낱말·날짜 말 없음)이고
+    턴 종류가 5차 출처와 같은 missed_patients(chip) #overlap"""
+    rows = r6.BOOK_WORD_LOOK3
+    chips = Counter(a["chip"] for _t, a, _x, _w in rows)
+    assert chips == dict.fromkeys(
+        ("noshow", "open_plan", "other_clinic", "recall", "scaling_unused"), 9
+    )
+    texts = [x for _t, _a, x, _w in rows]
+    assert len(set(texts)) == len(texts)
+    old = {x for _t, _a, x, _w in sks.BOOK_WORD_LOOK}
+    assert not set(texts) & old
+    for entry in rows:
+        tool, args, text, word = entry
+        assert tool == "missed_patients" and word in text
+        assert kinds.ask_intent(text, [], ("스케일링",)) == "book_nodate"
+        sk_ = {"type": "lookup", "tags": [sks.FIX12], "plan": _book_plan(entry)}
+        assert kinds.turn_kind(sk_, 0) == f"missed_patients(chip={args['chip']}) #overlap"
+        assert r6.branch(sk_) == ("lookup", (sks.FIX12,))
+    # 5차 출처 문장과 같은 의도(층 이름의 book_nodate)
+    src_ = next(e for e in sks.BOOK_WORD_LOOK if e[1] == {"chip": "noshow"})
+    assert kinds.ask_intent(src_[2], [], ("스케일링",)) == "book_nodate"
+
+
+def _target_sources(chip="recall"):  # 손으로 만든 source에 놓친 환자가 있는 칩
+    tk = f"missed_patients(chip={chip}) #overlap"
+    return {
+        "층": [{"branch": ("lookup", (sks.FIX12,)), "turn_kind": tk, "rows": 2, "skeletons": 1}],
+        "딴 층": [{"branch": ("booking", ()), "turn_kind": "x", "rows": 2, "skeletons": 1}],
+    }
+
+
+def test_target_skeletons_fill_stratum_without_dup_plans(rich, five):  # noqa: F811
+    """표적 보강 — 그 층의 갈래·턴 종류인 한 턴 뼈대를 표 문장으로, base와 plan이 겹치는 문장은 건너뛰고, id는 base의
+    r6- 뒤를 잇고, 시험 달·피할 환자 밖. 표에 없는 갈래의 층은 모자란 줄로 센다. 5차 파일은 그대로"""
+    protected = [sks.OUT, ex.CACHE]
+    before = [_sha(p) for p in protected]
+    first = next(e for e in r6.BOOK_WORD_LOOK3 if e[1] == {"chip": "recall"})
+    dup = {"id": "r6-001", "type": "lookup", "tags": [sks.FIX12], "plan": _book_plan(first)}
+    hold = {"C-00003"}
+    taken = r6.stage_avoid(_taken(), hold)
+    rejects = Counter()
+    base = five + [dup]
+    got = r6.target_skeletons(
+        {"층": 6, "딴 층": 4},
+        rich,
+        CLINIC,
+        taken,
+        7,
+        sources=_target_sources(),
+        base=base,
+        months=MONTHS,
+        rejects=rejects,
+    )
+    assert len(got) == 3, rejects  # 뼈대 하나가 2줄 → 6줄에 셋
+    assert rejects["보강 모자람(줄)"] == 4  # 딴 층은 표에 없는 갈래
+    assert [s["id"] for s in got] == ["r6-002", "r6-003", "r6-004"]
+    keys = [sks.plan_key(s["plan"]) for s in got]
+    assert len(set(keys)) == 3 and not set(keys) & {sks.plan_key(s["plan"]) for s in base}
+    for s in got:
+        assert s["fix"] == "층" and s["fix_rows"] == 2 and s["slot"] == "book_word_look"
+        assert r6.branch(s) == ("lookup", (sks.FIX12,))
+        assert kinds.turn_kind(s, 0) == "missed_patients(chip=recall) #overlap"
+        assert len(s["plan"]) == 3 and s["seeds"][0] in {e[2] for e in r6.BOOK_WORD_LOOK3}
+    built = sks.build_skeletons(rich, CLINIC, got)
+    assert len(built) == len(got)
+    for b in built:
+        assert not r6.touches(b, MONTHS)
+        keys_ = scenario_keys(b)
+        assert not keys_["patient"] & taken["patient"] and not keys_["day"] & taken["day"]
+        assert b["today"][:7] not in MONTHS
+    again = r6.target_skeletons(
+        {"층": 6}, rich, CLINIC, taken, 7, sources=_target_sources(), base=base, months=MONTHS
+    )
+    assert again == got  # 같은 입력이면 같은 결과
+    assert [_sha(p) for p in protected] == before
+
+
+def test_target_round_needs_flag(monkeypatch):
+    """3회차는 --targeted로만, --targeted는 3회차에만 — 일반 재생성 상한(FIX_ROUNDS)은 그대로 2"""
+    assert r6.FIX_ROUNDS == 2 and r6.TARGET_ROUND == 3
+
+    def boom(*a, **k):
+        raise AssertionError("거절 전에 돌면 안 된다")
+
+    monkeypatch.setattr(r6, "output_paths", boom)
+    monkeypatch.setattr(r6, "holdout_missing", boom)
+    assert r6.main(["skeletons", "--round", "3"]) == 2
+    assert r6.main(["skeletons", "--round", "2", "--targeted"]) == 2
+    assert r6.main(["skeletons", "--targeted"]) == 2

@@ -4327,13 +4327,17 @@ def _calls_alias(cx: _Cx, procs: list[str]):
     ]
 
 
+def book_word_turns(tool: str, args: dict, text: str, word: str) -> list:
+    """book_word_look 뼈대의 턴 — BOOK_WORD_LOOK 한 줄(도구, 인자, 문장, keep 예약 낱말) → 한 턴 조회(overlap)"""
+    turn = U(text, C(tool, **args))
+    turn["mode"] = OVERLAP  # 첫 턴 줄을 쓴다
+    return [(turn, {"date_words": [], "keep": [word]})]
+
+
 def _fx_fix12(cx: _Cx, forced):
     """보강 12단계 갈래(FIX12_SLOTS)"""
     if forced == "book_word_look":
-        tool, args, text, word = cx.rng.choice(BOOK_WORD_LOOK)
-        turn = U(text, C(tool, **args))
-        turn["mode"] = OVERLAP  # 첫 턴 줄을 쓴다
-        return [(turn, {"date_words": [], "keep": [word]})]
+        return book_word_turns(*cx.rng.choice(BOOK_WORD_LOOK))
     if forced == "refuse_plain":
         src = _src_patient(cx)
         if not src:
@@ -4569,13 +4573,27 @@ def skeletons(
 
 
 def _attempt(
-    conn, cx: _Cx, type_: str, forced, taken: dict, texts, rejects: Counter, tool=None, seen=None
+    conn,
+    cx: _Cx,
+    type_: str,
+    forced,
+    taken: dict,
+    texts,
+    rejects: Counter,
+    tool=None,
+    seen=None,
+    make=None,
 ):
     """기준일 하나로 뼈대 하나(id 없음) — 값 없음·dev·test 문장과 닮음·정답 불성립·격리·(tool이 있으면) 그 도구를
-    부르지 않음·(seen이 있으면) 이미 있는 plan과 같음이면 rejects에 세고 None"""
+    부르지 않음·(seen이 있으면) 이미 있는 plan과 같음이면 rejects에 세고 None. make(cx, forced) → 턴이 있으면 그
+    자리 생성기 대신 그것으로 턴을 만든다(꼬리표·검사는 forced 자리 그대로 — 6차 표적 보강, 4B RL 설계 §2.3)"""
     stage = next((tag for tag, gens in FIX_GENS if forced in gens), None)
     fix2 = stage is not None
-    gen = dict(g for _tag, gens in FIX_GENS for g in gens.items()).get(forced) or GENERATORS[type_]
+    gen = (
+        make
+        or dict(g for _tag, gens in FIX_GENS for g in gens.items()).get(forced)
+        or GENERATORS[type_]
+    )
     turns = gen(cx, forced)
     if fix2 and turns:
         cx.tags.add(stage)
