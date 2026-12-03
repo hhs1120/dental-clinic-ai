@@ -3,6 +3,8 @@
 import json
 import random
 
+import pytest
+
 from evaluation import assistant_reserve as rv
 from generator.verify.assistant_scenarios import ASSISTANT_TYPE_COUNTS
 
@@ -161,6 +163,10 @@ def test_largest_remainder_floors_then_adds_by_fraction_then_order():
     assert rv.largest_remainder({"a": 1.5, "b": 1.5, "c": 1.0}, 4) == {"a": 2, "b": 1, "c": 1}
     assert rv.largest_remainder({"b": 1.5, "a": 1.5, "c": 1.0}, 4) == {"b": 2, "a": 1, "c": 1}
     assert rv.largest_remainder({"a": 0.2, "b": 0.7, "c": 2.1}, 3) == {"a": 0, "b": 1, "c": 2}
+    # 합이 가중치 합과 안 맞으면(남는 수가 0 미만이거나 가중치 수 초과) 조용히 틀리지 않고 멈춘다
+    for total in (2, 7):
+        with pytest.raises(AssertionError, match="합"):
+            rv.largest_remainder({"a": 1.5, "b": 1.5, "c": 1.0}, total)
     want = rv.holdout_extra_counts()
     assert want == {"homonym": 18, "nochart_list": 18, "ambiguous": 14, "ask_back": 27}
     assert set(want) == set(rv.EXTRA["dev2"])

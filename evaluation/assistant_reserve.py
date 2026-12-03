@@ -123,8 +123,10 @@ def largest_remainder(weights: dict[str, float], total: int) -> dict[str, int]:
     weights 차례. type_counts와 셈은 같지만 같을 때 차례가 다르다(type_counts는 이름 차례) — type_counts는 5차
     떼어 둔 환자 수를 바꾸지 않게 그대로 둔다"""
     out = {k: math.floor(v) for k, v in weights.items()}
+    left = total - sum(out.values())
+    assert 0 <= left <= len(weights), f"합 {total}이 가중치 합({sum(weights.values())})과 안 맞음"
     order = sorted(weights, key=lambda k: out[k] - weights[k])  # 안정 정렬 — 같으면 weights 차례
-    for k in order[: total - sum(out.values())]:
+    for k in order[:left]:
         out[k] += 1
     return out
 
