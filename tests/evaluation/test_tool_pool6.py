@@ -381,5 +381,8 @@ def test_ctl_cmd_writes_same_ids_in_order(tmp_path, monkeypatch):
         "".join(json.dumps(g) + "\n" for g in picked), encoding="utf-8"
     )
     assert p6.ctl_cmd("x") == 0
-    out = [json.loads(x) for x in (tmp_path / "ctl_train_x.jsonl").read_text().splitlines()]
+    out = [
+        json.loads(x)
+        for x in (tmp_path / "ctl_train_x.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
     assert [r["id"] for r in out] == ["gq-2", "gq-1"]

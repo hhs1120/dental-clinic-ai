@@ -408,7 +408,8 @@ _ROW_SKELETON = re.compile(r"(?P<sk>.+)-\d+:\d+")  # 줄 id "tr-001-1:3" → 뼈
 
 R6_DIR = TOOLS_DIR / "data" / "r6"
 PROBE_SKELETONS_FILE = R6_DIR / "skeletons_probe.json"  # 시험지 뼈대(정답 포함, 커밋 안 함)
-# 6차 SFT·묶음·검증 줄 파일 — 시험지 줄(probe.jsonl)은 시험 전용 달 안이 정상이라 넣지 않는다
+# 6차 SFT·묶음·검증 줄 파일 — 시험지 줄(probe.jsonl)은 시험 전용 달 안이 정상이라 넣지 않는다. 고르기 목록
+# (picklist.jsonl)은 pool.jsonl과 같은 줄을 차례만 바꾼 것이라 pool이 덮는다(pool6.build_pool)
 R6_ROW_FILES = (
     "sft_train.jsonl",
     "sft_valid.jsonl",

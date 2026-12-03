@@ -1,7 +1,5 @@
 """round6 순수 함수(evaluation/finetune/tools/round6.py) — 달 닿음·0점 층·보강 대상(4B RL 설계 §2.2·§2.3)"""
 
-# ruff: noqa: F401, F811  (다른 테스트 모듈의 fixture를 가져와 쓴다)
-
 import hashlib
 import json
 import re
@@ -16,7 +14,13 @@ from evaluation.finetune.tools import skeletons as sks
 from evaluation.finetune.tools.grpo_pick import TOP
 from generator.verify import assistant_scenarios as v
 from generator.verify.assistant_scenarios import scenario_keys
-from tests.evaluation.test_tool_skeletons import CLINIC, _taken, conn, rich, src
+from tests.evaluation.test_tool_skeletons import (  # noqa: F401 — fixture(conn·rich·src)를 가져와 쓴다
+    CLINIC,
+    _taken,
+    conn,
+    rich,
+    src,
+)
 
 MONTHS = ("2026-07",)  # 시험 전용 달 대역 — 손으로 만든 source의 기준일 범위 안
 
@@ -107,7 +111,7 @@ def test_dev_kinds_matches_dev_situation_and_skips_dev2_gaps():
 
 
 @pytest.fixture
-def five(rich):
+def five(rich):  # noqa: F811
     """5차 뼈대 대역(기존 + 균형) — 시험 달 대역(MONTHS)에 닿는 것이 있다"""
     old = sks.skeletons(rich, CLINIC, n=40, seed=3)
     old += sks.balance(rich, CLINIC, old, seed=3)
@@ -117,7 +121,7 @@ def five(rich):
     return old
 
 
-def _refill(conn, old, seed=5, holdout=frozenset(), rejects=None):
+def _refill(conn, old, seed=5, holdout=frozenset(), rejects=None):  # noqa: F811
     taken = r6.stage_avoid(_taken(), set(holdout))
     return r6.refill_skeletons(old, conn, CLINIC, taken, seed, months=MONTHS, rejects=rejects)
 
@@ -142,7 +146,7 @@ def test_branch_is_type_and_sorted_tags():
     assert ("refuse", "write") in r6.branch_slots("refuse", ("write_refuse",))
 
 
-def test_refill_one_per_dropped_skeleton_same_branch_outside_months(rich, five):
+def test_refill_one_per_dropped_skeleton_same_branch_outside_months(rich, five):  # noqa: F811
     rejects = Counter()
     new = _refill(rich, five, rejects=rejects)
     dropped = {s["id"]: s for s in five if r6.touches(s, MONTHS)}
@@ -163,9 +167,12 @@ def test_refill_one_per_dropped_skeleton_same_branch_outside_months(rich, five):
     assert not any(r6.touches(b, MONTHS) for b in built)
 
 
-def test_r6_skeletons_avoid_holdout_and_keep_five_files(tmp_path, rich, five, monkeypatch):
+def test_r6_skeletons_avoid_holdout_and_keep_five_files(tmp_path, rich, five, monkeypatch):  # noqa: F811
     protected = [sks.OUT, ex.CACHE]
     before = [_sha(p) for p in protected]
+    assert (
+        before[1] is not None
+    )  # 5차 캐시는 추적되는 파일 — 비교가 빈 비교(None == None)가 아니게
     hold = {"C-00003"}  # 영업일마다 예약이 있어 자주 뽑히는 환자
     new = _refill(rich, five, holdout=hold)
     assert any("C-00003" in json.dumps(s) for s in five)  # 5차 대역에는 나온다
@@ -205,7 +212,7 @@ def test_r6_skeletons_avoid_holdout_and_keep_five_files(tmp_path, rich, five, mo
     # 카드 환자 — 6차 단계는 피할 집합을 넘긴다(phrasing.job_inputs taken)
     seen = {}
 
-    def fake_facts(s, conn, clinic, *, app_db, source_db, taken):
+    def fake_facts(s, conn, clinic, *, app_db, source_db, taken):  # noqa: F811
         seen[s["id"]] = taken
         return [{"result_brief": [], "cards": []} for _ in s["seeds"]]
 
@@ -219,13 +226,13 @@ def test_r6_skeletons_avoid_holdout_and_keep_five_files(tmp_path, rich, five, mo
     assert [_sha(p) for p in protected] == before
 
 
-def test_r6_skeletons_deterministic(rich, five):
+def test_r6_skeletons_deterministic(rich, five):  # noqa: F811
     a = _refill(rich, five, seed=5)
     assert json.dumps(a) == json.dumps(_refill(rich, five, seed=5))
     assert a != _refill(rich, five, seed=6)
 
 
-def test_fix_rounds_stop_after_two(rich):
+def test_fix_rounds_stop_after_two(rich):  # noqa: F811
     for bad in (0, r6.FIX_ROUNDS + 1):
         with pytest.raises(ValueError):
             r6.fix_skeletons({}, rich, CLINIC, _taken(), 1, sources={}, round_=bad)
@@ -398,7 +405,7 @@ def test_audit_data_r6_reads_r6_folder(tmp_path, monkeypatch):
     seen = []
     real = audit.fail_args
     monkeypatch.setattr(audit, "fail_args", lambda sks_: seen.extend(sks_) or real(sks_))
-    assert audit.main(["--data", "r6"]) in (0, 1)
+    assert audit.main(["--data", "r6"]) == 1  # 한 줄짜리 묶음이라 하한 칸이 모자란다
     assert {s["id"] for s in seen} == {"tr-001", "r6-001"}
     assert (r6dir / "audit_kinds.txt").exists() and not (five / "audit_kinds.txt").exists()
     assert sorted(p.name for p in five.iterdir()) == [
@@ -562,7 +569,7 @@ def test_r6_build_has_no_probe_month_or_holdout(tmp_path, monkeypatch):
     assert all("r6-001-2" not in x for x in got["files"]["grpo_train.jsonl"] + got["ctx"])
 
 
-def test_build_apart_rows_do_not_depend_on_other_skeletons(conn, tmp_path, monkeypatch):
+def test_build_apart_rows_do_not_depend_on_other_skeletons(conn, tmp_path, monkeypatch):  # noqa: F811
     """6차 덧붙이기(examples.build apart) — 뼈대 하나의 줄은 함께 빌드한 다른 뼈대와 상관없이 같고, 분할은 apart 그대로,
     쉬운 첫 턴 줄도 남는다(F1 — 공용 난수·전체 집합 줄이기를 쓰지 않는다)"""
     from tests.evaluation import test_tool_examples as tex
@@ -673,7 +680,7 @@ def test_refilled_variant_unchecked_until_new_verdict(tmp_path):
     assert r6.unchecked(train, cc.checked(root, r6.SFT6_SET, priv), stale()) == []
 
 
-def test_fix_skeletons_stay_in_train(conn):
+def test_fix_skeletons_stay_in_train(conn):  # noqa: F811
     from tests.evaluation import test_tool_examples as tex
 
     conn.commit()
@@ -729,6 +736,15 @@ def test_unchecked_variants_after_first_verdict():
     assert r6.unchecked(rows, {"r6-001-1"}) == ["r6-002-1"]
 
 
+def test_ctx_problem_blocks_first_build_and_unchecked():
+    """올리기 전 문맥 검사 관문(§2.4) — 판정이 하나도 없으면(첫 빌드) 막고, 판정 없는 변형(valid 줄 포함)도 막는다"""
+    rows = [{"id": "r6-001-1:1"}, {"id": "r6-002-1:1"}]
+    assert "첫 빌드" in r6.ctx_problem(rows, set())
+    assert "r6-002-1" in r6.ctx_problem(rows, {"r6-001-1"})
+    assert "r6-001-1" in r6.ctx_problem(rows, {"r6-001-1", "r6-002-1"}, {"r6-001-1"})  # stale
+    assert r6.ctx_problem(rows, {"r6-001-1", "r6-002-1"}) is None
+
+
 def test_audit_rejects_grpo_with_r6():
     from evaluation.finetune.tools import audit
 
@@ -762,3 +778,47 @@ def test_ctx_rows_are_precap_candidates(tmp_path):
     assert small["ctx"] == big["ctx"]
     assert len(small["files"]["grpo_train.jsonl"]) < len(big["files"]["grpo_train.jsonl"])
     assert set(big["files"]["grpo_train.jsonl"]) <= set(small["ctx"])
+
+
+def test_topup_problem_stops_round2_without_file_or_fix_rows(tmp_path):
+    """--round 2는 앞 회차 뼈대 파일이 있어야 하고, 빌드 전이면 보강 뼈대에 fix_rows가 있어야 한다 — 없으면 두 번
+    보강하지 않게 멈춘다(§2.3)"""
+    path, train = tmp_path / "skeletons_r6.json", tmp_path / "grpo_train.jsonl"
+    assert "--round 1" in r6.topup_problem(path, train)
+    path.write_text(json.dumps([{"id": "r6-001", "fix": "a"}]), encoding="utf-8")
+    assert "fix_rows" in r6.topup_problem(path, train)
+    train.write_text("", encoding="utf-8")  # 빌드한 뒤면 실제 train 줄로 센다 — fix_rows 없어도 됨
+    assert r6.topup_problem(path, train) is None
+    train.unlink()
+    path.write_text(json.dumps([{"id": "r6-001", "fix": "a", "fix_rows": 2.5}]), encoding="utf-8")
+    assert r6.topup_problem(path, train) is None
+
+
+def test_job_inputs_parallel_path_passes_taken(monkeypatch):
+    """일꾼 경로(jobs > 1)도 6차 피할 집합 taken을 1차 잡기에 넘긴다 — 일꾼 상태의 5차 집합을 쓰지 않는다(§9.1)"""
+    from evaluation.finetune.tools import workers
+
+    seen = {}
+
+    def fake_facts(s, _conn, clinic, *, app_db, source_db, taken):
+        seen[s["id"]] = taken
+        return "잡기 건너뜀"
+
+    class Inline:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def map(self, f, rows, chunksize=1):
+            return [f(r) for r in rows]
+
+    monkeypatch.setattr(r6.phrasing, "turn_facts", fake_facts)
+    monkeypatch.setattr(workers, "pool", lambda jobs, **kw: Inline())
+    state = {"conn": None, "clinic": None, "app_db": None, "source_db": None, "taken": {"5차"}}
+    monkeypatch.setattr(workers, "_STATE", state)
+    _, errors = r6.phrasing.job_inputs(
+        [{"id": "r6-001"}], None, None, app_db=None, source_db=None, jobs=2, taken={"C-9"}
+    )
+    assert errors == ["잡기 건너뜀"] and seen == {"r6-001": {"C-9"}}

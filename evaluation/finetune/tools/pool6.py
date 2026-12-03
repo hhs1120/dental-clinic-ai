@@ -399,7 +399,7 @@ def _kw() -> dict:
 
 def build_cmd(jobs: int) -> int:
     """C′ 줄 + C 줄 → POOL6·HOLD6·PICK6·CTX_ROWS. 읽기만 하는 파일(PROTECTED)이 바뀌거나, 늘린 뒤 검증 줄이 첫 묶음과
-    달라지거나, 문맥 검사 판정이 있는데 판정 없는 C′ 변형이 있으면 exit 1"""
+    달라지거나, 문맥 검사 판정이 없거나(첫 빌드 — 파일은 쓴다) 판정 없는 C′ 변형이 있으면 exit 1(r6.ctx_problem)"""
     from evaluation.finetune.tools import ctx_check as cc
 
     if why := r6.holdout_missing():
@@ -443,13 +443,12 @@ def build_cmd(jobs: int) -> int:
     )
     print(f"버린 변형 {sum(out['dropped'].values())}:", dict(out["dropped"].most_common(8)))
     fail = 0
-    seen = cc.checked(r6.LLM_ROOT, C7_SET)
-    if not seen:
+    # C′는 다시 채우지 않는다 — stale 없음. 판정이 없으면(첫 빌드) 파일은 쓰지만 올리기 전이라 exit 1
+    if why := r6.ctx_problem(built, cc.checked(r6.LLM_ROOT, C7_SET)):
+        print(why)
         print(
             f"다음: ctx_check export {C7_SET} {CTX_ROWS} → 판정 → ctx_check import → pool6 build"
         )
-    elif miss := r6.unchecked(built, seen):  # C′는 다시 채우지 않는다 — stale 없음
-        print(f"문맥 검사 판정이 없는 C′ 변형 {len(miss)}: {miss[:5]} — ctx_check export 다시")
         fail = 1
     if bad := changed(before):
         print("바뀌면 안 되는 파일이 바뀜:", bad)

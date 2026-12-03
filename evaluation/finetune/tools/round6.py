@@ -77,9 +77,8 @@ SFT6_SET = "sft6"  # 문맥 검사(ctx_check) 세트 이름(§2.4)
 REFILL_ROOT = LLM_ROOT / "refill"  # 문맥 검사로 다시 채우는 말투 작업·캐시(§2.4)
 CTX_ROWS = R6 / "ctx_sft6.jsonl"  # 문맥 검사(§2.4)에 넘기는 train + valid GRPO 줄
 ROW_FILES = tuple(f"{k}_{s}.jsonl" for k in ("sft", "grpo") for s in ("train", "valid"))
-SLOT_TRIES = (
-    4  # 뼈대 자리 하나에 MAX_TRIES의 이 배수까지 — 갈래·턴 종류가 맞는 것만 남겨 더 버린다
-)
+# 뼈대 자리 하나에 MAX_TRIES의 이 배수까지 — 갈래·턴 종류가 맞는 것만 남겨 더 버린다
+SLOT_TRIES = 4
 
 
 def touches(sk: dict, months: tuple[str, ...] = PROBE_MONTHS) -> bool:
@@ -104,7 +103,8 @@ def zero_kinds(pred_path: Path) -> set[str]:
 
 def dev_kinds(rows: list[dict], dev: dict[str, str], procs: tuple[str, ...] = ()) -> set[str]:
     """dev·dev2 첫 호출 입력(audit.dev_inputs()|dev2_inputs())과 같은 상황(audit.DEV_KEYS)을 내는
-    5차 줄의 층(kinds.pick_kind) 집합 — audit.check_dev_shapes와 같은 비교, DEV2_GAPS 턴은 뺀다(§2.3)"""
+    5차 줄의 층(kinds.pick_kind) 집합 — audit.check_dev_shapes와 같은 비교, DEV2_GAPS 턴은 뺀다(§2.3). DEV_GAPS 모양
+    (일계표 카드 등 — train 0줄)은 건너뛰지 않는다: 같은 상황을 내는 5차 줄이 없어 층이 생기지 않는다"""
     keys = {
         kinds.sit_key(kinds.situation(text, [], None, procs), audit.DEV_KEYS)
         for turn, text in dev.items()
@@ -124,7 +124,7 @@ def fix_targets(
     층 → RARE_MAX까지 채울 줄 수(§2.3)"""
     return {
         k: kinds.RARE_MAX - rows_by_kind.get(k, 0)
-        for k in sorted(zero & dev_keys - gaps)
+        for k in sorted((zero & dev_keys) - gaps)
         if rows_by_kind.get(k, 0) < kinds.RARE_MAX
     }
 
@@ -340,6 +340,21 @@ def topup_targets(
         if "fix" in s:
             got[s["fix"]] += s.get("fix_rows", 0)
     return {k: math.ceil(n - got[k]) for k, n in sorted(targets.items()) if n - got[k] > 0}
+
+
+def topup_problem(path: Path, train: Path) -> str | None:
+    """재생성(2회차부터)을 멈출 까닭 — 앞 회차 뼈대 파일이 없거나, 빌드 전인데 보강 뼈대에 fix_rows가 없음(낡은 파일 —
+    topup_targets가 이미 있는 보강을 세지 못해 두 번 보강한다, §2.3)"""
+    if not path.exists():
+        return f"{path} 없음 — 먼저 `round6 skeletons --round 1`"
+    if not train.exists() and any(
+        "fix" in s and "fix_rows" not in s for s in json.loads(path.read_text(encoding="utf-8"))
+    ):
+        return (
+            f"{path}의 보강 뼈대에 fix_rows 없음(낡은 파일) — 두 번 보강하지 않게 멈춤:"
+            " `round6 skeletons --round 1`로 다시 만들거나 round6 build 뒤 재생성"
+        )
+    return None
 
 
 def holdout_missing() -> str | None:
@@ -611,6 +626,9 @@ def skeletons_cmd(round_: int, jobs: int) -> int:
     if why := holdout_missing():
         print(why)
         return 2
+    if round_ > 1 and (why := topup_problem(R6_SKELETONS, R6 / "grpo_train.jsonl")):
+        print(why)
+        return 2
     paths, clinic = output_paths(), load_clinic()
     old = json.loads(sks.OUT.read_text(encoding="utf-8"))
     touched = {s["id"] for s in old if touches(s)}
@@ -703,6 +721,16 @@ def unchecked(rows: list[dict], seen: set[str], stale=frozenset()) -> list[str]:
     return sorted((keys - seen) | (keys & set(stale)))
 
 
+def ctx_problem(rows: list[dict], seen: set[str], stale=frozenset()) -> str | None:
+    """올리기 전 문맥 검사 관문(§2.4 — 사람 순서 H2를 코드가 지킨다) — 판정이 하나도 없으면(첫 빌드) 아직 검사 전,
+    판정을 받지 않은 변형(unchecked)이 있으면 그 목록. 통과면 None"""
+    if not seen:
+        return "문맥 검사 판정 없음(첫 빌드) — 아직 검사 전이라 올리지 않는다"
+    if miss := unchecked(rows, seen, stale):
+        return f"문맥 검사 판정이 없는 변형 {len(miss)}: {miss[:5]} — ctx_check export 다시"
+    return None
+
+
 def apply_refill(
     keys: set[str], base: dict, fresh: dict, check_cache: Path
 ) -> tuple[int, list[str]]:
@@ -792,8 +820,9 @@ def refill_cmd(action: str, jobs: int, size: int) -> int:
 
 def build_cmd(jobs: int) -> int:
     """6차 SFT 줄(모듈 독스트링) → R6/{sft,grpo}_{train,valid}.jsonl·coverage.json·tool_params.json·ctx_sft6.jsonl.
-    5차 산출물은 읽기만 한다. holdout이 없거나 r6 뼈대가 없으면 멈춘다. 문맥 검사 판정이 아직 없어도 돈다(첫 빌드).
-    파일을 쓴 뒤 audit 검사 전부(--data r6과 같은 것)를 돌려 하나라도 걸리면 exit 1"""
+    5차 산출물은 읽기만 한다. holdout이 없거나 r6 뼈대가 없으면 멈춘다. 문맥 검사 판정이 아직 없어도 돌아 파일을 쓰지만
+    (첫 빌드 — 검사 입력 CTX_ROWS가 필요하다) exit 1. 파일을 쓴 뒤 audit 검사 전부(--data r6과 같은 것)와 문맥 검사
+    관문(ctx_problem — train·valid)을 돌려 하나라도 걸리면 exit 1"""
     from evaluation.finetune.tools import ctx_check as cc
 
     if why := holdout_missing():
@@ -907,19 +936,23 @@ def build_cmd(jobs: int) -> int:
     if got["need"]:
         print("되살린 뒤에도 모자란 하한 칸:", dict(sorted(got["need"].items())[:12]))
         fail = 1
-    train = [json.loads(x) for x in got["files"]["grpo_train.jsonl"]]
+    rows = [
+        json.loads(x) for n in ("grpo_train.jsonl", "grpo_valid.jsonl") for x in got["files"][n]
+    ]
     stale = (r6_again | again) & cc.latest_flagged(LLM_ROOT, SFT6_SET)
-    if miss := unchecked(train, cc.checked(LLM_ROOT, SFT6_SET), stale):
-        print(f"문맥 검사 판정이 없는 train 변형 {len(miss)}: {miss[:5]} — ctx_check export 다시")
+    if why := ctx_problem(rows, cc.checked(LLM_ROOT, SFT6_SET), stale):
+        print(why)
         fail = 1
     checks, _counts, _n = audit.run_checks(R6, [sks.OUT, R6_SKELETONS], boost_strata(), dev)
     audit.print_checks(checks)
     if any(checks.values()) or fail:
         print("audit 실패 — 올리지 않는다(같은 갈래에서 뼈대를 다시 뽑거나 사람이 정한다)")
+        print(
+            f"다음: ctx_check export {SFT6_SET} {CTX_ROWS} → 판정 → round6 refill → build → audit"
+            " --data r6"
+        )
         return 1
-    print(
-        f"다음: ctx_check export {SFT6_SET} {CTX_ROWS} → 판정 → round6 refill → build → audit --data r6"
-    )
+    print("다음: audit --data r6")
     return 0
 
 
