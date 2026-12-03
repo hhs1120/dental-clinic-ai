@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from evaluation.finetune.tools import probe as pr
 from evaluation.finetune.tools import rl_judge as rj
 
 IDS = [f"r{i:02d}" for i in range(20)]
@@ -113,3 +114,239 @@ def test_veto_needs_same_ids():
     short = {i: g for i, g in same.items() if i != IDS[0]}
     with pytest.raises(ValueError):
         rj.veto(same, short, None)
+
+
+def test_grade_rejects_string_samples(tmp_path):
+    """samples가 글 하나(문자열)면 글자마다 채점되지 않게 멈춘다"""
+    path = tmp_path / "texts.jsonl"
+    path.write_text(json.dumps({"id": "a", "text": GOOD, "samples": GOOD}) + "\n")
+    with pytest.raises(ValueError):
+        rj.grade({"a": _row("a")}, path)
+
+
+# ── R1·함께 내는 것(§7.2·§7.3) ─────────────────────────────
+
+
+def test_clusters_without_patient_are_per_skeleton():
+    """probe.cluster_of로 묶으면 빈 id가 없고, 환자 없는 문항은 뼈대마다 묶음 하나 — 한 묶음으로 몰리면 p가 커진다"""
+
+    def sk(sid, *args):
+        return {
+            "id": sid,
+            "turns": [{"gold": {"tools": ["x"], "args": a, "end": None}} for a in args],
+        }
+
+    skels = [sk(f"pb-{i:03d}", {"date": "2026-01-21"}) for i in range(3)]
+    skels += [sk("pb-100", {"chart_no": "C-00003"}), sk("pb-101", {"chart_no": "C-00003"})]
+    cl = [pr.cluster_of(s) for s in skels]
+    assert all(cl)
+    assert len(set(cl[:3])) == 3  # 환자 없는 문항은 서로 다른 묶음
+    assert cl[3] == cl[4]  # 같은 환자는 한 묶음
+    # 환자 없는 세 문항이 모두 이김 — 따로 묶이면 2^3 중 하나만 같거나 큼(p ≈ 1/8)
+    d = [1.0, 1.0, 1.0, 0.0, 0.0]
+    assert rj.cluster_perm_p(d, cl, n=20_000) == pytest.approx(1 / 8, abs=0.01)
+    assert rj.cluster_perm_p(d, [""] * 3 + cl[3:], n=20_000) == pytest.approx(0.5, abs=0.02)
+
+
+def test_perm_p_matches_mcnemar_for_singletons():
+    """묶음마다 한 문항·한 시드면 순열 p = 정확 McNemar 한쪽(±0.01, 100,000번 표본 오차 약 0.0015)"""
+    for b, c in ((30, 15), (12, 4), (20, 20)):
+        d = [1.0] * b + [-1.0] * c + [0.0] * 100
+        cl = [f"sk:{i}" for i in range(len(d))]
+        p = rj.cluster_perm_p(d, cl, n=rj.PERM_N, seed=0)
+        assert p == pytest.approx(rj.mcnemar_one_sided(b, c), abs=0.01)
+
+
+def test_perm_p_keeps_cluster_as_one_unit():
+    d = [1.0] * 10 + [0.0] * 10
+    one = ["C-1"] * 10 + [f"sk:{i}" for i in range(10)]
+    assert rj.cluster_perm_p(d, one, n=20_000) == pytest.approx(0.5, abs=0.02)
+    assert rj.cluster_perm_p([0.0] * 5, list("abcde"), n=1000) == 1.0  # 차 없음
+    assert rj.cluster_perm_p([1.0], ["a"], n=1000, seed=3) == rj.cluster_perm_p(
+        [1.0], ["a"], n=1000, seed=3
+    )  # 고정 시드
+    with pytest.raises(ValueError):
+        rj.cluster_perm_p([1.0, 0.0], ["a"], n=10)
+
+
+def test_seed_rule():
+    assert rj.seed_rule(900, [960, 950], [940, 949])
+    assert not rj.seed_rule(900, [960, 900], [800, 800])  # G2가 출발점보다 많지 않음
+    assert not rj.seed_rule(900, [960, 950], [950, 800])  # min G = max K
+    assert not rj.seed_rule(900, [960, 950], [800, 955])
+
+
+N_ITEMS = 1200
+
+
+def _clusters():
+    """1,200문항 — 40%는 환자 없음(뼈대마다 묶음), 나머지는 환자 하나에 3문항"""
+    return [f"sk:{i}" if i % 5 < 2 else f"C-{i // 15}-{i % 5 // 3}" for i in range(N_ITEMS)]
+
+
+def _scores():
+    """출발점 900 맞힘(75%), 틀린 300문항 중 G는 60을 고침(㉮ +5%p), K는 12(G − K = +4%p) — 시드마다 다른 줄"""
+    o = [0 if i % 4 == 0 else 1 for i in range(N_ITEMS)]
+    wrong = [i for i in range(N_ITEMS) if not o[i]]
+
+    def fix(lo, hi):
+        y = list(o)
+        for i in wrong[lo:hi]:
+            y[i] = 1
+        return y
+
+    return {"O": o, "G1": fix(0, 60), "G2": fix(10, 70), "K1": fix(0, 12), "K2": fix(5, 17)}
+
+
+NO_VETO = {"G1": False, "G2": False}
+
+
+def test_r1_known_case():
+    r = rj.r1(_scores(), _clusters(), NO_VETO)
+    assert r["a_diff"] == pytest.approx(0.05)
+    assert r["b_diff"] == pytest.approx(0.04)
+    assert r["a_p"] < rj.ALPHA and r["b_p"] < rj.ALPHA
+    assert r["seed_rule"] and r["ok"]
+    lo, hi = r["a_ci"]
+    assert 0 < lo < r["a_diff"] < hi
+
+
+def test_r1_requires_both_and_seed_rule_and_no_veto():
+    s, cl = _scores(), _clusters()
+    assert not rj.r1(s, cl, vetoed={"G1": True, "G2": False})["ok"]
+    assert not rj.r1(s, cl, vetoed={"G1": False, "G2": True})["ok"]
+    assert not rj.r1(s, cl, {})["ok"]  # 거부 결과가 없으면 성립하지 않는다(어렵게 하는 쪽)
+    # min(G) ≤ max(K) — 검정은 유의해도 시드 규칙에 걸린다
+    bad = {**s, "K1": list(s["G2"]), "K2": list(s["O"])}
+    r = rj.r1(bad, cl, NO_VETO)
+    assert not r["seed_rule"] and not r["ok"]
+    assert not rj.r1(bad, cl, {})["ok"]
+    # ㉯가 유의하지 않음(K = G)
+    same_k = {**s, "K1": list(s["G1"]), "K2": list(s["G2"])}
+    r = rj.r1(same_k, cl, NO_VETO)
+    assert r["a_p"] < rj.ALPHA and r["b_p"] > rj.ALPHA and not r["ok"]
+    with pytest.raises(ValueError):
+        rj.r1({k: v[:-1] for k, v in s.items()}, cl, NO_VETO)
+
+
+def test_boot_ci():
+    lo, hi = rj.boot_ci([0.5] * 10, list("aabbccddee"), n=500)
+    assert lo == hi == pytest.approx(0.5)
+    d = [1.0, 0.0, 0.0, -1.0, 1.0, 1.0, 0.0, 0.5]
+    lo, hi = rj.boot_ci(d, list("abcdefgh"), n=2000, seed=1)
+    assert lo < sum(d) / len(d) < hi
+    assert (lo, hi) == rj.boot_ci(d, list("abcdefgh"), n=2000, seed=1)
+
+
+def test_stabilized():
+    o_m = {"a": 3, "b": 8, "c": 0, "d": 5, "e": None}
+    assert rj.stabilized(o_m, {"a": 8, "d": 7}) == pytest.approx(0.5)
+    assert rj.stabilized(o_m, {"a": 8, "b": 8, "c": 8, "d": 8}) == 1.0  # 흔들리던 a·d만 센다
+    with pytest.raises(ValueError):
+        rj.stabilized(o_m, {"a": 8})  # 흔들리던 d의 표본 없음
+    t = rj.stabilized_test(o_m, {"a": 8, "d": 8}, {"a": 2, "d": 7})
+    assert t["g"] == 1.0 and t["k"] == 0.0 and t["n"] == 2
+    assert t["p"] == pytest.approx(rj.mcnemar_one_sided(2, 0))
+
+
+def _probe_fixture(scores):
+    """점수 목록 → 시험지 meta·차림 채점(처음 보는 쪽 = 점수, 익숙한 쪽 = 모두 맞힘)"""
+    cl = _clusters()
+    meta, arms = {}, {a: {} for a in scores}
+    for i, c in enumerate(cl):
+        for side in ("familiar", "unseen"):
+            rid = f"pb-{i:04d}-{side[0]}:1"
+            meta[rid] = {
+                "pair": f"pb-{i:04d}",
+                "side": side,
+                "cluster": c,
+                "family": f"F{i % 8 + 1}",
+            }
+            for a, y in scores.items():
+                ok = y[i] if side == "unseen" else 1
+                arms[a][rid] = {"ok": ok, "neg": 0, "m": None}
+    return meta, arms
+
+
+def test_report_has_section_items_and_success_only_when_r1(monkeypatch):
+    monkeypatch.setattr(rj, "PERM_N", 2000)
+    monkeypatch.setattr(rj, "BOOT_N", 500)
+    meta, arms = _probe_fixture(_scores())
+    vetoes = {g: {"ga": False, "na": False, "da": False, "r1_reject": False} for g in ("G1", "G2")}
+    out = rj.report(arms, meta, vetoes, manip={"sft": 0.2, "pool": 0.1, "ok": True})
+    for item in (
+        "㉮",
+        "㉯",
+        "시드 규칙",
+        "단계 거부",
+        "갈래별",
+        "짐작 초안",
+        "떨어짐",
+        "㉳",
+        "조작 확인",
+    ):
+        assert item in out
+    for item in rj.EXTRA_ITEMS:
+        assert item in out
+    assert rj.SUCCESS_LINE in out and rj.HEADLINE in out
+    # 거부되면 성공 문장 없음
+    vetoes["G2"]["r1_reject"] = True
+    assert rj.SUCCESS_LINE not in rj.report(arms, meta, vetoes)
+    # 조작 확인을 못 넘으면 R1이 서도 §1.1 한 줄은 쓰지 않는다
+    vetoes["G2"]["r1_reject"] = False
+    out = rj.report(arms, meta, vetoes, manip={"sft": 0.05, "pool": 0.1, "ok": False})
+    assert rj.SUCCESS_LINE in out and rj.HEADLINE not in out
+    del arms["K2"][next(iter(meta))]
+    with pytest.raises(ValueError):
+        rj.report(arms, meta, vetoes)
+
+
+def test_report_stabilized_rows(monkeypatch):
+    """㉳ 줄 — 출발점 표본이 흔들린 문항에서 G·K의 늘 만점 비율과 p"""
+    monkeypatch.setattr(rj, "PERM_N", 500)
+    monkeypatch.setattr(rj, "BOOT_N", 100)
+    meta, arms = _probe_fixture(_scores())
+    shaky = [i for i, m in meta.items() if m["side"] == "unseen"][:10]
+    for i in shaky:
+        arms["O"][i]["m"] = 4
+        for a, m in (("G1", 8), ("G2", 8), ("K1", 5), ("K2", 8)):
+            arms[a][i] = {**arms[a][i], "m": m}
+    vetoes = {g: {"ga": False, "na": False, "da": False, "r1_reject": False} for g in ("G1", "G2")}
+    out = rj.report(arms, meta, vetoes)
+    assert f"| G1 대 K1 | 10 | 100.0% | 0.0% | {rj.mcnemar_one_sided(10, 0):.5f} |" in out
+    assert "| G2 대 K2 | 10 | 100.0% | 100.0% | 1.00000 |" in out
+
+
+def test_cli_score_r1_report(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(rj, "PERM_N", 500)
+    monkeypatch.setattr(rj, "BOOT_N", 100)
+    meta, arms = _probe_fixture(_scores())
+    probe = tmp_path / "probe.jsonl"
+    probe.write_text("".join(json.dumps({"id": i, "meta": m}) + "\n" for i, m in meta.items()))
+    args = []
+    for a, g in arms.items():
+        f = tmp_path / f"{a}.jsonl"
+        f.write_text("".join(json.dumps({"id": i, **x}) + "\n" for i, x in g.items()))
+        args += ["--arm", f"{a}={f}"]
+    for g in ("G1", "G2"):
+        f = tmp_path / f"veto_{g}.json"
+        f.write_text(json.dumps({"ga": False, "na": False, "da": True, "r1_reject": False}))
+        args += ["--veto", f"{g}={f}"]
+    rj.main(["r1", str(probe), *args])
+    assert json.loads(capsys.readouterr().out)["ok"]
+    out = tmp_path / "report.md"
+    rj.main(["report", str(probe), *args, "--out", str(out)])
+    assert rj.SUCCESS_LINE in out.read_text(encoding="utf-8")
+    # score: 글 파일 → 채점 파일
+    rows = tmp_path / "rows.jsonl"
+    rows.write_text(json.dumps(_row("a")) + "\n")
+    texts = tmp_path / "texts.jsonl"
+    texts.write_text(json.dumps({"id": "a", "text": GOOD}) + "\n")
+    graded = tmp_path / "graded.jsonl"
+    rj.main(["score", str(rows), str(texts), str(graded)])
+    assert json.loads(graded.read_text()) == {"id": "a", "ok": 1, "neg": 0, "m": None}
+    # veto: 학습 기록의 log_history에서 kl만
+    log = tmp_path / "state.json"
+    log.write_text(json.dumps({"log_history": [{"loss": 1.0}, {"kl": 0.2}]}))
+    rj.main(["veto", str(rows), str(texts), str(texts), "--kl", str(log)])
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["da"]
