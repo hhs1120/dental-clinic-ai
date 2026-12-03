@@ -848,3 +848,27 @@ def test_skeletons_default_jobs_stays_one(monkeypatch):
     monkeypatch.setattr(pr, "skeletons_cmd", lambda jobs: got.setdefault("jobs", jobs) and 0)
     pr.main(["skeletons"])
     assert got["jobs"] == 1
+
+
+def test_seal_problem_when_refs_change_after_seal(tmp_path):
+    """고르기(grpo_pick --data r6) 앞 확인 — 봉인이 없거나, 봉인 뒤 비교 줄 파일(C′를 늘려 pool·hold)이 바뀌면 다시 돌
+    차례(audit --probe → probe build → probe manip → probe seal)를 낸다(4B RL 설계 §3.2·§6.5)"""
+    ok = lambda: True  # noqa: E731
+    order = "audit --probe → probe build → probe manip → probe seal"
+    (tmp_path / "probe.jsonl").write_text('{"id": "pb-001-f:1"}\n', encoding="utf-8")
+    _refs(tmp_path)
+    pr.write_record(tmp_path)
+    assert order in pr.seal_problem(tmp_path)  # 봉인 전
+    pr.seal(tmp_path, audit_ok=ok)
+    assert pr.seal_problem(tmp_path) is None
+    (tmp_path / "pool.jsonl").write_text('{"id": "늘린 묶음"}\n', encoding="utf-8")
+    why = pr.seal_problem(tmp_path)
+    assert "pool.jsonl" in why and order in why
+    _refs(tmp_path)
+    assert pr.seal_problem(tmp_path) is None
+    pr.write_record(
+        tmp_path
+    )  # 다시 build만 하고 봉인 안 함 — 시험지가 바뀌었으면 봉인과 기록이 다르다
+    (tmp_path / "probe.jsonl").write_text('{"id": "pb-002-f:1"}\n', encoding="utf-8")
+    pr.write_record(tmp_path)
+    assert order in pr.seal_problem(tmp_path)

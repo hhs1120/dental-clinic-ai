@@ -295,6 +295,11 @@ def _avoid() -> set[str]:
     return sks.avoid_patients(r6.stage_avoid(sks.taken_keys()))
 
 
+def expanded() -> bool:
+    """C′를 늘렸는가 — 뼈대 파일에 늘린 단계(GRPO7_MORE_STAGE) 뼈대가 있다(관문 기준을 고른다, §3.2)"""
+    return any(s["stage"] == GRPO7_MORE_STAGE for s in _read_skeletons(C7_SKELETONS_FILE))
+
+
 def skeletons_cmd(more: list[int] | None, jobs: int) -> int:
     """C′ 뼈대 → C7_SKELETONS_FILE. more(고를 줄, 채점한 줄)면 늘리기 — 한 번만, id를 이어서 덧붙인다"""
     if why := r6.holdout_missing():

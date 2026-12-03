@@ -28,15 +28,17 @@
   없으면 다시 낸다: 데이터를 다시 만들면 옛 예측을 쓰지 않게)
 - pick --data r6(6차, 4B RL 설계 §3·§4.2): 6차 묶음의 고르기 목록(pool6.PICK6 — 검증 줄 뼈대 빼고)을 같은 생성으로
   채점하고 관문 표(고를 줄 selectable · 두 기준 GATE_PICK·GATE_MIN · 판정 한 줄)와 출처(C′·C)별 표를 낸다. --gate는
-  관문만 보고 고른 파일을 쓰지 않는다, --expanded는 C′를 늘린 뒤의 기준(GATE_MIN). 고르기는 pick6(가운데 → m=1 → m=7,
-  늘 맞히는 줄 EASY_SHARE) → data/r6/grpo_train_hard_<모델 이름>.jsonl — 관문 pass일 때만(아니면 옛 파일도 지우고
-  종료 코드 1, write_hard). 5차 pick(EASY_SHARE5)은 재현용으로 그대로
+  관문만 보고 고른 파일을 쓰지 않는다. 늘렸는지는 파일에서 읽는다 — C′ 뼈대(pool6.C7_SKELETONS_FILE)에 늘린 단계
+  (pool6.GRPO7_MORE_STAGE) 뼈대가 있으면 늘린 뒤의 기준(GATE_MIN, 늘리기 안내 없음). 고르기(--gate 없이)는 시험지 봉인이
+  지금 비교 줄(pool·hold)과 맞을 때만 돈다(probe.seal_problem — C′를 늘렸으면 시험지 격리·낯섦을 다시). 고르기는
+  pick6(가운데 → m=1 → m=7, 늘 맞히는 줄 EASY_SHARE) → data/r6/grpo_train_hard_<모델 이름>.jsonl — 관문 pass일 때만
+  (아니면 옛 파일도 지우고 종료 코드 1, write_hard). 5차 pick(EASY_SHARE5)은 재현용으로 그대로
 - K·GRPO_TEMP·출력 상한(LOCAL_MAX_TOKENS)은 GRPO 노트북 NUM_GEN·TEMPERATURE·MAX_NEW_TOKENS와 같아야 한다(테스트가 비교)
 
   uv run --group finetune python -m evaluation.finetune.tools.grpo_pick check <앞 차수 모델> [--n 400]
   uv run --group finetune python -m evaluation.finetune.tools.grpo_pick pick <SFT 모델> [--n 600] [--k 8] [--pool]
       # --pool: 학습 줄 표본 대신 GRPO 문제 묶음의 뽑은 목록(grpo_pool build — data/grpo6_picklist.jsonl)
-  uv run --group finetune python -m evaluation.finetune.tools.grpo_pick pick <SFT 모델> --data r6 [--gate] [--expanded]
+  uv run --group finetune python -m evaluation.finetune.tools.grpo_pick pick <SFT 모델> --data r6 [--gate]
 """
 
 import argparse
@@ -475,9 +477,6 @@ def main(argv=None) -> int:
         "--data", choices=("r6",), help="pick — 6차 묶음 고르기 목록(pool6.PICK6)·pick6·관문"
     )
     parser.add_argument("--gate", action="store_true", help="--data r6 — 관문만(고른 파일 안 씀)")
-    parser.add_argument(
-        "--expanded", action="store_true", help="--data r6 — C′를 늘린 뒤 기준(GATE_MIN)"
-    )
     args = parser.parse_args(argv)
     if not (MODELS / args.name / "config.json").exists():
         print(f"{MODELS / args.name} 없음 — convert 먼저")
@@ -490,15 +489,19 @@ def main(argv=None) -> int:
     conn.close()
     seed, k = _seed(), args.k if args.cmd == "pick" else 0
     r6 = args.data == "r6"
-    if (args.gate or args.expanded) and not r6:
-        print("--gate·--expanded는 --data r6만")
+    if args.gate and not r6:
+        print("--gate는 --data r6만")
         return 1
     if r6:
-        from evaluation.finetune.tools import pool6  # pool6가 이 모듈을 읽는다 — 여기서
+        from evaluation.finetune.tools import pool6, probe  # pool6가 이 모듈을 읽는다 — 여기서
 
         if args.cmd != "pick" or args.pool or not pool6.PICK6.exists():
             print(f"--data r6은 pick만(--pool 없이), {pool6.PICK6} 필요 — pool6 build 먼저")
             return 1
+        if not args.gate and (why := probe.seal_problem()):
+            print(why)
+            return 1
+        expanded = pool6.expanded()
         rows = _read(pool6.PICK6)[: args.n]
     elif args.pool:
         if args.cmd != "pick" or not PICKLIST.exists():
@@ -542,12 +545,12 @@ def main(argv=None) -> int:
         lines.append(f"만점 없는 줄(zero·flat) {len(zero)}(고르지 않음) → out/{stem}_zero.jsonl")
         if r6:
             preds_r6 = {r["id"]: preds[r["id"]] for r in rows}
-            lines += gate_table(preds_r6, args.expanded)
+            lines += gate_table(preds_r6, expanded)
         if args.gate:
             lines.append(f"관문만 — 고른 파일은 쓰지 않음(고를 줄 {len(chosen)}: {dict(sig)})")
         else:
             out = hard_path(args.name, pool6.R6) if r6 else hard_path(args.name)
-            verdict = gate(preds_r6, args.expanded) if r6 else None
+            verdict = gate(preds_r6, expanded) if r6 else None
             if write_hard(out, chosen, verdict):
                 lines.append(f"고른 줄 {len(chosen)}: {dict(sig)} → {out}")
             else:

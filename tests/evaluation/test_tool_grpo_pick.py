@@ -5,6 +5,8 @@ import json
 import re
 from collections import Counter
 
+import pytest
+
 from evaluation.finetune.tools import grpo_pick as gp
 from shared import llm
 
@@ -396,6 +398,61 @@ def test_grpo_notebook_text_files_feed_rl_judge(tmp_path):
     assert rl_judge.veto(g, g, kl)["da"] is True
 
 
+def test_grpo_notebook_pool_samples_feed_rl_judge_report(tmp_path):
+    """㉳ (가) 참고(4B RL 설계 §7.3 (가)·§7.6) — 고른 줄 셀이 노트북 도우미로 쓴 표본 파일(탐욕 글 없이 m만)이 로컬
+    rl_judge grade·report --pool 경로에 들어가고, 2단계에서 고르는 줄 = rl_judge._shaky"""
+    import types
+    from pathlib import Path
+
+    from evaluation.finetune.tools import rl_judge
+
+    bad = "모르겠습니다"
+    ns = {"json": json, "Path": Path, "NUM_GEN": gp.K}
+    _nb_funcs("colab-grpo-04", ("read_jsonl", "_check_ids", "write_samples"), ns)
+    ns["model"] = types.SimpleNamespace(eval=lambda: None)
+    picked = [_row(i) for i in range(10)]
+    by_id = {r["id"]: r for r in picked}
+
+    def m_of(r, arm):  # O는 i % 9, G는 흔들린 줄을 늘 만점, K는 그대로
+        m = int(r["id"][3:6]) % (gp.K + 1)
+        return gp.K if arm == "G" and 1 <= m < gp.K else m
+
+    grades = {}
+    for arm in ("O", "G", "K"):
+        ns["sample_texts"] = lambda r, n, seed, arm=arm: (
+            [GOOD] * m_of(r, arm) + [bad] * (n - m_of(r, arm))
+        )
+        if arm == "O":
+            ids = [r["id"] for r in picked]
+        else:  # 2단계 — 노트북 고른 줄 셀이 O 채점 파일에서 고르는 줄
+            src = _nb_funcs("colab-grpo-12-pool", (), ns)
+            line = next(x.strip() for x in src.splitlines() if x.strip().startswith("shaky = "))
+            ns2 = {"scored": [{"id": i, **x} for i, x in grades["O"].items()], "NUM_GEN": gp.K}
+            exec(line, ns2)
+            ids = ns2["shaky"]
+            o_m = {i: x["m"] for i, x in grades["O"].items()}
+            assert sorted(ids) == rl_judge._shaky(o_m, o_m) and ids
+        path = tmp_path / f"{arm}.jsonl"
+        ns["write_samples"](picked, path, None, ids, lambda i: 0)
+        grades[arm] = rl_judge.grade(by_id, path)
+    assert [grades["O"][r["id"]]["m"] for r in picked] == [i % (gp.K + 1) for i in range(10)]
+    (tmp_path / "picked.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in picked), encoding="utf-8"
+    )
+    for arm in grades:
+        (tmp_path / f"{arm}_scored.jsonl").write_text(
+            "".join(json.dumps({"id": i, **x}) + "\n" for i, x in grades[arm].items()),
+            encoding="utf-8",
+        )
+    pool = {
+        a: rl_judge._grades(tmp_path / f"{b}_scored.jsonl")
+        for a, b in (("O", "O"), ("G1", "G"), ("K1", "K"))
+    }
+    lines = rl_judge._stab_lines(pool, "(가) 참고")
+    row = next(x for x in lines if x.startswith("| G1 대 K1"))
+    assert "| 7 | 100.0% | 0.0% |" in row
+
+
 def test_two_part_run_matches_one_run(tmp_path):
     """고르기를 두 번에 나눠(1부 목록 → 1부 + 2부 목록) 같은 예측 파일에 이어 써도 한 번에 돈 것과 예측·고른 줄이 같다"""
     top = gp.TOP
@@ -559,7 +616,7 @@ def test_main_r6_gate_failure_writes_no_hard_file(tmp_path, monkeypatch, capsys)
     """pick --data r6에서 관문이 more·stop이면 종료 코드 1, 고른 파일 없음(옛 파일도 지움), 판정 줄"""
     import sqlite3
 
-    from evaluation.finetune.tools import audit, pool6, skeletons
+    from evaluation.finetune.tools import audit, pool6, probe, skeletons
 
     rows, preds = _bucket_rows(mid=3, easy=1)  # 고를 줄 3 — 처음 기준 GATE_PICK 미달
     (tmp_path / "models" / "m").mkdir(parents=True)
@@ -580,9 +637,45 @@ def test_main_r6_gate_failure_writes_no_hard_file(tmp_path, monkeypatch, capsys)
     monkeypatch.setattr(
         gp, "run", lambda rows, *a: {r["id"]: {**preds[r["id"]], "kind": "k"} for r in rows}
     )
+    monkeypatch.setattr(probe, "seal_problem", lambda: None)
+    c7 = tmp_path / "skeletons_c7.json"
+    monkeypatch.setattr(pool6, "C7_SKELETONS_FILE", c7)
     hard = gp.hard_path("m", tmp_path)
-    for expanded, verdict in (([], "more"), (["--expanded"], "stop")):
+    # 늘렸는지는 파일에서 — C′ 뼈대에 GRPO7_MORE_STAGE 뼈대가 있으면 늘린 뒤 기준(GATE_MIN)
+    for stages, verdict in (
+        ([pool6.GRPO7_STAGE], "more"),
+        ([pool6.GRPO7_STAGE, pool6.GRPO7_MORE_STAGE], "stop"),
+    ):
+        c7.write_text(json.dumps([{"id": f"gq-{i}", "stage": s} for i, s in enumerate(stages)]))
         hard.write_text("옛 파일\n", encoding="utf-8")
-        assert gp.main(["pick", "m", "--data", "r6", *expanded]) == 1
+        assert gp.main(["pick", "m", "--data", "r6"]) == 1
         assert not hard.exists()
-        assert f"관문 {verdict} — 고른 파일을 쓰지 않음" in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert f"관문 {verdict} — 고른 파일을 쓰지 않음" in out
+        assert ("--more" in out) == (verdict == "more")  # 늘린 뒤에는 늘리기 안내 없음
+    with pytest.raises(SystemExit):
+        gp.main(["pick", "m", "--data", "r6", "--expanded"])  # 사람 플래그 없음
+
+
+def test_main_r6_pick_stops_when_probe_seal_stale(tmp_path, monkeypatch, capsys):
+    """고르기(관문 아님)는 시험지 봉인 뒤 비교 줄(pool·hold)이 바뀌었으면 생성 전에 멈춘다 — C′를 늘리면 시험지
+    격리·낯섦을 다시 본다(4B RL 설계 §3.2·§6.5). --gate는 막지 않는다"""
+    import sqlite3
+
+    from evaluation.finetune.tools import audit, pool6, probe
+
+    (tmp_path / "models" / "m").mkdir(parents=True)
+    (tmp_path / "models" / "m" / "config.json").write_text("{}", encoding="utf-8")
+    pick = tmp_path / "picklist.jsonl"
+    pick.write_text("", encoding="utf-8")
+    monkeypatch.setattr(gp, "MODELS", tmp_path / "models")
+    monkeypatch.setattr(pool6, "PICK6", pick)
+    monkeypatch.setattr(probe, "seal_problem", lambda: "봉인 낡음 — 다시")
+    db = tmp_path / "source.sqlite"
+    sqlite3.connect(db).close()
+    monkeypatch.setattr(gp, "output_paths", lambda: {"source": db})
+    monkeypatch.setattr(audit, "proc_words", lambda conn: ())
+    called = []
+    monkeypatch.setattr(gp, "run", lambda *a: called.append(1) or {})
+    assert gp.main(["pick", "m", "--data", "r6"]) == 1
+    assert "봉인 낡음" in capsys.readouterr().out and not called

@@ -809,6 +809,35 @@ def write_record(folder: Path = R6) -> None:
     (folder / PROBE_RECORD_NAME).write_text(json.dumps(rec) + "\n", encoding="utf-8")
 
 
+def _stale_refs(folder: Path, rec: dict) -> list[str]:
+    """build 기록과 sha256이 다르거나 없는 비교 줄 파일(SEAL_REF_FILES)"""
+    return [
+        n
+        for n in SEAL_REF_FILES
+        if (want := rec["refs"].get(n)) is None
+        or not (folder / n).exists()
+        or _sha(folder / n) != want
+    ]
+
+
+RESEAL = "audit --probe → probe build → probe manip → probe seal 다시"  # 봉인 뒤 비교 글이 바뀌면 도는 차례
+
+
+def seal_problem(folder: Path = R6) -> str | None:
+    """고르기(grpo_pick --data r6) 앞 확인 — 봉인(probe.sha256)이 build 기록의 시험지와 같고 비교 줄 파일(6차 SFT·
+    묶음·검증 줄)이 기록 그대로면 None. C′를 늘려(§3.2) pool·hold가 바뀌었거나 봉인이 없으면 다시 돌 차례를 낸다 —
+    시험지 ↔ 새 C′ 문장 격리와 낯섦 ②를 새 묶음으로 다시 본다(§6.3·§6.5)"""
+    path, sealed = folder / PROBE_RECORD_NAME, folder / PROBE_SEAL_NAME
+    if not path.exists() or not sealed.exists():
+        return f"시험지 봉인 없음 — {RESEAL}"
+    rec = json.loads(path.read_text(encoding="utf-8"))
+    if sealed.read_text(encoding="utf-8").split()[0] != rec["probe"]:
+        return f"봉인이 build 기록의 시험지와 다르다 — {RESEAL}"
+    if stale := _stale_refs(folder, rec):
+        return f"봉인 뒤 비교 줄 파일이 바뀜 {stale} — {RESEAL}"
+    return None
+
+
 def seal(folder: Path = R6, audit_ok=None) -> str:
     """시험지 봉인 — build 기록과 지금 비교 줄 파일 전부·시험지 sha256이 같고 audit --probe가 통과할 때만(§6.5 — 실패면
     시험지를 쓰지 않는다) probe.sha256을 쓰고 시험지 sha256을 돌려준다. 아니면 ValueError(6차 SFT·묶음 글 확정 뒤 build를
@@ -817,12 +846,10 @@ def seal(folder: Path = R6, audit_ok=None) -> str:
     if not path.exists():
         raise ValueError("probe build 기록 없음 — build 먼저")
     rec = json.loads(path.read_text(encoding="utf-8"))
-    for n in SEAL_REF_FILES:
-        f, want = folder / n, rec["refs"].get(n)
-        if want is None or not f.exists() or _sha(f) != want:
-            raise ValueError(
-                f"비교 줄 파일 {n}이 build 때와 다르거나 없다 — 6차 SFT·묶음 확정 뒤 probe build 다시"
-            )
+    if stale := _stale_refs(folder, rec):
+        raise ValueError(
+            f"비교 줄 파일 {stale[0]}이 build 때와 다르거나 없다 — 6차 SFT·묶음 확정 뒤 probe build 다시"
+        )
     probe = folder / PROBE.name
     if not probe.exists() or _sha(probe) != rec["probe"]:
         raise ValueError("시험지(probe.jsonl)가 build 뒤 바뀌었다 — probe build 다시")
@@ -1079,10 +1106,6 @@ def main(argv=None) -> int:
     return build_cmd(args.jobs)
 
 
-if __name__ == "__main__":
-    sys.exit(main())
-
-
 def prompt_dev_phrases(prompt: str, texts: list[str]) -> list[str]:
     """지시 글에 그대로 들어 있는 texts(dev·dev2 직원 말)의 절 — 이름·날짜·시술을 뺀 8자 이상 조각(grpo_pool.dev2_phrases
     방식, 공백 없앤 꼴). 빈 목록이면 지시에 dev 문장의 절이 없다(§6.3)"""
@@ -1090,3 +1113,7 @@ def prompt_dev_phrases(prompt: str, texts: list[str]) -> list[str]:
     phrases = grpo_pool.dev2_phrases(texts, procs)
     flat = "".join(prompt.split())
     return sorted(p for p in phrases if p in flat)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
