@@ -24,6 +24,7 @@
   python -m evaluation.finetune.tools.pool6 skeletons --more <고를 줄> <채점한 줄>   # 늘리기(한 번)
   python -m evaluation.finetune.tools.pool6 export|split|check FILE|import  # C′ 말투(phrasing과 같은 흐름, llm/pool6/)
   python -m evaluation.finetune.tools.pool6 build                            # data/r6/{pool,hold,picklist}.jsonl
+  python -m evaluation.finetune.tools.pool6 ctl                              # 대조군 K 학습 파일(고른 줄 그대로 SFT, §대조군)
 """
 
 import argparse
@@ -235,6 +236,23 @@ def build_pool(
     pool = [r for r in c7 + c if _sk(r["id"]) not in held]
     pick = grpo_pick.sample(pool, len(pool), f"{seed}:{GRPO7_STAGE}:pick", procs)
     return {"pool": pool, "hold": hold, "pick": pick, "hold_skeletons": sorted(held)}
+
+
+def ctl_rows(picked: list[dict]) -> list[dict]:
+    """고른 GRPO 줄 → 대조군 K의 SFT 줄(같은 id·차례, audit.sft_of) — 변환 못 하면 그대로 실패한다"""
+    return [audit.sft_of(g) for g in picked]
+
+
+def ctl_cmd(name: str = "4b-sft6") -> int:
+    """grpo_train_hard_<name>.jsonl → ctl_train_<name>.jsonl (줄 수가 같아야 한다)"""
+    src = R6 / f"grpo_train_hard_{name}.jsonl"
+    picked = [json.loads(x) for x in src.read_text(encoding="utf-8").splitlines() if x.strip()]
+    rows = ctl_rows(picked)
+    assert len(rows) == len(picked)
+    out = R6 / f"ctl_train_{name}.jsonl"
+    out.write_text(_jsonl(rows), encoding="utf-8")
+    print(f"대조군 {len(rows)}줄 → {out}")
+    return 0
 
 
 def _sha(path: Path) -> str | None:
@@ -459,11 +477,14 @@ def main(argv=None) -> int:
     sp = sub.add_parser("check")
     sp.add_argument("file", type=Path)
     sub.add_parser("import")
+    sub.add_parser("ctl")
     args = parser.parse_args(argv)
     if args.cmd == "skeletons":
         return skeletons_cmd(args.more, args.jobs)
     if args.cmd == "build":
         return build_cmd(args.jobs)
+    if args.cmd == "ctl":
+        return ctl_cmd()
     if args.cmd == "export":
         if why := r6.holdout_missing():
             print(why)

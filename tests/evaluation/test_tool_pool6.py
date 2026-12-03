@@ -335,3 +335,32 @@ def test_pool6_keeps_protected_files(tmp_path, monkeypatch):
     assert p6.POOL6.exists() and p6.HOLD6.exists() and p6.PICK6.exists() and p6.CTX_ROWS.exists()
     fake[0].write_text("바뀜\n", encoding="utf-8")
     assert p6.changed(before) == [str(fake[0])]
+
+
+# ── 대조군 K 학습 파일(4B RL 설계 §대조군) ─────────────────────
+
+
+def test_ctl_rows_match_picked_order_and_messages():
+    # 채팅 템플릿 렌더링 비교는 노트북 단언(CI 밖) — 여기서는 메시지 모양과 차례만
+    picked = [
+        {
+            "id": f"gq-{i}",
+            "prompt": [{"role": "user", "content": f"말 {i}"}],
+            "tools": [{"type": "function", "function": {"name": "t"}}],
+            "target": {"name": "find_patient", "args": {"q": str(i)}},
+        }
+        for i in (3, 1, 2)
+    ]
+    rows = p6.ctl_rows(picked)
+    assert [r["id"] for r in rows] == ["gq-3", "gq-1", "gq-2"]
+    for g, r in zip(picked, rows, strict=True):
+        assert r["messages"][:-1] == g["prompt"]
+        assert r["tools"] == g["tools"]
+        last = r["messages"][-1]
+        assert last["role"] == "assistant"
+        assert last["tool_calls"][0]["function"] == {
+            "name": "find_patient",
+            "arguments": g["target"]["args"],
+        }
+    with pytest.raises(KeyError):
+        p6.ctl_rows([{"id": "x", "prompt": [], "tools": []}])
