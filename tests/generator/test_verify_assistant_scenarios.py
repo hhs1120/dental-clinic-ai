@@ -499,3 +499,30 @@ def test_probe_isolation_compares_months_folding_days(tmp_path, monkeypatch):
     bad = run("date", "2026-01-05", "test")
     assert ("month", "test") in {(v["kind"], v["against"]) for v in bad}
     assert all("value" not in v for v in bad if v["against"] == "test")
+
+
+def test_probe_isolation_train_compares_patient_only(tmp_path, monkeypatch):
+    """5차 학습 train(assistant_train.json)은 환자만 비교 — 시험 달 날짜를 가진 tr- 뼈대가 있어도 날·달은
+    걸지 않는다(6차 줄의 달은 check_r6_months가 본다, 4B RL 설계 §2.2·§6.5)"""
+    root = tmp_path / "tools"
+    root.mkdir()
+    _tools(root, monkeypatch)
+    probe = [_sk("pb-1", "2026-01-21", days=["2026-01-22"], chart="C-90001")]
+    (root / "data" / "r6" / "skeletons_probe.json").write_text(json.dumps(probe), encoding="utf-8")
+    gt = tmp_path / "gt"
+    gt.mkdir()
+    ctx = replace(CTX, assistant_scenarios=gt / "assistant_scenarios.json")
+    (gt / "assistant_scenarios.json").write_text(json.dumps(_valid()), encoding="utf-8")
+    train = [
+        {**_sk("tr-001-1", "2026-01-21", days=["2026-01-22"], chart="C-80001"), "split": "train"}
+    ]
+    (gt / "assistant_train.json").write_text(json.dumps(train), encoding="utf-8")
+    assert verify.check_probe_isolation(None, ctx) == []
+    train.append(
+        {**_sk("tr-002-1", "2025-11-10", days=["2025-11-12"], chart="C-90001"), "split": "train"}
+    )
+    (gt / "assistant_train.json").write_text(json.dumps(train), encoding="utf-8")
+    bad = verify.check_probe_isolation(None, ctx)
+    assert {(v["kind"], v["against"], v["value"]) for v in bad} == {
+        ("patient", "train", "C-90001")
+    }

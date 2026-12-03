@@ -462,7 +462,8 @@ def _all_scenarios(ctx) -> list[dict]:
 def check_probe_isolation(conn, ctx):
     """시험지(data/r6/skeletons_probe.json)가 train·dev·dev2·dev3·test·test2와 정답 환자·날짜·달을 함께 쓰지
     않음(달은 달 인자와 날짜의 달을 합쳐 비교) — 겹치면 시험지가 "처음 보는" 문제가 아니게 된다(4B RL 설계 §6.5). test·test2와의 겹침은 키 종류와
-    시험지 id만 낸다(값·문장은 내지 않는다). 시험지 파일이 없으면 검사 없음"""
+    시험지 id만 낸다(값·문장은 내지 않는다). train(5차 학습 assistant_train.json)은 환자만 비교한다 — 5차의 시험
+    달 뼈대는 6차에서 빼고 6차 줄의 달은 check_r6_months가 본다(§2.2). 시험지 파일이 없으면 검사 없음"""
     probe = _read_json(PROBE_SKELETONS_FILE)
     if not probe:
         return []
@@ -471,6 +472,8 @@ def check_probe_isolation(conn, ctx):
         keys = scenario_keys(s)
         keys["month"] = _months(keys)
         for kind, values in keys.items():
+            if s["split"] == "train" and kind != "patient":
+                continue
             for v in values:
                 seen[kind, v][s["split"]].add(s["id"])
     bad = []
