@@ -21,8 +21,9 @@ aliases:
   tools_base_4b: [qwen3.5-4b-base-tools]            # 도구 단계 제로샷 4B 비교(튜닝 설계 §3) — 로컬 Qwen(--group finetune), 폴백 없음
   # 도구 단계 학습 모델(C) — 로컬 Qwen, 폴백 없음(같은 이유). 체크포인트마다 별칭·모델 줄을 따로 두고 base를 바꿔 끼우지
   # 않는다(평가 줄은 별칭으로 이어 돌고 채점한다 — 같은 별칭의 모델을 바꾸면 옛 결과와 섞인다). 이름 규칙: 모델 폴더
-  # models/<크기>-<sft|grpo><차수>(노트북 RUN·convert 이름과 같게, GRPO 중간 단계는 뒤에 -<단계>), 모델 줄
-  # qwen3.5-<크기>-tools-<sft|grpo><차수>[-<단계>], 별칭 tools_qwen_<sft|grpo><차수>_<크기>[_<단계>]. 이어 돌기는 폴더
+  # models/<크기>-<sft|grpo|ctl><차수>[-s<시드>](노트북 RUN·convert 이름과 같게, GRPO 중간 단계는 뒤에 -<단계>), 모델 줄
+  # qwen3.5-<크기>-tools-<sft|grpo|ctl><차수>[-s<시드>][-<단계>], 별칭 tools_qwen_<sft|grpo|ctl><차수>_<크기>[_s<시드>][_<단계>].
+  # 대조군 노트북 RUN은 학습률 꼬리를 더한 <크기>-ctl<차수>-<학습률 꼬리>-s<시드>(1e-4 → 1e4, K+는 뒤에 -p<바퀴 수>) — 고른 학습률만 convert(꼬리 없이). 이어 돌기는 폴더
   # 경로로 모델을 가리므로 같은 폴더 이름에 다른 모델을 다시 변환하지 않는다(새 이름으로)
   tools_qwen_sft1_2b: [qwen3.5-2b-tools-sft1]       # 1차 SFT 2B(이름 규칙 전 모델 — dev2 다시 채점용)
   tools_qwen_sft2_2b: [qwen3.5-2b-tools-sft2]       # 2차 SFT 2B(같은 이유)

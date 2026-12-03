@@ -182,6 +182,23 @@ def _nb_value(name, notebook="colab_grpo.ipynb"):
     return float(re.search(rf"^{name} = ([\d.]+)", src, re.M).group(1))
 
 
+def _nb_src(notebook):
+    """노트북 코드 셀 글을 이어 붙인 것(_nb_value와 같은 읽기)"""
+    nb = json.loads((gp.HERE / notebook).read_text(encoding="utf-8"))
+    return "".join("".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code")
+
+
+def test_sft_notebook_round6_and_ctl_mode():
+    """SFT 노트북이 4B 6차 데이터(data/r6)를 읽고, 대조군 모드는 고른 파일 차례 그대로 섞지 않고 학습률 후보 둘로 돈다
+    (4B RL 설계 §2.5·§5.1·§10.3) — 4비트는 쓰지 않는다(§1.4)"""
+    src = _nb_src("colab_sft.ipynb")
+    assert 'MODEL_SIZE = "4B"' in src and _nb_value("DATA_ROUND", "colab_sft.ipynb") == 6
+    assert '"data/r6/' in src and "ctl_train_4b-sft6.jsonl" in src
+    assert "SequentialSampler" in src or "shuffle=False" in src  # ctl은 섞지 않는다
+    assert "CTL_LRS = (1e-4, 3e-5)" in src
+    assert "LOAD_4BIT = False" in src
+
+
 def test_constants_match_grpo_notebook():
     """GRPO 그룹 크기·온도·출력 상한이 노트북과 같아야 고른 줄이 GRPO가 볼 신호와 같다"""
     assert _nb_value("NUM_GEN") == gp.K
