@@ -337,7 +337,7 @@ def test_pool6_keeps_protected_files(tmp_path, monkeypatch):
     assert p6.changed(before) == [str(fake[0])]
 
 
-# ── 대조군 K 학습 파일(4B RL 설계 §대조군) ─────────────────────
+# ── 대조군 K 학습 파일(4B RL 설계 §5.1) ─────────────────────
 
 
 def test_ctl_rows_match_picked_order_and_messages():
@@ -364,3 +364,22 @@ def test_ctl_rows_match_picked_order_and_messages():
         }
     with pytest.raises(KeyError):
         p6.ctl_rows([{"id": "x", "prompt": [], "tools": []}])
+
+
+def test_ctl_cmd_writes_same_ids_in_order(tmp_path, monkeypatch):
+    monkeypatch.setattr(p6, "R6", tmp_path)
+    picked = [
+        {
+            "id": i,
+            "prompt": [{"role": "user", "content": i}],
+            "tools": [],
+            "target": {"name": "t", "args": {}},
+        }
+        for i in ("gq-2", "gq-1")
+    ]
+    (tmp_path / "grpo_train_hard_x.jsonl").write_text(
+        "".join(json.dumps(g) + "\n" for g in picked), encoding="utf-8"
+    )
+    assert p6.ctl_cmd("x") == 0
+    out = [json.loads(x) for x in (tmp_path / "ctl_train_x.jsonl").read_text().splitlines()]
+    assert [r["id"] for r in out] == ["gq-2", "gq-1"]
