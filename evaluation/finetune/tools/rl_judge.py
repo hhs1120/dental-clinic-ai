@@ -459,11 +459,11 @@ def _drop_lines(arms: dict, meta: dict, ids: dict) -> list[str]:
 
 
 def _family_lines(arms: dict, meta: dict, ids: dict, order: list[str]) -> list[str]:
-    """갈래별 표(§6.4·§7.6 — 보고용) — 갈래·차림마다 처음 보는 / 익숙한 쪽 정답률과 처음 보는 쪽 −1 수, 덧붙여 G·K
-    두 시드 평균"""
+    """갈래별 표(§6.4·§7.6 — 보고용) — 갈래·차림마다 처음 보는 / 익숙한 쪽 정답률과 두 쪽 −1 수, 덧붙여 G·K 두 시드
+    평균. 한쪽 문항이 없는 갈래는 그 쪽을 '—'으로"""
     head = [f"{a} (참고)" if a == "K+" else a for a in order] + ["G 평균", "K 평균"]
     lines = [
-        "## 갈래별(처음 보는 / 익숙한 · 처음 보는 쪽 −1)",
+        "## 갈래별(처음 보는 / 익숙한 · −1 처음 보는 / 익숙한)",
         "",
         f"| 갈래 | 문항 | {' | '.join(head)} |",
         "|---|---|" + "---|" * len(head),
@@ -472,15 +472,17 @@ def _family_lines(arms: dict, meta: dict, ids: dict, order: list[str]) -> list[s
     for f in fams:
         in_f = {s: [i for i in ids[s] if meta[i]["family"] == f] for s in SIDES}
 
-        def acc(names: tuple[str, ...], side: str, in_f: dict = in_f) -> float:
-            return statistics.fmean(arms[a][i]["ok"] for a in names for i in in_f[side])
+        def acc(names: tuple[str, ...], side: str, in_f: dict = in_f) -> str:
+            if not in_f[side]:
+                return "—"
+            return _pct(statistics.fmean(arms[a][i]["ok"] for a in names for i in in_f[side]))
 
         cells = []
         for a in order:
-            neg = sum(arms[a][i]["neg"] for i in in_f["unseen"])
-            cells.append(f"{_pct(acc((a,), 'unseen'))} / {_pct(acc((a,), 'familiar'))} · {neg}")
+            neg = " / ".join(str(sum(arms[a][i]["neg"] for i in in_f[s])) for s in SIDES)
+            cells.append(f"{acc((a,), 'unseen')} / {acc((a,), 'familiar')} · {neg}")
         for names in (SEEDS["G"], SEEDS["K"]):
-            cells.append(f"{_pct(acc(names, 'unseen'))} / {_pct(acc(names, 'familiar'))}")
+            cells.append(f"{acc(names, 'unseen')} / {acc(names, 'familiar')}")
         lines.append(f"| {f} | {len(in_f['unseen'])} | {' | '.join(cells)} |")
     return lines + [""]
 

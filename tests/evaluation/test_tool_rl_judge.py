@@ -376,8 +376,21 @@ def test_report_family_table_per_run(monkeypatch):
     # F1(i % 8 == 0)은 출발점이 모두 틀림 — G2는 wrong[10:70] 중 F1 문항을 고침
     f1 = [i for i in range(N_ITEMS) if i % 8 == 0]
     g2 = sum(_scores()["G2"][i] for i in f1) / len(f1)
-    assert f"| F1 | {len(f1)} | 0.0% / 100.0% · 0 | " in out
-    assert f" | {100 * g2:.1f}% / 100.0% · 0 | " in out
+    assert f"| F1 | {len(f1)} | 0.0% / 100.0% · 0 / 0 | " in out
+    assert f" | {100 * g2:.1f}% / 100.0% · 0 / 0 | " in out
+    assert "· −1 처음 보는 / 익숙한" in out  # −1은 두 쪽 다
+
+
+def test_family_table_one_sided_family_and_neg_both_sides():
+    """한쪽 문항만 있는 갈래는 빈 쪽을 '—'로(fmean 오류 없음), −1 수는 두 쪽 다"""
+    meta, arms = _probe_fixture(_scores())
+    only = next(i for i, m in meta.items() if m["side"] == "familiar")
+    meta[only] = {**meta[only], "family": "F9"}
+    arms["O"][only] = {**arms["O"][only], "neg": 1}
+    ids = {s: rj._side_ids(meta, arms, s) for s in rj.SIDES}
+    lines = rj._family_lines(arms, meta, ids, ["O"])
+    row = next(x for x in lines if x.startswith("| F9 |"))
+    assert row.startswith("| F9 | 0 | — / 100.0% · 0 / 1 |")
 
 
 def test_stab_pool_needs_start():
