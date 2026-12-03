@@ -83,7 +83,17 @@ reserved는 5차·6차 모두 holdout(dev3·시험지) 환자도 본다(reserved
 shortfall(실패한 하한 칸 → 모자란 줄 수)·row_cells(줄이 세는 칸)는 규칙을 바꾸지 않는 구조 함수 — round6 build의 흔한
 층 상한·되살리기(§2.1)가 읽는다
 
-  python -m evaluation.finetune.tools.audit [--grpo] [--data five|r6]
+시험지(--probe, 4B RL 설계 §6.5 — data/r6/probe.jsonl의 두 쪽 줄): 하나라도 걸리면 시험지를 쓰지 않는다
+- rows: 직원 말(앞 대화 + 이번 말)마다 6차 SFT·묶음·검증 줄(data/r6 sft_train·sft_valid·pool·hold)·dev·dev2 문장과 같은
+  문장(띄어쓰기만 다름 포함)이 없고 skeletons.SIMILAR 이상 닮지 않으며, dev·dev2 문장의 8자 이상 절(grpo_pool.dev2_phrases
+  — 이름·날짜·시술 뺀 것)을 품지 않는다. 정답·목표 인자의 차트번호와 직원 말의 차트번호·환자 이름은 시험지 환자(holdout
+  probe)뿐(앞 대화 목록·카드·도구 결과의 다른 환자는 받아들이는 흠 — §6.5). 이름은 낱말째, 시험지 환자와 같은 이름은
+  가릴 수 없어 보지 않는다. test·test2 문장은 읽지 않는다
+- plans: 시험지 뼈대의 plan이 다른 뼈대 파일(5차·GRPO 전용·6차 단계)의 plan과 같지 않다
+- files: 비교할 6차 줄 파일이 모두 있다(없으면 검사가 덜 끝난 것이라 실패)
+probe_row_problems는 probe build가 짝을 거르는 데도 쓴다(같은 규칙 한 벌)
+
+  python -m evaluation.finetune.tools.audit [--grpo] [--data five|r6] [--probe]
 """
 
 import argparse
@@ -115,10 +125,13 @@ from evaluation.finetune.tools.skeletons import (
     PROC_LOOK_FIRST,
     PROC_UNKNOWN,
     REFUSE_NAME,
+    SIMILAR,
     SLOT_BOOK,
     SPAN_FIRST,
     WINDOW_SAY,
     avoid_patients,
+    plan_key,
+    similar,
     taken_keys,
 )
 from generator.paths import output_paths
@@ -1772,6 +1785,138 @@ def print_checks(checks: dict[str, list[str]]) -> None:
         )
 
 
+# ── 시험지(--probe, 4B RL 설계 §6.5) ───────────────────────────
+PROBE_REF_FILES = (
+    "sft_train.jsonl",
+    "sft_valid.jsonl",
+    "pool.jsonl",
+    "hold.jsonl",
+)  # data/r6 비교 줄
+
+
+def staff_texts(row: dict) -> list[str]:
+    """줄(SFT messages·GRPO prompt)의 직원 말 — 앞 대화의 직원 말 차례대로 + 이번 말"""
+    p = kinds.parse_input(kinds.input_text(row))
+    return [t["user"] for t in p["turns"]] + ([p["said"]] if p["said"] else [])
+
+
+def _flat(text: str) -> str:
+    return re.sub(r"\s", "", text)
+
+
+def probe_refs(texts) -> dict:
+    """비교 문장 → {same: 띄어쓰기 없앤 꼴 집합, by_len: 글자 수 → 문장} — 닮음은 글자 수가 가까운 문장만 본다"""
+    by_len: dict[int, list[str]] = defaultdict(list)
+    for t in sorted(set(texts)):
+        by_len[len(t)].append(t)
+    return {"same": {_flat(t) for t in texts}, "by_len": dict(by_len)}
+
+
+def like_ref(text: str, refs: dict) -> str | None:
+    """같은 문장·닮은 문장이면 그 이유. difflib 비율이 SIMILAR 이상이려면 짧은 쪽 ÷ 긴 쪽이 SIMILAR / (2 − SIMILAR)
+    이상이라 그 글자 수 띠의 문장만 skeletons.similar로 본다"""
+    if _flat(text) in refs["same"]:
+        return "같은 문장"
+    n = len(text)
+    lo, hi = math.ceil(n * SIMILAR / (2 - SIMILAR)), math.floor(n * (2 - SIMILAR) / SIMILAR)
+    near = [t for k in range(lo, hi + 1) for t in refs["by_len"].get(k, ())]
+    return "닮은 문장" if similar(text, near) else None
+
+
+def other_names(names: dict[str, str], probe: set[str]) -> re.Pattern | None:
+    """시험지 환자 밖 환자 이름(낱말째) — 시험지 환자와 같은 이름은 가릴 수 없어 뺀다"""
+    mine = {names[c] for c in probe if c in names}
+    other = {n for c, n in names.items() if n and c not in probe and n not in mine}
+    if not other:
+        return None
+    alt = "|".join(re.escape(n) for n in sorted(other, key=lambda n: (-len(n), n)))
+    return re.compile(f"(?<![가-힣0-9])({alt})")
+
+
+def probe_row_problems(
+    row: dict, refs: dict, phrases: set[str], probe: set[str], others, memo: dict | None = None
+) -> list[str]:
+    """시험지 줄 하나의 문제(모듈 독스트링 --probe rows) — 빈 목록이면 통과. memo는 같은 직원 말의 닮음 판정을 다시
+    하지 않게(앞 대화가 줄마다 되풀이된다)"""
+    from evaluation.finetune.tools.grpo_pool import has_phrase
+
+    memo = {} if memo is None else memo
+    out = []
+    for text in staff_texts(row):
+        if text not in memo:
+            memo[text] = like_ref(text, refs)
+        if memo[text]:
+            out.append(memo[text])
+        if p := has_phrase(text, phrases):
+            out.append(f"dev 구절 {p}")
+        out += [f"직원 말 환자 {c}" for c in sorted(set(CHART_RE.findall(text)) - probe)]
+        if others is not None and (m := others.search(text)):
+            out.append(f"직원 말 환자 이름 {m.group(1)}")
+    gold = json.dumps([row["gold_turn"], row["target"]["args"]], ensure_ascii=False)
+    out += [f"정답 환자 {c}" for c in sorted(set(CHART_RE.findall(gold)) - probe)]
+    return out
+
+
+def check_probe_rows(
+    rows: list[dict], refs: dict, phrases: set[str], probe: set[str], others
+) -> list[str]:
+    memo: dict = {}
+    return [
+        f"{r['id']} {why}"
+        for r in rows
+        for why in probe_row_problems(r, refs, phrases, probe, others, memo)
+    ]
+
+
+def check_probe_plans(probe_sks: list[dict], others: list[dict]) -> list[str]:
+    seen = {plan_key(s["plan"]) for s in others}
+    return [f"{s['id']} 같은 plan" for s in probe_sks if plan_key(s["plan"]) in seen]
+
+
+def probe_inputs(folder: Path) -> tuple[dict, set[str], list[str]]:
+    """시험지 비교 재료 → (probe_refs, dev·dev2 구절, 없는 비교 줄 파일). dev·dev2만 읽는다(test·test2는 읽지 않는다)"""
+    from evaluation.assistant import load_scenarios
+    from evaluation.finetune.tools.grpo_pool import dev2_phrases
+
+    dev = [t["user"] for sp in ("dev", "dev2") for s in load_scenarios(sp) for t in s["turns"]]
+    missing = [n for n in PROBE_REF_FILES if not (folder / n).exists()]
+    texts = list(dev)
+    for n in PROBE_REF_FILES:
+        if (folder / n).exists():
+            texts += [t for r in _jsonl(folder / n) for t in staff_texts(r)]
+    conn = sqlite3.connect(f"file:{output_paths()['source']}?mode=ro", uri=True)
+    procs = proc_words(conn)
+    conn.close()
+    return probe_refs(texts), dev2_phrases(dev, procs), missing
+
+
+def probe_main() -> int:
+    """--probe — 시험지 점검(모듈 독스트링)"""
+    from evaluation.finetune.tools import probe as pr
+
+    if not pr.PROBE.exists():
+        print(f"시험지 없음: {pr.PROBE} — probe build 먼저")
+        return 1
+    rows = _jsonl(pr.PROBE)
+    pairs = {r["meta"]["pair"] for r in rows}
+    probe_sks = [
+        s for s in json.loads(pr.PROBE_SKELETONS.read_text(encoding="utf-8")) if s["id"] in pairs
+    ]
+    refs, phrases, missing = probe_inputs(pr.R6)
+    hold = holdout_patients(part="probe")
+    conn = sqlite3.connect(f"file:{output_paths()['source']}?mode=ro", uri=True)
+    names = dict(conn.execute("SELECT chart_no, name FROM emr_patients"))
+    conn.close()
+    checks = {
+        "files": [f"비교 줄 파일 없음 {n}" for n in missing],
+        "rows": check_probe_rows(rows, refs, phrases, hold, other_names(names, hold)),
+        "plans": check_probe_plans(probe_sks, pr.base_skeletons()),
+    }
+    print(f"시험지 {len(rows)}줄(짝 {len(pairs)})")
+    print_checks(checks)
+    return 1 if any(checks.values()) else 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="툴콜링 학습 데이터 점검(모듈 독스트링)")
     parser.add_argument("--grpo", action="store_true", help="GRPO 문제 묶음 점검")
@@ -1781,9 +1926,16 @@ def main(argv=None) -> int:
         default="five",
         help="r6 — 6차 줄 폴더(data/r6)를 읽는다. 검사 규칙은 같고 보강 층 하한이 더해진다(4B RL 설계 §2.5)",
     )
+    parser.add_argument(
+        "--probe", action="store_true", help="시험지(data/r6/probe.jsonl) 점검(4B RL 설계 §6.5)"
+    )
     args = parser.parse_args(argv)
     if args.grpo and args.data != "five":
         parser.error("--grpo는 5차 문제 묶음만 본다 — --data r6와 함께 쓰지 않는다")
+    if args.probe and (args.grpo or args.data != "five"):
+        parser.error("--probe는 시험지만 본다 — --grpo·--data와 함께 쓰지 않는다")
+    if args.probe:
+        return probe_main()
     if args.grpo:
         return grpo_main()
     folder, skeleton_files, boost = DATA, [SKELETONS], None

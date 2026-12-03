@@ -13,24 +13,67 @@ round6._early_slots)를 시험 단계 난수(PROBE_STAGE)로 돌려 뽑는다.
   줄을 빌드한 뒤 family(pick_kind)로 다시 센다)
 - 환자: 시험지 환자(holdout probe)만, 날짜: 기준일 창·정답 날·달 모두 시험 전용 달(PROBE_MONTHS) 안(§6.5)
 
-  python -m evaluation.finetune.tools.probe skeletons   # → data/r6/skeletons_probe.json
+시험지 줄(build, §6.1·§6.2·§6.3):
+- 말투: 뼈대마다 익숙한 쪽 작업(llm/probe/familiar — 학습 말투 지시 tool_train_phrasing.md, Claude Code 보조 에이전트)과
+  처음 보는 쪽 작업(llm/probe/unseen — PROBE_PROMPT, 직원 말만 users_only, Gemini 구독 CLI) 하나씩, 변형 PROBE_VARIANTS.
+  카드에서 뺄 환자는 6차 피할 집합에서 시험지 환자를 뺀 것(probe_avoid). 두 쪽 모두 통과 변형의 첫째를 쓰고(캐시에는
+  통과 변형만 있다), 한쪽이라도 없으면 짝째 버린다
+- 짝(pair_rows): 익숙한 쪽을 학습 줄과 같은 길(examples.build — apart, 나누기·줄이기 없음)로 빌드하고 뼈대마다 줄 하나를
+  고른다(뼈대의 갈래·턴이 맞는 줄 먼저, 단계 이름 난수 PROBE_BUILD_STAGE. 앞 호출에 ask_records가 있는 줄은 그 질문
+  인자가 익숙한 말이라 고르지 않는다). 처음 보는 쪽 줄은 그 줄의 prompt에서 직원 말만 바꾼 것(swap_users — 앞 답·카드·
+  도구 결과·정답·목표 공유). 입력만 보는 검사: 처음 보는 말 + 익숙한 답으로 같은 길을 다시 빌드해 같은 줄이 나오고(앞
+  대화·대본·정답이 같음 — 보강 단계의 _mode_problem·의도 검사가 이 빌드 안에서 돈다) 상황 열쇠(kinds.SIT_KEYS)가 같아야
+  한다. 걸리면 짝째 뺀다. audit --probe의 줄 검사(audit.probe_row_problems)에 한쪽이라도 걸린 짝도 뺀다
+- 줄 = GRPO 줄 모양 + meta {pair(뼈대 id), side, family(고른 줄의 pick_kind 갈래), kind(그 층), cluster(cluster_of),
+  must(그 턴까지 must 값)}, id <뼈대 id>-f|u:<예 번호>
+- 블라인드 검사(§2.4·§6.2): build가 남긴 후보 짝(PROBE_PAIRS)을 check-export가 ctx_check.export(PROBE_SET, blind)로 낸다 —
+  6차 SFT·C′를 검사한 에이전트와 다른 에이전트가 두 쪽을 섞어 쪽 표시 없이 읽고, 결과는 ctx_check import probe. 한쪽이라도
+  걸리면 짝째 빼고 다시 채우지 않는다(1.3배 여유로 채운다)
+- 크기·자르기: 남은 짝의 실제 갈래 수(뼈대 어림 아님)로 size_rule·plan_quotas, 갈래 몫 차례로 trim(갈래 안 표본 층 돌기,
+  PROBE_TRIM_STAGE) → PROBE. build는 시험지·6차 SFT(sft_train.jsonl)의 sha256을 PROBE_RECORD_NAME에 남기고, seal은 그 기록과
+  지금 파일이 같을 때만 PROBE_SEAL_NAME을 쓴다(6차 SFT 글 확정 뒤에만 — 낯섦 비교 글이 바뀌면 다시 build)
+- 조작 확인(manip_check, §6.3): 낯섦 = 직원 말에서 must 값을 뺀 낱말 두 개 묶음 중 비교 글에 없는 비율. 처음 보는 쪽 −
+  익숙한 쪽 중앙값이 6차 SFT 기준 MANIP_SFT_MIN·묶음(C·C′) 기준 MANIP_POOL_MIN 이상이어야 ok
+
+처음 보는 쪽 Gemini CLI 경로(사람): `split unseen`이 낸 조각(llm/probe/unseen/jobs/chunks/phrasing-NNN.jsonl)마다 사람이
+정한 한 모델 등급으로 줄마다 `system` 지시대로 `user` 입력의 출력(`schema` — 직원 말만)을 써서
+llm/probe/unseen/results/<조각 이름>.gemini.jsonl에 `{"key", "output", "source": "gemini-cli:<등급>"}`로 둔다. 등급은
+처음 보는 쪽 전체가 하나 — import가 결과·캐시에 등급이 둘 이상이거나 source가 그 꼴이 아니면 들여오지 않고 멈춘다(§6.1).
+`check unseen FILE`로 들여오기 전에 검사한다
+
+  python -m evaluation.finetune.tools.probe skeletons                 # → data/r6/skeletons_probe.json
+  python -m evaluation.finetune.tools.probe export familiar|unseen    # 말투 작업(과금 없음)
+  python -m evaluation.finetune.tools.probe split familiar|unseen     # 조각
+  python -m evaluation.finetune.tools.probe check familiar|unseen FILE
+  python -m evaluation.finetune.tools.probe import familiar|unseen
+  python -m evaluation.finetune.tools.probe build                     # 후보 짝 → (판정 뒤) data/r6/probe.jsonl
+  python -m evaluation.finetune.tools.probe check-export              # 블라인드 검사 조각
+  python -m evaluation.finetune.tools.probe manip                     # 조작 확인(낯섦)
+  python -m evaluation.finetune.tools.probe seal                      # data/r6/probe.sha256
 """
 
 import argparse
+import copy
+import hashlib
 import itertools
 import json
 import math
 import random
+import statistics
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import date, timedelta
 from pathlib import Path
 
 from backend import assistant_tools
+from backend.assistant import ASK
 from evaluation.assistant_reserve import _seed, holdout_patients, largest_remainder
-from evaluation.finetune.tools import capture, grpo_pool, kinds
+from evaluation.finetune.tools import audit, capture, examples, grpo_pool, kinds, phrasing, workers
+from evaluation.finetune.tools import ctx_check as cc
 from evaluation.finetune.tools import round6 as r6
 from evaluation.finetune.tools import skeletons as sks
+from generator import llm_jobs
+from generator.llm_jobs import Cache
 from generator.master import PROCEDURES
 from generator.paths import ROOT
 from generator.verify.assistant_scenarios import (
@@ -62,6 +105,21 @@ FAMILY_QUOTA_1200 = {  # 1,200 기준 갈래 몫(§6.4 표) — 5차 줄·층은
     "F8": 72,  # 회복(오류 뒤 고친 호출)
 }
 SHARE_FAMILIES = ("F1", "F5")  # 몫을 못 채운 갈래의 나머지를 나눠 받는 갈래(§6.4)
+R6 = r6.R6
+PROBE = R6 / "probe.jsonl"  # 시험지 줄(두 쪽, 정답 포함 — 커밋 안 함)
+PROBE_PAIRS = R6 / "probe_pairs.jsonl"  # 블라인드 검사 전 후보 짝(자르기 전)
+PROBE_RECORD_NAME = "probe_build.json"  # build가 남기는 sha256 기록(시험지·6차 SFT)
+PROBE_SEAL_NAME = "probe.sha256"
+PROBE_SET = "probe"  # 문맥 검사(ctx_check) 세트 이름 — blind
+PROBE_ROOT = phrasing.LLM_DIR / "probe"  # 시험지 말투 작업·캐시(gitignore — 시험지 말이 들어 있다)
+SIDES = ("familiar", "unseen")
+SIDE_ROOT = {side: PROBE_ROOT / side for side in SIDES}
+SIDE_PROMPT = {"familiar": phrasing.PROMPT, "unseen": PROBE_PROMPT}
+GEMINI_SOURCE = "gemini-cli:"  # 처음 보는 쪽 결과 줄 source 앞부분 — 뒤가 모델 등급(§6.1)
+PROBE_BUILD_STAGE = "tool_probe_build"  # 뼈대마다 시험 줄 고르는 난수 단계(§6.2)
+PROBE_TRIM_STAGE = "tool_probe_trim"  # 갈래 몫으로 자르는 난수 단계(§6.2)
+MANIP_SFT_MIN = 0.10  # 조작 확인 ① 6차 SFT 직원 말 기준 낯섦 중앙값 차 하한(§6.3)
+MANIP_POOL_MIN = 0.05  # 조작 확인 ② 문제 묶음(C·C′) 직원 말 기준 하한(§6.3)
 
 
 # ── 갈래·몫·크기 ────────────────────────────────────────────
@@ -286,6 +344,401 @@ def make_skeletons(
     return out
 
 
+# ── 말투 작업(두 쪽) ────────────────────────────────────────
+
+
+def probe_avoid(hold: set[str]) -> set[str]:
+    """시험지 줄의 카드·앞 답 목록이 피할 환자 — 6차 피할 집합(dev·test·떼어 둔·holdout)에서 시험지 환자만 뺀다(§6.5)"""
+    return sks.avoid_patients(r6.stage_avoid(sks.taken_keys())) - set(hold)
+
+
+def side_input(sk: dict, x: dict, side: str) -> dict:
+    """phrasing.job_inputs의 입력 하나 → 시험지 쪽 작업 입력 — 변형 PROBE_VARIANTS, 처음 보는 쪽은 직원 말만(users_only)"""
+    facts = [
+        {"result_brief": t["result_brief"], "cards": t["cards"]} for t in x["checks"]["turns"]
+    ]
+    payload, checks = phrasing.job_input(sk, facts, PROBE_VARIANTS, users_only=side == "unseen")
+    return {"item": x["item"], "payload": payload, "checks": checks}
+
+
+def side_entries(inputs: list[dict], side: str, root: Path | None = None) -> dict[str, dict]:
+    """작업 입력 → 해시가 맞는 통과 캐시 줄 {뼈대 id: {output, cards}}(examples.current_entries와 같은 찾기)"""
+    found = Cache((root or SIDE_ROOT[side]) / "cache.jsonl")
+    system = SIDE_PROMPT[side].read_text(encoding="utf-8")
+    out = {}
+    for x in inputs:
+        output, _next = found.find(
+            x["item"], *phrasing.job_hashes(x["payload"], x["checks"], system)
+        )
+        if output is not None:
+            out[x["item"]] = {
+                "output": output,
+                "cards": [t["cards"] for t in x["checks"]["turns"]],
+            }
+    return out
+
+
+def first_variant(entry: dict | None) -> dict | None:
+    """통과 변형의 첫째(캐시에는 통과 변형만 남는다 — phrasing.passing), 없으면 None(§6.2)"""
+    variants = ((entry or {}).get("output") or {}).get("variants") or []
+    return variants[0] if variants else None
+
+
+def source_problem(sources: list) -> str | None:
+    """처음 보는 쪽 결과·캐시 줄의 source가 모두 'gemini-cli:<등급>'이고 등급이 하나인지(§6.1 — 섞지 않는다)"""
+    tiers = set()
+    for src in sources:
+        if not isinstance(src, str) or not src.startswith(GEMINI_SOURCE) or src == GEMINI_SOURCE:
+            return f"source가 '{GEMINI_SOURCE}<등급>' 꼴이 아님: {src!r}"
+        tiers.add(src[len(GEMINI_SOURCE) :])
+    if len(tiers) > 1:
+        return f"모델 등급이 섞임 {sorted(tiers)} — 처음 보는 쪽 전체를 한 등급으로 채운다"
+    return None
+
+
+def _sources_of(path: Path) -> list:
+    """결과·캐시 파일 줄의 source(형식이 깨진 줄은 건너뛴다 — import가 bad로 센다)"""
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            out.append(json.loads(line).get("source"))
+        except (json.JSONDecodeError, AttributeError):
+            continue
+    return out
+
+
+def _sources(root: Path) -> list:
+    """결과 파일 전부와 캐시의 source"""
+    files = sorted((root / "results").glob("*.jsonl")) if (root / "results").exists() else []
+    files += [root / "cache.jsonl"] if (root / "cache.jsonl").exists() else []
+    return [src for f in files for src in _sources_of(f)]
+
+
+def import_side(side: str, root: Path | None = None) -> int:
+    """결과 → 캐시(phrasing.import_results 그대로). 처음 보는 쪽은 먼저 source 등급을 보고 섞였으면 멈춘다"""
+    root = root or SIDE_ROOT[side]
+    if side == "unseen" and (why := source_problem(_sources(root))):
+        print(f"들여오지 않음 — {why}")
+        return 1
+    report = phrasing.import_results(root, sks.dev_test_texts())
+    print(", ".join(f"{k} {v}" for k, v in report.items()))
+    return 0
+
+
+# ── 짝 ──────────────────────────────────────────────────────
+
+
+def cluster_of(sk: dict) -> str:
+    """환자 묶음 id(§7.2) — 정답 환자 chart_no(여럿이면 정렬해 +로 잇는다), 없으면 "sk:" + 뼈대 id"""
+    patients = sorted(scenario_keys(sk)["patient"])
+    return "+".join(patients) if patients else "sk:" + sk["id"]
+
+
+def _must_words(sk: dict, turn: int) -> list[str]:
+    """그 턴까지 must 값(이름·날짜 표현·시술·순번·keep) — 낯섦에서 뺀다"""
+    out = set()
+    for m in sk["must"][: turn + 1]:
+        out |= {m[k] for k in ("who", "procedure") if m.get(k)}
+        out |= {w for k in ("date_words", "ordinal", "keep") for w in m.get(k) or ()}
+    return sorted(out)
+
+
+def swap_users(row: dict, old: list[str], new: list[str]) -> dict:
+    """줄의 prompt에서 직원 말만 바꾼 사본 — 앞 대화의 "직원: " 줄을 차례로, 끝의 "이번 말: "을. old·new는 턴마다의
+    직원 말(그 줄의 턴까지 쓴다). 자리를 못 찾으면 ValueError"""
+    turn = row["meta"]["turn"]
+    old, new = old[: turn + 1], new[: turn + 1]
+    out = copy.deepcopy(row)
+    for m in out["prompt"]:
+        if m["role"] != "user" or cc.NOW_MARK not in m["content"]:
+            continue
+        head, mark, tail = m["content"].rpartition(cc.NOW_MARK)
+        if not tail.startswith(old[-1]):
+            raise ValueError("이번 말 자리 없음")
+        parts, pos = [], 0
+        for o, n in zip(old[:-1], new[:-1], strict=True):
+            key = f"\n직원: {o}\n"
+            i = head.find(key, pos)
+            if i < 0:
+                raise ValueError("앞 대화 직원 말 자리 없음")
+            parts.append(head[pos:i] + f"\n직원: {n}\n")
+            pos = i + len(key)
+        m["content"] = "".join(parts) + head[pos:] + mark + new[-1] + tail[len(old[-1]) :]
+    return out
+
+
+def _call(c: dict) -> tuple:
+    """호출 비교 꼴 — ask_records의 question(채점 밖, 그 턴 직원 말)은 뺀다"""
+    args = {k: v for k, v in c["args"].items() if not (c["name"] == ASK and k == "question")}
+    return c["name"], json.dumps(args, ensure_ascii=False, sort_keys=True)
+
+
+def _sit(row: dict, procs) -> str:
+    return kinds.sit_key(kinds.situation(kinds.input_text(row), kinds.prior_of(row), None, procs))
+
+
+def _twin_problem(row: dict, swapped: dict, twin: dict | None, procs) -> str | None:
+    """처음 보는 쪽 입력 검사 — 다시 빌드한 줄(twin)이 바꾼 줄과 같은 앞 대화·대본·정답이고 상황 열쇠가 같은지"""
+    if twin is None:
+        return "처음 보는 쪽 입력 검사(다시 빌드에서 빠짐)"
+    if kinds.input_text(twin) != kinds.input_text(swapped):
+        return "처음 보는 쪽 입력 검사(앞 대화가 달라짐)"
+    same = (
+        _call(twin["target"]) == _call(row["target"])
+        and twin["gold_turn"] == row["gold_turn"]
+        and [_call(c) for c in twin["prior_calls"]] == [_call(c) for c in row["prior_calls"]]
+    )
+    if not same:
+        return "처음 보는 쪽 입력 검사(대본·정답이 달라짐)"
+    if _sit(swapped, procs) != _sit(row, procs):
+        return "처음 보는 쪽 상황 열쇠가 다름"
+    return None
+
+
+def _choose(sk: dict, rows: list[dict], seed, procs) -> dict | None:
+    """뼈대의 줄 중 시험 줄 하나 — 갈래·턴이 뼈대의 고른 줄(line)과 맞는 것 먼저, 그다음 갈래만, 그다음 아무 줄.
+    앞 호출에 ask_records가 있는 줄은 빼고, 고르기는 뼈대마다 따로 만든 난수"""
+    cands = [r for r in rows if not any(c["name"] == ASK for c in r["prior_calls"])]
+    if not cands:
+        return None
+    fam = {r["id"]: family(kinds.pick_kind(r, procs)) for r in cands}
+    turn = (sk.get("line") or {}).get("turn")
+    tiers = (
+        [r for r in cands if fam[r["id"]] == sk.get("family") and r["meta"]["turn"] == turn],
+        [r for r in cands if fam[r["id"]] == sk.get("family")],
+        cands,
+    )
+    pool = next(t for t in tiers if t)
+    return random.Random(f"{seed}:{PROBE_BUILD_STAGE}:{sk['id']}").choice(pool)
+
+
+def pair_rows(
+    skeletons: list[dict], familiar: dict, unseen: dict, *, seed, procs, taken, **kw
+) -> tuple[list[list[dict]], Counter]:
+    """뼈대 + 두 쪽 말투({뼈대 id: {output, cards}}) → ([[익숙한 줄, 처음 보는 줄]], 이유별 뺀 짝 수)(모듈 독스트링 짝).
+    kw는 examples.build에 그대로(app_db·source_db·clinic·jobs)"""
+    drops: Counter = Counter()
+    ready, fam_cache, uns_cache, said = [], {}, {}, {}
+    for sk in skeletons:
+        f, u = first_variant(familiar.get(sk["id"])), first_variant(unseen.get(sk["id"]))
+        if f is None or u is None:
+            drops["익숙한 쪽 통과 변형 없음" if f is None else "처음 보는 쪽 통과 변형 없음"] += 1
+            continue
+        fu = [t["user"].strip() for t in f["turns"]]
+        uu = [t["user"].strip() for t in u["turns"]]
+        if len(uu) != len(fu) or any("\n" in x for x in uu):
+            drops["처음 보는 쪽 말 모양"] += 1
+            continue
+        cards = familiar[sk["id"]]["cards"]
+        fam_cache[sk["id"]] = {"output": {"variants": [f]}, "cards": cards}
+        turns = [{"user": x, "reply": t["reply"]} for x, t in zip(uu, f["turns"], strict=True)]
+        uns_cache[sk["id"]] = {"output": {"variants": [{"turns": turns}]}, "cards": cards}
+        said[sk["id"]] = (fu, uu)
+        ready.append(sk)
+    if not ready:
+        return [], drops
+    common = {"seed": seed, "simple": True, "apart": set(), "taken": taken, **kw}
+    fam_out = examples.build(ready, fam_cache, **common)
+    uns_out = examples.build(ready, uns_cache, **common)
+    fam_rows: dict[str, list[dict]] = defaultdict(list)
+    for g in fam_out["grpo"]["train"]:
+        fam_rows[g["id"].split(":")[0].rsplit("-", 1)[0]].append(g)
+    twins = {g["id"]: g for g in uns_out["grpo"]["train"]}
+    pairs = []
+    for sk in ready:
+        if not fam_rows.get(sk["id"]):
+            drops["익숙한 쪽 빌드에서 빠짐"] += 1
+            continue
+        row = _choose(sk, fam_rows[sk["id"]], seed, procs)
+        if row is None:
+            drops["고를 줄 없음(앞 호출 ask_records)"] += 1
+            continue
+        try:
+            swapped = swap_users(row, *said[sk["id"]])
+        except ValueError as e:
+            drops[f"처음 보는 쪽 {e}"] += 1
+            continue
+        if why := _twin_problem(row, swapped, twins.get(row["id"]), procs):
+            drops[why] += 1
+            continue
+        kind = kinds.pick_kind(row, procs)
+        meta = {
+            "pair": sk["id"],
+            "family": family(kind),
+            "kind": kind,
+            "cluster": cluster_of(sk),
+            "must": _must_words(sk, row["meta"]["turn"]),
+        }
+        n = row["id"].rsplit(":", 1)[1]
+        pairs.append(
+            [
+                {
+                    **r,
+                    "id": f"{sk['id']}-{side[0]}:{n}",
+                    "meta": {**r["meta"], **meta, "side": side},
+                }
+                for r, side in ((row, "familiar"), (swapped, "unseen"))
+            ]
+        )
+    return pairs, drops
+
+
+# ── 블라인드 검사·크기·자르기 ───────────────────────────────
+
+
+def ctx_rows(pairs: list[list[dict]]) -> list[dict]:
+    """ctx_check가 읽는 꼴 — 짝 열쇠 pair·쪽 side를 줄 밖으로"""
+    return [{**r, "pair": r["meta"]["pair"], "side": r["meta"]["side"]} for p in pairs for r in p]
+
+
+def check_export(pairs: list[list[dict]], root: Path, private: Path, seed) -> list[Path]:
+    """블라인드 검사 조각(ctx_check.export blind — 두 쪽 섞음, 쪽·짝 표시 없음, 지도는 private에만)"""
+    return cc.export(PROBE_SET, ctx_rows(pairs), root, seed, blind=True, private=private)
+
+
+def after_check(
+    pairs: list[list[dict]], root: Path = r6.LLM_ROOT, private: Path = R6
+) -> tuple[list[list[dict]], list[str]]:
+    """판정 뒤 남는 짝(한쪽이라도 걸린 짝은 짝째 — ctx_check.dropped, 다시 채우지 않음), 판정이 없는 짝 id"""
+    seen, gone = cc.checked(root, PROBE_SET, private), cc.dropped(root, PROBE_SET, private)
+    missing = sorted({p[0]["meta"]["pair"] for p in pairs} - seen)
+    return [p for p in pairs if p[0]["meta"]["pair"] not in gone], missing
+
+
+def plan_quotas(fill: dict[str, int]) -> dict[str, int]:
+    """크기 규칙(size_rule)의 갈래별 몫 — 합이 size_rule(fill). 1,500을 다 채우면 그 몫, 아니면 1,200 몫에서 갈래마다 채운
+    만큼, 모자란 수는 F1·F5가 1,200 몫 비율(최대 나머지)로 나눠 받고 한쪽이 여유가 없으면 다른 쪽이 받는다(§6.4)"""
+    full = quotas(PROBE_TARGET)
+    if all(fill.get(f, 0) >= q for f, q in full.items()):
+        return full
+    base = quotas(PROBE_FLOOR)
+    out = {f: min(q, fill.get(f, 0)) for f, q in base.items()}
+    short = sum(base[f] - out[f] for f in base)
+    room = {f: max(0, fill.get(f, 0) - out[f]) for f in SHARE_FAMILIES}
+    share = sum(base[f] for f in SHARE_FAMILIES)
+    want = largest_remainder({f: base[f] * short / share for f in SHARE_FAMILIES}, short)
+    give = {f: min(want[f], room[f]) for f in SHARE_FAMILIES}
+    left = short - sum(give.values())
+    for f in SHARE_FAMILIES:
+        more = min(left, room[f] - give[f])
+        give[f] += more
+        left -= more
+    return {f: q + give.get(f, 0) for f, q in out.items()}
+
+
+def trim(pairs: list[list[dict]], quotas: dict[str, int], seed) -> list[list[dict]]:
+    """갈래 몫(FAMILY_QUOTA_1200 차례)만큼 남긴다 — 갈래 안에서는 표본 층(meta kind)을 돌아가며 하나씩(층 차례와 층 안
+    차례는 PROBE_TRIM_STAGE 난수), 다 쓴 층은 건너뛴다. 몫 없는 갈래는 0. 결과는 짝 id 차례"""
+    rng = random.Random(f"{seed}:{PROBE_TRIM_STAGE}")
+    by: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
+    for p in sorted(pairs, key=lambda p: p[0]["meta"]["pair"]):
+        by[p[0]["meta"]["family"]][p[0]["meta"]["kind"]].append(p)
+    out = []
+    for f in FAMILY_QUOTA_1200:
+        strata = sorted(by[f])
+        rng.shuffle(strata)
+        for k in strata:
+            rng.shuffle(by[f][k])
+        want, got = quotas.get(f, 0), []
+        while len(got) < want and any(by[f][k] for k in strata):
+            for k in strata:
+                if len(got) < want and by[f][k]:
+                    got.append(by[f][k].pop())
+        out += got
+    return sorted(out, key=lambda p: p[0]["meta"]["pair"])
+
+
+# ── 낯섦·조작 확인(§6.3) ─────────────────────────────────────
+
+
+def _word_pairs(text: str, drop: list[str]) -> list[tuple[str, ...]]:
+    """must 값을 지운 글의 낱말 두 개 묶음(줄 — 턴 — 을 넘지 않는다). 묶음이 없으면 낱말 하나씩"""
+    for w in drop:
+        text = text.replace(w, " ")
+    lines = [line.split() for line in text.splitlines()]
+    pairs = [tuple(ws[i : i + 2]) for ws in lines for i in range(len(ws) - 1)]
+    return pairs or [(w,) for ws in lines for w in ws]
+
+
+def novelty(texts: list[str], ref: list[str], must: list[list[str]]) -> list[float]:
+    """글마다 낯섦 — 낱말 두 개 묶음 중 비교 글(ref)에 한 번도 없는 비율. must 값(모든 글의 must를 합친 것, 긴 것부터)은
+    글과 비교 글 양쪽에서 지운다 — 이름·날짜·시술이 달라 낯설게 세지 않게. 지운 뒤 낱말이 없으면 0"""
+    drop = sorted({w for ws in must for w in ws if w}, key=lambda w: (-len(w), w))
+    seen = {p for t in ref for p in _word_pairs(t, drop)}
+    out = []
+    for t in texts:
+        ps = _word_pairs(t, drop)
+        out.append(sum(p not in seen for p in ps) / len(ps) if ps else 0.0)
+    return out
+
+
+def manip_check(rows: list[dict], sft_texts: list[str], pool_texts: list[str]) -> dict:
+    """조작 확인(§6.3) — {sft: 6차 SFT 기준 처음 보는 쪽 − 익숙한 쪽 낯섦 중앙값, pool: 묶음 기준 같은 차, pool_self:
+    묶음 직원 말 자체의 6차 SFT 대비 낯섦 중앙값(보고용, 판정 아님), ok: 두 차가 각 하한 이상}"""
+    texts = ["\n".join(audit.staff_texts(r)) for r in rows]
+    must = [r["meta"]["must"] for r in rows]
+    sides = [r["meta"]["side"] for r in rows]
+
+    def gap(ref: list[str]) -> float:
+        nv = novelty(texts, ref, must)
+        med = {
+            s: statistics.median([n for n, x in zip(nv, sides, strict=True) if x == s])
+            for s in SIDES
+        }
+        return med["unseen"] - med["familiar"]
+
+    union = sorted({w for m in must for w in m})
+    self_ = novelty(pool_texts, sft_texts, [union]) if pool_texts else []
+    sft, pool = gap(sft_texts), gap(pool_texts)
+    return {
+        "sft": sft,
+        "pool": pool,
+        "pool_self": statistics.median(self_) if self_ else None,
+        "ok": sft >= MANIP_SFT_MIN and pool >= MANIP_POOL_MIN,
+    }
+
+
+def _texts(path: Path) -> list[str]:
+    """줄 파일의 서로 다른 직원 말"""
+    if not path.exists():
+        return []
+    rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    return sorted({t for r in rows for t in audit.staff_texts(r)})
+
+
+# ── 기록·봉인 ──────────────────────────────────────────────
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write_record(folder: Path = R6) -> None:
+    """build 기록 — 시험지와 그때의 6차 SFT(sft_train.jsonl, 없으면 None) sha256"""
+    sft = folder / "sft_train.jsonl"
+    rec = {"probe": _sha(folder / PROBE.name), "sft_train": _sha(sft) if sft.exists() else None}
+    (folder / PROBE_RECORD_NAME).write_text(json.dumps(rec) + "\n", encoding="utf-8")
+
+
+def seal(folder: Path = R6) -> str:
+    """시험지 봉인 — build 기록과 지금 6차 SFT·시험지 sha256이 같을 때만 probe.sha256을 쓰고 시험지 sha256을 돌려준다.
+    아니면 ValueError(6차 SFT 글 확정 뒤 build를 다시 — 낯섦 비교 글이 바뀌었다)"""
+    path = folder / PROBE_RECORD_NAME
+    if not path.exists():
+        raise ValueError("probe build 기록 없음 — build 먼저")
+    rec = json.loads(path.read_text(encoding="utf-8"))
+    sft = folder / "sft_train.jsonl"
+    if rec["sft_train"] is None or not sft.exists() or _sha(sft) != rec["sft_train"]:
+        raise ValueError(
+            "6차 SFT(sft_train.jsonl)가 build 때와 다르거나 없다 — SFT 확정 뒤 probe build 다시"
+        )
+    probe = folder / PROBE.name
+    if not probe.exists() or _sha(probe) != rec["probe"]:
+        raise ValueError("시험지(probe.jsonl)가 build 뒤 바뀌었다 — probe build 다시")
+    (folder / PROBE_SEAL_NAME).write_text(f"{rec['probe']}  {PROBE.name}\n", encoding="utf-8")
+    return rec["probe"]
+
+
 # ── CLI ─────────────────────────────────────────────────────
 
 
@@ -326,13 +779,209 @@ def skeletons_cmd(jobs: int = 1) -> int:
     return 0
 
 
+def _write_pairs(path: Path, pairs: list[list[dict]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for p in pairs for r in p),
+        encoding="utf-8",
+    )
+
+
+def _read_pairs(path: Path) -> list[list[dict]]:
+    by: dict[str, list[dict]] = defaultdict(list)
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            r = json.loads(line)
+            by[r["meta"]["pair"]].append(r)
+    return [by[k] for k in sorted(by)]
+
+
+def _base_inputs(jobs: int) -> tuple[list[dict], dict[str, dict], set[str]]:
+    """시험지 뼈대 → (1차 잡기 입력, 뼈대 id → 뼈대, 시험지 환자)"""
+    from generator.paths import output_paths
+
+    hold = holdout_patients(part="probe")
+    skels = _read(PROBE_SKELETONS)
+    p, clinic = output_paths(), load_clinic()
+    conn = phrasing.gold_conn(p["source"], p["app"])
+    try:
+        inputs, errors = phrasing.job_inputs(
+            skels,
+            conn,
+            clinic,
+            app_db=p["app"],
+            source_db=p["source"],
+            jobs=jobs,
+            taken=probe_avoid(hold),
+        )
+    finally:
+        conn.close()
+    if errors:
+        print(f"1차 잡기 실패 {len(errors)}: {errors[:3]}")
+    return inputs, {s["id"]: s for s in skels}, hold
+
+
+def _ready() -> str | None:
+    if not holdout_patients(part="probe"):
+        return "시험지 환자가 없습니다 — 먼저 사람 단계 H1(assistant_reserve holdout)을 하세요(4B RL 설계 §6.5)"
+    if not PROBE_SKELETONS.exists():
+        return f"시험지 뼈대 없음: {PROBE_SKELETONS} — probe skeletons 먼저"
+    return None
+
+
+def export_cmd(side: str, jobs: int) -> int:
+    inputs, by_id, _hold = _base_inputs(jobs)
+    mine = [side_input(by_id[x["item"]], x, side) for x in inputs]
+    r = phrasing.export(mine, SIDE_ROOT[side], SIDE_PROMPT[side].read_text(encoding="utf-8"))
+    print(f"{side} 작업 {r['jobs']}건(캐시 {r['cached']}, 시도 다 씀 {len(r['exhausted'])})")
+    return 1 if r["exhausted"] else 0
+
+
+def build_cmd(jobs: int) -> int:
+    """후보 짝 → PROBE_PAIRS, 블라인드 판정이 모두 있으면 → 자르기 → PROBE·기록(모듈 독스트링)"""
+    from generator.paths import output_paths
+
+    inputs, by_id, hold = _base_inputs(jobs)
+    entries = {
+        side: side_entries([side_input(by_id[x["item"]], x, side) for x in inputs], side)
+        for side in SIDES
+    }
+    paths, clinic, seed = output_paths(), load_clinic(), _seed()
+    conn = sks.gold_conn(paths["source"], paths["app"])
+    try:
+        procs = audit.proc_words(conn)
+        names = {r[0]: r[1] for r in conn.execute("SELECT chart_no, name FROM emr_patients")}
+    finally:
+        conn.close()
+    kw = {"app_db": paths["app"], "source_db": paths["source"], "clinic": clinic, "jobs": jobs}
+    skels = [by_id[x["item"]] for x in inputs]
+    pairs, drops = pair_rows(
+        skels,
+        entries["familiar"],
+        entries["unseen"],
+        seed=seed,
+        procs=procs,
+        taken=probe_avoid(hold),
+        **kw,
+    )
+    refs, phrases, missing = audit.probe_inputs(R6)
+    others, memo, clean = audit.other_names(names, hold), {}, []
+    for p in pairs:
+        if any(audit.probe_row_problems(r, refs, phrases, hold, others, memo) for r in p):
+            drops["audit --probe 줄 검사"] += 1
+        else:
+            clean.append(p)
+    _write_pairs(PROBE_PAIRS, clean)
+    print(f"후보 짝 {len(clean)}(뼈대 {len(by_id)}) → {PROBE_PAIRS}")
+    print("뺀 짝:", dict(drops.most_common()))
+    if missing:
+        print(f"비교 줄 파일 없음 {missing} — 6차 SFT·묶음을 만든 뒤 build 다시(seal이 막는다)")
+    kept, waiting = after_check(clean)
+    if len(waiting) == len(clean):
+        print(
+            "다음: probe check-export → 블라인드 검사(다른 에이전트) → ctx_check import probe → probe build"
+        )
+        return 0
+    if waiting:
+        print(f"블라인드 판정 없는 짝 {len(waiting)}: {waiting[:5]} — probe check-export 다시")
+        return 1
+    fill = Counter(p[0]["meta"]["family"] for p in kept)
+    size, q = size_rule(fill), plan_quotas(fill)
+    final = trim(kept, q, seed)
+    _write_pairs(PROBE, final)
+    write_record(R6)
+    print(f"블라인드 검사 뒤 짝 {len(kept)} → 크기 규칙 {size}문항 → {PROBE}({len(final) * 2}줄)")
+    for f in FAMILY_QUOTA_1200:
+        print(
+            f"  {f}: 채움 {fill[f]} · 몫 {q[f]}{'  ← 1,200 몫 미달' if fill[f] < quotas(PROBE_FLOOR)[f] else ''}"
+        )
+    if (R6 / "sft_train.jsonl").exists() and pool6_rows().exists():
+        print(
+            "조작 확인:",
+            manip_check(
+                [r for p in final for r in p], _texts(R6 / "sft_train.jsonl"), _texts(pool6_rows())
+            ),
+        )
+    print("다음: audit --probe → (6차 SFT 확정 뒤) probe seal")
+    return 0
+
+
+def pool6_rows() -> Path:
+    """문제 묶음 줄(C′ + C, 늘렸으면 늘린 것까지 — pool6.POOL6)"""
+    from evaluation.finetune.tools import pool6
+
+    return pool6.POOL6
+
+
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sp = sub.add_parser("skeletons")
-    sp.add_argument("--jobs", type=int, default=1)
+    for name in ("skeletons", "build"):
+        sp = sub.add_parser(name)
+        sp.add_argument("--jobs", type=int, default=workers.default_jobs())
+    sp = sub.add_parser("export")
+    sp.add_argument("side", choices=SIDES)
+    sp.add_argument("--jobs", type=int, default=workers.default_jobs())
+    sp = sub.add_parser("split")
+    sp.add_argument("side", choices=SIDES)
+    sp.add_argument("--size", type=int, default=phrasing.CHUNK_SIZE)
+    sp = sub.add_parser("check")
+    sp.add_argument("side", choices=SIDES)
+    sp.add_argument("file", type=Path)
+    sp = sub.add_parser("import")
+    sp.add_argument("side", choices=SIDES)
+    for name in ("check-export", "manip", "seal"):
+        sub.add_parser(name)
     args = parser.parse_args(argv)
-    return skeletons_cmd(args.jobs)
+    if args.cmd == "skeletons":
+        return skeletons_cmd(args.jobs)
+    if args.cmd == "split":
+        for chunk in llm_jobs.split_jobs(phrasing.paths(SIDE_ROOT[args.side]), args.size):
+            print(chunk.relative_to(ROOT))
+        return 0
+    if args.cmd == "check":
+        bad = phrasing.check(SIDE_ROOT[args.side], args.file, sks.dev_test_texts())
+        for key, errors in bad.items():
+            print(f"{key}: {'; '.join(errors)}")
+        if args.side == "unseen" and (why := source_problem(_sources_of(args.file))):
+            print(why)
+            return 1
+        print(f"실패 {len(bad)}건" if bad else "전부 통과")
+        return 1 if bad else 0
+    if args.cmd == "import":
+        return import_side(args.side)
+    if args.cmd == "seal":
+        try:
+            print(f"봉인 {seal()} → {R6 / PROBE_SEAL_NAME}")
+        except ValueError as e:
+            print(e)
+            return 1
+        return 0
+    if args.cmd == "manip":
+        if not PROBE.exists():
+            print(f"시험지 없음: {PROBE} — probe build 먼저")
+            return 1
+        rows = [json.loads(x) for x in PROBE.read_text(encoding="utf-8").splitlines() if x.strip()]
+        got = manip_check(rows, _texts(R6 / "sft_train.jsonl"), _texts(pool6_rows()))
+        print(got)
+        if not got["ok"]:
+            print("조작 확인 미달 — 시험지를 '말투가 다른 시험'으로 이름을 낮춰 보고한다(§6.3)")
+        return 0 if got["ok"] else 1
+    if why := _ready():
+        print(why)
+        return 2
+    if args.cmd == "export":
+        return export_cmd(args.side, args.jobs)
+    if args.cmd == "check-export":
+        if not PROBE_PAIRS.exists():
+            print(f"후보 짝 없음: {PROBE_PAIRS} — probe build 먼저")
+            return 1
+        for p in check_export(_read_pairs(PROBE_PAIRS), r6.LLM_ROOT, R6, _seed()):
+            print(p)
+        return 0
+    return build_cmd(args.jobs)
 
 
 if __name__ == "__main__":

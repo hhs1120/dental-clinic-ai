@@ -2,6 +2,7 @@
 
 # ruff: noqa: F401, F811  (다른 테스트 모듈의 fixture를 가져와 쓴다)
 
+import hashlib
 import json
 import math
 from collections import Counter
@@ -290,3 +291,443 @@ def test_probe_prompt_has_no_dev_clause():
     texts = [t["user"] for sp in ("dev", "dev2") for s in load_scenarios(sp) for t in s["turns"]]
     assert len(texts) > 100
     assert pr.prompt_dev_phrases(pr.PROBE_PROMPT.read_text(encoding="utf-8"), texts) == []
+
+
+# ── audit --probe(4B RL 설계 §6.5) — 생성 코드보다 먼저 ─────────────────────────
+
+
+def _input(users: list[str], said: str) -> str:
+    """backend.assistant._input과 같은 모양의 도구 단계 입력 글(답은 짧게)"""
+    parts = []
+    if users:
+        parts.append("앞 대화:\n" + "\n".join(f"직원: {u}\nAI 비서: 확인했습니다." for u in users))
+    parts += ["오늘: 2026-01-21(수)\n날짜 표:", f"이번 말: {said}"]
+    return '<external_data source="input">\n' + "\n\n".join(parts) + "\n</external_data>"
+
+
+def _row(rid, users, said, chart="C-00003", target=None):
+    return {
+        "id": rid,
+        "prompt": [
+            {"role": "system", "content": "지침"},
+            {"role": "user", "content": _input(users, said)},
+        ],
+        "tools": [],
+        "gold_turn": {"tools": ["query_patient"], "args": {"chart_no": chart}, "end": None},
+        "target": target or {"name": "query_patient", "args": {"chart_no": chart}},
+        "prior_calls": [],
+        "meta": {"turn": len(users)},
+    }
+
+
+def test_audit_staff_texts_are_history_users_and_said():
+    from evaluation.finetune.tools import audit
+
+    row = _row("pb-001-f:2", ["박민수 님 봐 줘", "그분 내일 잡아"], "아니 모레로")
+    assert audit.staff_texts(row) == ["박민수 님 봐 줘", "그분 내일 잡아", "아니 모레로"]
+    assert audit.staff_texts(_row("pb-002-f:1", [], "박민수 님 봐 줘")) == ["박민수 님 봐 줘"]
+
+
+def test_audit_probe_sentences_same_or_similar():
+    from evaluation.finetune.tools import audit
+
+    refs = audit.probe_refs(["박민수 님 내일 스케일링 잡아 줘", "청구 목록 보여 줘"])
+    same = audit.probe_row_problems(
+        _row("a", [], "박민수 님  내일 스케일링 잡아 줘"), refs, set(), {"C-00003"}, None
+    )
+    assert same == ["같은 문장"]  # 띄어쓰기만 다르면 같은 문장
+    like = audit.probe_row_problems(
+        _row("b", [], "박민수 님 내일 스케일링 잡아 줘요"), refs, set(), {"C-00003"}, None
+    )
+    assert like == ["닮은 문장"]  # skeletons.SIMILAR 이상
+    far = audit.probe_row_problems(
+        _row("c", [], "박민수 모레 스케일링 ㄱㄱ"), refs, set(), {"C-00003"}, None
+    )
+    assert far == []
+    # 앞 대화의 직원 말도 본다
+    hist = audit.probe_row_problems(
+        _row("d", ["청구 목록 보여 줘"], "다른 거"), refs, set(), {"C-00003"}, None
+    )
+    assert hist == ["같은 문장"]
+
+
+def test_audit_probe_dev_clauses():
+    from evaluation.finetune.tools import audit, grpo_pool
+
+    phrases = grpo_pool.dev2_phrases(["이분 원장님께서 꼭 보자고 하셨거든, 잡아 줘"])
+    refs = audit.probe_refs([])
+    bad = audit.probe_row_problems(
+        _row("a", [], "박민수 님 이분 원장님께서 꼭 보자고 하셨거든 내일로"),
+        refs,
+        phrases,
+        {"C-00003"},
+        None,
+    )
+    assert len(bad) == 1 and bad[0].startswith("dev 구절 ")
+    ok = audit.probe_row_problems(
+        _row("b", [], "박민수 님 내일로"), refs, phrases, {"C-00003"}, None
+    )
+    assert ok == []
+
+
+def test_audit_probe_patients_only_probe_in_gold_and_staff_words():
+    from evaluation.finetune.tools import audit
+
+    names = {
+        "C-00003": "박민수",
+        "C-00004": "최지은",
+        "C-00005": "박민수",
+    }  # 동명이인은 가릴 수 없어 뺀다
+    others = audit.other_names(names, {"C-00003"})
+    refs = audit.probe_refs([])
+
+    def bad(row):
+        return audit.probe_row_problems(row, refs, set(), {"C-00003"}, others)
+
+    assert bad(_row("a", [], "박민수 님 봐 줘")) == []
+    assert bad(_row("b", ["최지은 님 봐 줘"], "그분 내일")) == ["직원 말 환자 이름 최지은"]
+    assert bad(_row("c", [], "C-00004 봐 줘")) == ["직원 말 환자 C-00004"]
+    assert bad(_row("d", [], "그분 봐 줘", chart="C-00004")) == ["정답 환자 C-00004"]
+    # 이름은 낱말째 — 다른 낱말 안의 같은 글자는 아니다
+    assert bad(_row("e", [], "박최지은 님 봐 줘")) == []
+    rows = [_row("f", [], "C-00004 봐 줘"), _row("g", [], "박민수 님 봐 줘")]
+    assert audit.check_probe_rows(rows, refs, set(), {"C-00003"}, others) == [
+        "f 직원 말 환자 C-00004"
+    ]
+
+
+def test_audit_probe_plans_differ_from_other_skeletons():
+    from evaluation.finetune.tools import audit
+
+    plan = ["train", "lookup", {"user": "x"}]
+    probe = [{"id": "pb-001", "plan": plan}, {"id": "pb-002", "plan": [*plan[:2], {"user": "y"}]}]
+    assert audit.check_probe_plans(probe, [{"id": "tr-001", "plan": list(plan)}]) == [
+        "pb-001 같은 plan"
+    ]
+
+
+def test_audit_cli_probe_flag(monkeypatch):
+    from evaluation.finetune.tools import audit
+
+    monkeypatch.setattr(audit, "probe_main", lambda: 7)
+    assert audit.main(["--probe"]) == 7
+    with pytest.raises(SystemExit):
+        audit.main(["--probe", "--grpo"])
+    with pytest.raises(SystemExit):
+        audit.main(["--probe", "--data", "r6"])
+
+
+# ── probe build — 짝·블라인드 검사·몫 자르기·낯섦·봉인(4B RL 설계 §6.1~§6.5) ─────────────
+
+
+@pytest.fixture
+def made(conn, tmp_path, monkeypatch):
+    """examples 테스트의 손으로 만든 뼈대·말투(변형 둘째 = 첫째 말 뒤에 "~")"""
+    from evaluation.finetune.tools import examples as ex
+    from tests.evaluation import test_tool_examples as tex
+
+    none = {k: set() for k in ("patient", "day", "month", "reserved", "reserved_more")}
+    monkeypatch.setattr(ex.sks, "taken_keys", lambda: none)
+    conn.commit()
+    skels = tex._sks(conn)
+    kw = {
+        "app_db": tmp_path / "a.sqlite",
+        "source_db": tmp_path / "s.sqlite",
+        "clinic": tex.CLINIC,
+    }
+    familiar = {e["item"]: e for e in tex._cache(skels)}
+    return skels, familiar, kw
+
+
+def _unseen(familiar, change=None):
+    """처음 보는 쪽 캐시 모양(직원 말만) — 익숙한 쪽 둘째 변형의 말, change(뼈대 id, 턴, 말) → 바꾼 말"""
+    out = {}
+    for item, e in familiar.items():
+        turns = [{"user": t["user"]} for t in e["output"]["variants"][1]["turns"]]
+        if change:
+            turns = [{"user": change(item, k, t["user"])} for k, t in enumerate(turns)]
+        out[item] = {"output": {"variants": [{"turns": turns}]}, "cards": e["cards"]}
+    return out
+
+
+def test_probe_pair_differs_only_in_user_turns(made):
+    from evaluation.finetune.tools import audit
+
+    skels, familiar, kw = made
+    pairs, drops = pr.pair_rows(
+        skels, familiar, _unseen(familiar), seed=7, procs=(), taken=set(), **kw
+    )
+    assert len(pairs) == len(skels) and not drops
+    by_id = {s["id"]: s for s in skels}
+    for f, u in pairs:
+        assert (f["meta"]["side"], u["meta"]["side"]) == ("familiar", "unseen")
+        pair = f["meta"]["pair"]
+        assert u["meta"]["pair"] == pair and pair in by_id
+        assert f["id"].startswith(f"{pair}-f:") and u["id"] == f["id"].replace("-f:", "-u:")
+        for k in ("family", "cluster", "kind", "must", "turn"):
+            assert f["meta"][k] == u["meta"][k]
+        assert f["meta"]["cluster"] == pr.cluster_of(by_id[pair])
+        assert f["meta"]["family"] == pr.family(kinds.pick_kind(f))
+        # 프롬프트에서 role user 글만 다르고 나머지는 바이트 같다
+        assert len(f["prompt"]) == len(u["prompt"])
+        for a, b in zip(f["prompt"], u["prompt"], strict=True):
+            assert a["role"] == b["role"]
+            if a["role"] != "user":
+                assert json.dumps(a, ensure_ascii=False) == json.dumps(b, ensure_ascii=False)
+        for k in ("tools", "target", "gold_turn", "prior_calls"):
+            assert json.dumps(f[k], ensure_ascii=False) == json.dumps(u[k], ensure_ascii=False)
+        # user 글 안에서도 직원 말만 다르다 — 앞 답·카드는 같고, 직원 말을 되돌리면 글자째 같다
+        fu, uu = audit.staff_texts(f), audit.staff_texts(u)
+        assert fu != uu and all(x.endswith("~") for x in uu)
+        pf, pu = kinds.parse_input(kinds.input_text(f)), kinds.parse_input(kinds.input_text(u))
+        assert [(t["reply"], t["cards"]) for t in pf["turns"]] == [
+            (t["reply"], t["cards"]) for t in pu["turns"]
+        ]
+        assert pr.swap_users(u, uu, fu)["prompt"] == f["prompt"]
+    # 앞 호출에 ask_records가 있는 줄(질문 글이 익숙한 말)은 고르지 않는다
+    assert not any(c["name"] == "ask_records" for f, _u in pairs for c in f["prior_calls"])
+
+
+def test_probe_pair_dropped_when_unseen_changes_input_reading(made):
+    """처음 보는 말이 입력 읽기(상황 열쇠)를 바꾸면 짝째 빠진다 — 예약 말이 빠진 초안 턴"""
+    skels, familiar, kw = made
+    booking = {s["id"] for s in skels if s["type"] == "booking"}
+    for s in skels:
+        if s["id"] in booking:
+            s["family"], s["line"] = "F3", {"turn": 1, "call": 0}  # 초안 줄을 고르게
+
+    def change(item, k, user):
+        return "수요일 오후 레진은 어때" if item in booking and k == 1 else user
+
+    pairs, drops = pr.pair_rows(
+        skels, familiar, _unseen(familiar, change), seed=7, procs=(), taken=set(), **kw
+    )
+    got = {f["meta"]["pair"] for f, _u in pairs}
+    assert booking and not got & booking
+    assert got == {s["id"] for s in skels} - booking
+    assert sum(drops.values()) == len(booking)
+
+
+def test_probe_pair_needs_a_passing_variant_on_both_sides(made):
+    """두 쪽 모두 통과 변형의 첫째를 쓴다 — 한쪽이라도 없으면 짝째 버린다(§6.2)"""
+    skels, familiar, kw = made
+    unseen = _unseen(familiar)
+    a, b = skels[0]["id"], skels[1]["id"]
+    del unseen[a]
+    unseen[b] = {"output": {"variants": []}, "cards": unseen[b]["cards"]}
+    fam = dict(familiar)
+    c = skels[2]["id"]
+    fam[c] = {**fam[c], "output": {"variants": []}}
+    pairs, drops = pr.pair_rows(skels, fam, unseen, seed=7, procs=(), taken=set(), **kw)
+    assert {f["meta"]["pair"] for f, _u in pairs} == {s["id"] for s in skels} - {a, b, c}
+    assert drops == {"처음 보는 쪽 통과 변형 없음": 2, "익숙한 쪽 통과 변형 없음": 1}
+    assert pr.first_variant({"output": {"variants": [{"turns": 1}, {"turns": 2}]}}) == {"turns": 1}
+    assert pr.first_variant(None) is None
+
+
+def test_probe_side_jobs_use_probe_variants_and_users_only(made):
+    from evaluation.finetune.tools import phrasing
+
+    skels, _familiar, _kw = made
+    sk = skels[1]
+    facts = [{"result_brief": ["query_patient: 1명"], "cards": []} for _ in sk["seeds"]]
+    payload, checks = phrasing.job_input(sk, facts)
+    x = {"item": sk["id"], "payload": payload, "checks": checks}
+    fam, uns = pr.side_input(sk, x, "familiar"), pr.side_input(sk, x, "unseen")
+    assert fam["payload"]["variants"] == uns["payload"]["variants"] == pr.PROBE_VARIANTS
+    assert "users_only" not in fam["checks"] and uns["checks"]["users_only"] is True
+    assert fam["payload"]["turns"] == payload["turns"]
+
+
+def test_probe_unseen_import_stops_on_mixed_or_foreign_source(tmp_path):
+    assert pr.source_problem(["gemini-cli:pro", "gemini-cli:pro"]) is None
+    assert pr.source_problem([]) is None
+    assert "등급" in pr.source_problem(["gemini-cli:pro", "gemini-cli:flash"])
+    assert pr.source_problem(["claude-code"]) is not None
+    assert pr.source_problem(["gemini-cli:"]) is not None
+    res = tmp_path / "results"
+    res.mkdir()
+    lines = [
+        {"key": "k1", "output": {}, "source": "gemini-cli:pro"},
+        {"key": "k2", "output": {}, "source": "gemini-cli:flash"},
+    ]
+    (res / "phrasing-000.gemini.jsonl").write_text(
+        "".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8"
+    )
+    assert pr.import_side("unseen", root=tmp_path) == 1
+    assert (res / "phrasing-000.gemini.jsonl").exists()  # 들여오지 않고 멈춘다
+    assert not (tmp_path / "cache.jsonl").exists()
+
+
+def _pair(n, family="F1", kind="k", side_rows=True):
+    pid = f"pb-{n:03d}"
+    meta = {"pair": pid, "family": family, "kind": kind, "cluster": "sk:" + pid}
+    return [
+        {"id": f"{pid}-f:1", "meta": {**meta, "side": "familiar"}},
+        {"id": f"{pid}-u:1", "meta": {**meta, "side": "unseen"}},
+    ]
+
+
+def test_trim_follows_quota_order():
+    """1.3배에서 갈래 몫만큼, 갈래 안은 표본 층을 돌아가며 — 같은 씨앗이면 같은 결과, 몫 없는 갈래는 0"""
+    pairs = [_pair(i, "F1", "a") for i in range(1, 6)] + [_pair(i, "F1", "b") for i in range(6, 8)]
+    pairs += [_pair(i, "F1", "c") for i in range(8, 9)]
+    pairs += [_pair(i, "F7", "z") for i in range(9, 12)] + [_pair(12, "F8", "y")]
+    got = pr.trim(pairs, {"F1": 3, "F7": 2}, seed=5)
+    fam = Counter(p[0]["meta"]["family"] for p in got)
+    assert fam == {"F1": 3, "F7": 2}
+    assert Counter(p[0]["meta"]["kind"] for p in got if p[0]["meta"]["family"] == "F1") == {
+        "a": 1,
+        "b": 1,
+        "c": 1,
+    }  # 층을 돌아가며 하나씩
+    more = pr.trim(pairs, {"F1": 6}, seed=5)
+    kinds_ = Counter(p[0]["meta"]["kind"] for p in more)
+    assert kinds_ == {"a": 3, "b": 2, "c": 1}  # 작은 층이 다 쓰이면 남은 층에서 계속
+    assert [p[0]["id"] for p in got] == [
+        p[0]["id"] for p in pr.trim(pairs, {"F1": 3, "F7": 2}, seed=5)
+    ]
+    assert [p[0]["meta"]["pair"] for p in got] == sorted(p[0]["meta"]["pair"] for p in got)
+    assert all(len(p) == 2 for p in got)  # 짝은 함께 남는다
+
+
+def test_plan_quotas_sum_is_size_rule():
+    full = pr.quotas(pr.PROBE_TARGET)
+    assert pr.plan_quotas(full) == full
+    base = pr.quotas(pr.PROBE_FLOOR)
+    for fill in (
+        {**base, "F7": 30, "F1": 216 + 18, "F5": 192 + 18},
+        {**base, "F7": 30},
+        {**base, "F7": 30, "F5": 192 + 100},
+        {**base, "F7": 30, "F5": 192 + 10},
+        {**base, "F8": 0, "F7": 0, "F1": 500, "F5": 500},
+    ):
+        q = pr.plan_quotas(fill)
+        assert sum(q.values()) == pr.size_rule(fill)
+        assert all(q[f] <= fill.get(f, 0) for f in q)  # 있는 만큼만
+        assert all(q[f] == min(base[f], fill.get(f, 0)) for f in q if f not in pr.SHARE_FAMILIES)
+
+
+def test_novelty_ignores_must_values():
+    assert pr.novelty(
+        ["김철수 님 내일 스케일링 ㄱㄱ"],
+        ["김철수 님 내일 스케일링 잡아 줘"],
+        [["김철수", "내일", "스케일링"]],
+    ) == [1.0]
+
+
+def test_novelty_counts_word_pairs_missing_from_ref():
+    must = [["김철수", "내일", "스케일링"]]
+    ref = ["박영희 님 내일 스케일링 잡아 줘"]
+    assert pr.novelty(["김철수 님 내일 스케일링 잡아 줘"], ref, must) == [
+        0.0
+    ]  # must 말만 다르면 0
+    half = pr.novelty(["김철수 님 내일 스케일링 잡아 둬"], ref, must)
+    assert half == [0.5]  # 님 잡아 ✓ · 잡아 둬 ✗
+    # 턴 사이(줄바꿈)는 묶지 않는다
+    assert pr.novelty(["님 잡아\n줘"], ["님 잡아 줘"], [[]]) == [0.0]
+
+
+def _side_row(side, users, said, must):
+    r = _row(f"pb-001-{side[0]}:1", users, said)
+    r["meta"] |= {"side": side, "must": must}
+    return r
+
+
+def test_manip_check_thresholds():
+    assert (pr.MANIP_SFT_MIN, pr.MANIP_POOL_MIN) == (0.10, 0.05)
+    must = ["박민수", "내일"]
+    rows = [
+        _side_row("familiar", [], "박민수 님 내일 잡아 줘", must),
+        _side_row("unseen", [], "박민수 내일 ㄱㄱ 부탁염", must),
+    ]
+    sft = ["최지은 님 내일 잡아 줘"]
+    got = pr.manip_check(rows, sft, sft)
+    assert got["sft"] == got["pool"] == 1.0 and got["ok"]
+    # 묶음 글에 처음 보는 쪽 말투가 있으면 묶음 기준 차가 0 — 둘 다 넘어야 ok
+    got = pr.manip_check(rows, sft, sft + ["ㄱㄱ 부탁염"])
+    assert got["sft"] == 1.0 and got["pool"] == 0.0 and not got["ok"]
+    assert set(got) == {"sft", "pool", "pool_self", "ok"}
+    assert pr.manip_check(rows, ["ㄱㄱ 부탁염"], sft)["ok"] is False
+
+
+def test_seal_refuses_before_r6_text_final(tmp_path):
+    """build가 남긴 기록(시험지·6차 SFT sha256)과 지금 파일이 같아야 봉인 — SFT가 없거나 build 뒤 바뀌면 멈춤"""
+    with pytest.raises(ValueError, match="build"):
+        pr.seal(tmp_path)
+    (tmp_path / "probe.jsonl").write_text('{"id": "pb-001-f:1"}\n', encoding="utf-8")
+    pr.write_record(tmp_path)  # SFT 없을 때 build
+    with pytest.raises(ValueError, match="sft_train"):
+        pr.seal(tmp_path)
+    (tmp_path / "sft_train.jsonl").write_text('{"id": "tr-001-1:1"}\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="sft_train"):
+        pr.seal(tmp_path)  # SFT가 build 뒤에 생겼다
+    pr.write_record(tmp_path)
+    sha = pr.seal(tmp_path)
+    assert sha == hashlib.sha256((tmp_path / "probe.jsonl").read_bytes()).hexdigest()
+    assert (tmp_path / "probe.sha256").read_text(encoding="utf-8").split()[0] == sha
+    (tmp_path / "sft_train.jsonl").write_text('{"id": "tr-001-1:2"}\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="sft_train"):
+        pr.seal(tmp_path)  # build 뒤 SFT가 바뀌었다
+    pr.write_record(tmp_path)
+    (tmp_path / "probe.jsonl").write_text('{"id": "pb-002-f:1"}\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="probe"):
+        pr.seal(tmp_path)  # 시험지가 build 뒤 바뀌었다
+
+
+def test_clusters_have_no_empty_id():
+    def sk(sid, *args):
+        return {
+            "id": sid,
+            "turns": [{"gold": {"tools": ["x"], "args": a, "end": None}} for a in args],
+        }
+
+    assert pr.cluster_of(sk("pb-001", {"date": "2026-01-21"})) == "sk:pb-001"
+    assert pr.cluster_of(sk("pb-002", {"chart_no": "C-00003"})) == "C-00003"
+    assert (
+        pr.cluster_of(sk("pb-003", {"chart_no": "C-00004"}, {"chart_no": "C-00003"}))
+        == "C-00003+C-00004"
+    )
+    assert pr.cluster_of(sk("pb-004")) == "sk:pb-004"
+    assert all(pr.cluster_of(sk(f"pb-{i:03d}", {})) for i in range(1, 4))
+
+
+def test_flagged_side_drops_pair(tmp_path):
+    """블라인드 검사에서 한쪽만 걸려도 짝째 빠지고 다시 채우지 않는다. 판정 없는 짝은 따로 알린다"""
+    from evaluation.finetune.tools import ctx_check as cc
+
+    def pair(n):
+        rows = []
+        for side, said in (("familiar", f"박민수 님 {n}번 봐 줘"), ("unseen", f"박민수 {n}번 ㄱ")):
+            r = _row(f"pb-{n:03d}-{side[0]}:1", [], said)
+            r["meta"] |= {"pair": f"pb-{n:03d}", "side": side, "family": "F1", "kind": "k"}
+            rows.append(r)
+        return rows
+
+    pairs = [pair(1), pair(2), pair(3)]
+    root, private = tmp_path / "llm", tmp_path / "private"
+    paths = pr.check_export(pairs[:2], root, private, seed=5)
+    chunk = "".join(p.read_text(encoding="utf-8") for p in paths)
+    assert (
+        "familiar" not in chunk and "unseen" not in chunk and "pb-0" not in chunk
+    )  # 쪽·짝 표시 없음
+    blind = json.loads(cc.blind_map_path(private, pr.PROBE_SET).read_text(encoding="utf-8"))
+    bad = next(i for i, m in blind.items() if m["key"] == "pb-001-u")
+    cc.results_dir(root).mkdir(parents=True)
+    for p in paths:
+        out = [
+            {
+                "id": d["id"],
+                "verdict": "flag" if d["id"] == bad else "pass",
+                "reason": "② 이어지지 않음" if d["id"] == bad else "",
+            }
+            for d in (json.loads(x) for x in p.read_text(encoding="utf-8").splitlines())
+        ]
+        (cc.results_dir(root) / f"{p.stem}.claude-code.jsonl").write_text(
+            "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in out), encoding="utf-8"
+        )
+    assert cc.import_verdicts(pr.PROBE_SET, root, private)["flag"] == 1
+    kept, missing = pr.after_check(pairs, root, private)
+    assert [p[0]["meta"]["pair"] for p in kept] == ["pb-002", "pb-003"]
+    assert missing == ["pb-003"]  # 판정이 없는 짝
+    assert cc.to_refill(root, pr.PROBE_SET, private) == set()  # 다시 채우지 않는다
