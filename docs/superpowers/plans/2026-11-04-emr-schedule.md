@@ -8,7 +8,7 @@
 
 **Tech Stack:** FastAPI, sqlite3 / Next.js 16(App Router, cacheComponents), Tailwind v4 토큰, shadcn/ui.
 
-**Spec:** `docs/superpowers/specs/2026-11-04-emr-schedule-design.md`. 화면 모습의 기준은 시안 캔버스 https://claude.ai/artifact/XpYThqzPJrNEy1NFxcpaPy("합친 안" 세 장, "일별 예약표" 한 장)다. EMR 창의 구조는 `docs/wireframe/index-v2.html` `R.emr`와 그 도우미(1187–1342행), 옛 프로그램 CSS(252–310행)를 따른다.
+**Spec:** `docs/superpowers/specs/2026-11-04-emr-schedule-design.md`. 화면 모습·EMR 창 구조의 기준은 지금 앱 화면(`frontend/app/(portal)/emr`·`frontend/components/emr/`, 옛 프로그램 부품 `emr-ui.tsx`)이다.
 
 ## Global Constraints
 
@@ -371,7 +371,7 @@ def test_tour_tie_prefers_unconfirmed_then_time(emr_paths):
 - Create: `frontend/app/(portal)/schedule/page.tsx`, `frontend/components/schedule/schedule-view.tsx`, `frontend/components/schedule/day-grid.tsx`
 - Consumes: Task 4의 `fetchSchedule`, `fetchPatient`, `<PatientSummary>`
 
-화면 규칙(시안 "일별 예약표" 장이 모습 기준).
+화면 규칙.
 - URL: `/schedule?date=YYYY-MM-DD&appt={id}`
   - `date`가 없거나 `range` 밖이면 기준일로 바꾼다(`router.replace`)
   - `useSearchParams`를 쓰므로 `page.tsx`는 `<Suspense>`로 감싼다
@@ -427,9 +427,9 @@ def test_tour_tie_prefers_unconfirmed_then_time(emr_paths):
   - `locked`가 참이면 창 위에 옅은 막(`bg-background/40`)을 덮어 탭·버튼·검색이 반응하지 않게 한다. 막을 누르면 창 위쪽에 "따라 보기 중에는 다음 버튼으로 넘어갑니다"를 2초 띄운다
 
 규칙
-- 구조와 칸은 와이어프레임 `emrTop`·`emrDesk`·`emrBook`·`emrChartView`·`emrPane`·`teethSvg`를 옮긴다
+- 구조와 칸: 창 틀·데스크·예약·전자차트·치아 그림(`emr-window`·`emr-desk`·`emr-book`·`emr-chart`·`odontogram`)
   - HTML 문자열을 만들지 않고 React로 짠다
-  - 라벨표는 와이어프레임 466–470행을 쓴다. `PLAN_ST`에는 `replaced: "대체"`를 더한다
+  - 라벨표(`PLAN_ST` 등)는 `emr-ui.tsx`에 둔다. `PLAN_ST`에는 `replaced: "대체"`를 더한다
   - 비활성 도구 버튼은 `disabled`로 둔다
   - 나이 표시(노인·어른·아이)는 넣지 않는다
 - 상단 검색은 `searchPatients`다. 300ms 디바운스 뒤 최대 10개를 보이고, 고르면 `onPickPatient`를 부른다
@@ -450,7 +450,7 @@ def test_tour_tie_prefers_unconfirmed_then_time(emr_paths):
 - [ ] **Step 1: 만든다**
 - [ ] **Step 2: 검사한다** — `make lint && npm --prefix frontend run build` → 성공
 - [ ] **Step 3: 실데이터로 확인한다**
-  - 데스크·예약·전자차트가 와이어프레임과 같은 칸으로 나온다
+  - 데스크·예약·전자차트가 위 칸으로 나온다
   - 히스토리 탭 7개와 옆 패널 탭 7개가 동작한다
   - 탭을 바꿀 때마다 이동 수가 1씩 오르고, 검색으로 환자를 바꾸면 0이 된다
   - 예약표 "전자차트 열기"로 오면 전자차트가 열린다
@@ -511,7 +511,7 @@ export function stepWhy(step, record: PatientRecord, found: boolean): string
 | UPRIGHT | 체어를 눕히지 말고 진료해야 합니다. |
 | 그 밖 | 진료 전에 미리 알아 두어야 하는 주의사항입니다. |
 
-카드(`explain-card.tsx`, 시안 "합친 안" 세 장)
+카드(`explain-card.tsx`)
 - 단계는 `"map" | "tour" | "done"`이고 `tour`면 지금 단계 번호를 갖는다
 - 제목: `{기준 환자} 님 진료 전에 알아야 할 것이 흩어진 곳`
 - map

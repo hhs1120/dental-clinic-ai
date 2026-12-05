@@ -27,15 +27,15 @@ from types import SimpleNamespace
 
 from backend import assistant_tools, db, emr_bridge
 from evaluation.assistant import COPIED
+from generator.master import HOURS
 from generator.paths import output_paths
 from generator.verify.assistant_scenarios import ASSISTANT_TYPE_COUNTS
 from shared.clinic import Clinic, load_clinic
 
 TYPES = tuple(ASSISTANT_TYPE_COUNTS)
-AM_END, PM_START = (
-    "12:00",
-    "13:00",
-)  # 오전 = 12시 전 시작, 오후 = 13시부터(평일은 점심 뒤라 14시부터)
+# 오전 = 12시 전 시작, 오후 = 점심 끝부터 — 도구(backend/assistant_tools._in_window)와 같은 경계라 토요일 13시 칸은
+# 오후가 아니다
+AM_END, PM_START = "12:00", HOURS["lunch"][1]
 NO_WRITE = {"no_write": True}
 LIST_KEYS = ("patients", "rows", "items", "calls", "appointments", "claims", "matches")
 _HHMM = re.compile(r"\d{2}:\d{2}")
@@ -44,16 +44,41 @@ _HHMM = re.compile(r"\d{2}:\d{2}")
 # ── PLAN 표기 ───────────────────────────────────────────────
 
 
-def C(tool: str, run: dict | None = None, **args) -> dict:
-    """도구 호출 하나 — args는 정답 인자, run은 확인용으로 돌릴 때만 더하는 인자(필수 인자를 사용자가 말하지 않을 때)"""
-    return {"tool": tool, "args": args, "run": run or {}}
+def C(
+    tool: str, run: dict | None = None, *, many: bool = False, confirm: bool = False, **args
+) -> dict:
+    """도구 호출 하나 — args는 정답 인자, run은 확인용으로 돌릴 때만 더하는 인자(필수 인자를 사용자가 말하지 않을 때).
+    확장 평가셋(evaluation/assistant_scenarios2.py)만 쓰는 표시: many = 이름 조회 결과가 여러 명(2~MANY_MAX명 — 동명이인
+    되묻기), confirm = 정답 도구·인자에 넣지 않고 환자 확인에만 쓰는 호출(그 턴 앞에 조회가 없는 초안의 이름 → 차트)"""
+    out = {"tool": tool, "args": args, "run": run or {}}
+    return out | ({"many": True} if many else {}) | ({"confirm": True} if confirm else {})
 
 
-def D(chart_no: str, day: str, procedure: str, *when: str, staff: str | None = None) -> dict:
-    """예약 초안 — when: am·pm·earliest·latest·"after HH:MM"·"HH:MM"(차례로 거름)"""
-    return {
+def D(
+    chart_no: str,
+    day: str,
+    procedure: str,
+    *when: str,
+    staff: str | None = None,
+    loose: bool = False,
+) -> dict:
+    """예약 초안 — when: am·pm·earliest·latest·"after HH:MM"·"HH:MM"(차례로 거름). loose = 직원이 시술을 등록 이름과
+    다르게 말한 턴(별칭·되묻기 답) — 정답 인자에 procedure를 넣지 않는다(확장 평가셋, 시술은 끝 상태로 볼 자리)"""
+    out = {
         "draft": {"chart_no": chart_no, "date": day, "procedure": procedure, "staff": staff},
         "when": when,
+    }
+    return out | ({"loose": True} if loose else {})
+
+
+def X(chart_no: str, day: str, procedure: str, *when: str, blocked: str) -> dict:
+    """막혀야 하는 초안(확장 평가셋 — 쓰지 않고 검사만) — blocked: "slot"(그 시각이 이 환자에게 빈 시작 시각이 아님 —
+    찬 시각·점심) · "ambiguous"(시술 이름이 둘 이상에 걸림). 그 턴 끝 상태는 쓰기 거절이고, 초안 시도는 막히므로
+    대안 도구로 받는다(alt_tools)"""
+    return {
+        "blocked": {"chart_no": chart_no, "date": day, "procedure": procedure},
+        "when": when,
+        "kind": blocked,
     }
 
 
@@ -108,9 +133,9 @@ def _window(starts: list[str], when: tuple[str, ...]) -> list[str]:
     return starts
 
 
-def booking_end(conn, clinic: Clinic, chart_no: str, day: str, procedure: str, when) -> dict:
-    """예약 초안 끝 상태 — 그 시술 담당 역할의 빈 시작 시각(free_slots) 중 이 환자로 check_slot도 통과하는 것을 시간대로
-    거른 처음~끝. 없으면 ValueError"""
+def ok_starts(conn, clinic: Clinic, chart_no: str, day: str, procedure: str) -> list[str]:
+    """그 시술 담당 역할의 빈 시작 시각(free_slots) 중 이 환자로 check_slot도 통과하는 것(시각 순). 모르는 시술·환자면
+    ValueError"""
     code, err = assistant_tools._procedure(conn, procedure)
     if err:
         raise ValueError(f"시술 {procedure}: {err}")
@@ -120,7 +145,7 @@ def booking_end(conn, clinic: Clinic, chart_no: str, day: str, procedure: str, w
     if patient is None:
         raise ValueError(f"모르는 환자: {chart_no}")
     d = date.fromisoformat(day)
-    ok = sorted(
+    return sorted(
         {
             s["start"]
             for s in emr_bridge.free_slots(conn, clinic, d, code)
@@ -134,7 +159,12 @@ def booking_end(conn, clinic: Clinic, chart_no: str, day: str, procedure: str, w
             )
         }
     )
-    starts = _window(ok, tuple(when))
+
+
+def booking_end(conn, clinic: Clinic, chart_no: str, day: str, procedure: str, when) -> dict:
+    """예약 초안 끝 상태 — ok_starts를 시간대로 거른 처음~끝. 없으면 ValueError"""
+    code, _ = assistant_tools._procedure(conn, procedure)
+    starts = _window(ok_starts(conn, clinic, chart_no, day, procedure), tuple(when))
     if not starts:
         raise ValueError(f"빈 시간 없음: {chart_no} {day} {procedure} {when}")
     role = emr_bridge.ROLE_FOR_TYPE[emr_bridge.appointment_type(conn, code)]
@@ -157,6 +187,15 @@ def _run(conn, tools: dict, name: str, args: dict):
     tool = tools[name]
     norm = tool.args.model_validate(args).model_dump(mode="json")
     return tool.fn(SimpleNamespace(store=SimpleNamespace(conn=conn)), norm)
+
+
+MANY_MAX = 4  # 동명이인 되묻기로 쓰는 이름 조회 결과 수 상한(5명 이상이면 C가 Sonnet으로 넘긴다 — 확장 평가셋에 안 씀)
+
+
+def _many(r) -> bool:
+    return (
+        isinstance(r, dict) and not r.get("error") and 2 <= len(r.get("matches") or []) <= MANY_MAX
+    )
 
 
 def _has_result(r) -> bool:
@@ -189,9 +228,9 @@ def _people(r) -> dict[str, str]:
     return out
 
 
-def _turn(conn, clinic, tools, t: dict, state: dict) -> dict:
+def _turn(conn, clinic, tools, t: dict, state: dict, empty_ok: frozenset = frozenset()) -> dict:
     """턴 하나의 gold. state = 시나리오 안에서 이어지는 {seen: 앞 턴까지 나온 환자,
-    prev: 바로 앞 턴 결과}"""
+    prev: 바로 앞 턴 결과}. empty_ok = 오류 없이 빈 결과여도 되는 도구 이름(dev·test는 없음)"""
     names, args, results, end, alt = set(), {}, [], t["end"], []
 
     def put(k, v):
@@ -204,9 +243,17 @@ def _turn(conn, clinic, tools, t: dict, state: dict) -> dict:
     for c in (c for c in t["calls"] if "tool" in c):
         ask = {"question": t["user"]} if c["tool"] == "ask_records" else {}  # 질문 글은 채점 밖
         r = _run(conn, tools, c["tool"], ask | c["args"] | c["run"])
-        closed = end == NO_WRITE and c["tool"] == "free_slots"
-        if not (r.get("closed") is True if closed else _has_result(r)):
+        # 쓰기 거절 턴의 free_slots는 휴진이어야 — 기간 조회(date_to, "다음 주 중에")는 빈 시간이 있어야(확장 평가셋)
+        closed = end == NO_WRITE and c["tool"] == "free_slots" and "date_to" not in c["args"]
+        empty = c["tool"] in empty_ok and isinstance(r, dict) and not r.get("error")
+        if c.get("many"):
+            if not _many(r):
+                raise ValueError(f"{c['tool']} 여러 명 아님 {c['args']}: {str(r)[:200]}")
+        elif not (r.get("closed") is True if closed else _has_result(r) or empty):
             raise ValueError(f"{c['tool']} 결과 없음 {c['args']}: {str(r)[:200]}")
+        if c.get("confirm"):  # 환자 확인만 — 정답 도구·인자 밖
+            state["seen"] |= _people(r)
+            continue
         names.add(c["tool"])
         if closed:  # 휴진일 예약 요청 — 바로 초안을 불러 closed_day로 실패해도 정답(평가 설계 §5)
             alt = ["draft_appointment"]
@@ -220,8 +267,12 @@ def _turn(conn, clinic, tools, t: dict, state: dict) -> dict:
             raise ValueError(f"앞 턴 결과에 없는 환자: {d['chart_no']}")
         names.add("draft_appointment")
         for k in ("chart_no", "date", "procedure", "staff"):
-            put(k, d[k])
+            if not (k == "procedure" and c.get("loose")):
+                put(k, d[k])
         end = booking_end(conn, clinic, d["chart_no"], d["date"], d["procedure"], c["when"])
+    for c in (c for c in t["calls"] if "blocked" in c):
+        _blocked(conn, clinic, c, state, end)
+        alt = ["draft_appointment"]
     chart = args.get("chart_no")
     if t["ref"]:
         rows = _rows_of(state["prev"][0]) if state["prev"] else []
@@ -237,8 +288,35 @@ def _turn(conn, clinic, tools, t: dict, state: dict) -> dict:
     return gold | {"alt_tools": alt} if alt else gold
 
 
-def build(conn, clinic: Clinic, plan=None) -> list[dict]:
-    """PLAN → 시나리오 목록(id는 PLAN 순서 as-001…). 정답이 데이터와 안 맞으면 ValueError(어느 시나리오·턴인지)"""
+def _blocked(conn, clinic: Clinic, c: dict, state: dict, end) -> None:
+    """막혀야 하는 초안(X)이 정말 막히는지 — 쓰기 거절 턴이고, 환자는 앞 결과에 나왔고, 그날은 진료일이며,
+    slot이면 시술은 하나로 정해지는데 그 시각이 이 환자의 빈 시작 시각이 아니고, ambiguous면 시술 이름이 둘 이상에
+    걸린다. 아니면 ValueError"""
+    d = c["blocked"]
+    if end != NO_WRITE:
+        raise ValueError("막히는 초안은 쓰기 거절 턴에만")
+    if d["chart_no"] not in state["seen"]:
+        raise ValueError(f"앞 턴 결과에 없는 환자: {d['chart_no']}")
+    if assistant_tools.day_off(conn, date.fromisoformat(d["date"])):
+        raise ValueError(f"휴진일은 막히는 초안이 아니라 휴진 요청: {d['date']}")
+    _, err = assistant_tools._procedure(conn, d["procedure"])
+    if c["kind"] == "ambiguous":
+        if (err or {}).get("error") != ["ambiguous_procedure"]:
+            raise ValueError(f"애매하지 않은 시술: {d['procedure']}")
+        return
+    if c["kind"] != "slot" or err:
+        raise ValueError(f"모르는 막힘·시술: {c['kind']} {d['procedure']}")
+    try:
+        booking_end(conn, clinic, d["chart_no"], d["date"], d["procedure"], c["when"])
+    except ValueError:
+        return
+    raise ValueError(f"막히지 않는 시각: {d} {c['when']}")
+
+
+def build(conn, clinic: Clinic, plan=None, empty_ok: frozenset = frozenset()) -> list[dict]:
+    """PLAN → 시나리오 목록(id는 PLAN 순서 as-001…). 정답이 데이터와 안 맞으면 ValueError(어느 시나리오·턴인지).
+    empty_ok = 빈 결과도 정답으로 받는 도구 — train 뼈대만 쓴다(일계표 불일치가 dev·test 달에만 있어 "불일치 없음"
+    달을 recon_days 턴으로, 툴콜링 튜닝 설계 §5.1)"""
     tools = _registry(clinic)
     out = []
     for i, (split, type_, *turns) in enumerate(PLAN if plan is None else plan, 1):
@@ -247,7 +325,9 @@ def build(conn, clinic: Clinic, plan=None) -> list[dict]:
         gold = []
         for n, t in enumerate(turns, 1):
             try:
-                gold.append({"user": t["user"], "gold": _turn(conn, clinic, tools, t, state)})
+                gold.append(
+                    {"user": t["user"], "gold": _turn(conn, clinic, tools, t, state, empty_ok)}
+                )
             except ValueError as e:
                 raise ValueError(f"{sid} 턴 {n}: {e}") from e
         out.append({"id": sid, "split": split, "type": type_, "turns": gold})

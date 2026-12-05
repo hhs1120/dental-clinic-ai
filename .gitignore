@@ -39,3 +39,13 @@ frontend/next-env.d.ts
 # Qwen 파인튜닝 — 학습 데이터(재생성 가능)·어댑터(가중치). 기본 모델은 HF 캐시(저장소 밖)
 evaluation/finetune/qwen/data/
 evaluation/finetune/qwen/adapters/
+# 툴콜링 튜닝 — train 뼈대·학습 예(재생성 가능)
+evaluation/finetune/tools/data/
+# 툴콜링 학습 모델 — Colab 합친 모델을 MLX로 바꾼 것(convert.py, 가중치)
+evaluation/finetune/tools/models/
+# 툴콜링 말투 LLM 작업 — 작업·결과·호출 기록은 일회용, 캐시(llm/cache.jsonl)는 커밋
+evaluation/finetune/tools/llm/jobs/
+evaluation/finetune/tools/llm/results/
+evaluation/finetune/tools/llm/calls.jsonl
+# 툴콜링 도구 단계 채점 — 게이트웨이 호출 기록은 일회용, 결과(out/stage_<label>.jsonl)는 커밋
+evaluation/finetune/tools/out/stage_llm.jsonl

@@ -78,7 +78,7 @@
 - 해당하는 것이 없는 줄은 숨긴다. 네 줄이 다 없으면 카드를 숨긴다
 - 상수(`BUSY_TOP`·`BIG_CATEGORIES`·`BIG_MAX`·`CARE_MAX`·`NIGHT_HOURS`)는 `backend/briefing.py`에 이름으로
 - 표시: 코드가 계산한 것이라 `AI` 배지를 달지 않는다(기능 정의 §4 "표시 세 종류")
-- 화면: 오늘 화면 요약 카드 아래 한 칸, 왼쪽 머리말·오른쪽 내용 2열(와이어프레임 `index-v2.html` 브리핑 카드 자리, 브레인스토밍 시안 `briefing-v2`). 부품은 `components/ui`, 색은 토큰만
+- 화면: 오늘 화면 요약 카드 아래 한 칸, 왼쪽 머리말·오른쪽 내용 2열. 부품은 `components/ui`, 색은 토큰만
 
 ## 5. 문서 반영
 

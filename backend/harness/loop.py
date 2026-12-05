@@ -230,11 +230,13 @@ class Runner:
             pending = list(r.tool_calls)
 
     def _ended(self, step: dict) -> str | None:
-        """끝내는 도구가 정상 실행된 단계면 종료 사유"""
+        """끝내는 도구가 정상 실행된 단계거나, 정상 실행 결과가 끝낼 결과(ends_on)면 종료 사유"""
         tool = self.registry.tools.get(step["tool"]) if step["kind"] == "tool" else None
-        if tool is None or tool.ends_run is None or step["is_error"]:
+        if tool is None or step["is_error"]:
             return None
-        return tool.ends_run(step["args"])
+        if tool.ends_on and (reason := tool.ends_on(step["result"])):
+            return reason
+        return tool.ends_run(step["args"]) if tool.ends_run else None
 
     def _finish(self, run_id, status, result=None, reason=None) -> Outcome:
         with self.store.conn:

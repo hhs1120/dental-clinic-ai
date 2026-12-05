@@ -4,20 +4,23 @@ PreToolUse
 - Bash 막기: `git add`는 파일 이름으로만(-A·--all·-u·`.`·폴더·글롭 금지 — 글롭 문자가 든 실제 파일 이름은 허용), `git commit -a` 금지 — CLAUDE.md '깃'.
   `git commit` 전에 `make lint`가 통과해야 한다 — CLAUDE.md '코드 컨벤션'. lint는 명령이 도는 저장소(worktree면 그 worktree)에서
 - Bash 막기(지우기): 보호 경로(data/·ground_truth/·.env·.git·.claude)·저장소 통째·저장소 밖(임시 폴더 안 제외 — 임시 루트
-  자체도 막음)을 지우는 rm·rmdir·unlink·shred·truncate·find -delete, 옮겨 없애는 mv 원본(-t·--target-directory 포함).
+  자체도 막음)을 지우는 rm·rmdir·unlink·shred·truncate·find -delete·find -exec(-execdir·-ok — rm 같은 지우기·셸을 부를 때만),
+  옮겨 없애는 mv 원본(-t·--target-directory 포함). 리디렉션(2>/dev/null)은 지울 대상이 아니다.
   글롭은 펼쳐서(*·./*는 숨김까지), $(…)·백틱은 무엇을 지울지 몰라 막는다. 같은 명령 안의 cd·git -C를 따라간다.
   .claude/worktrees/<이름>/ 안은 그 worktree를 저장소처럼 본다
 - Bash 막기(되돌리기): git clean(-n 제외), git reset --hard, checkout·switch 강제(-f·--discard-changes), 폴더·`.`·:/·글롭을
   되돌리는 checkout·restore(--staged만은 통과)
-- Bash 막기(비밀): .env를 읽는 명령(글롭·`<` 입력 포함, --env-file은 통과)·.env에 쓰는 cp·mv, 저장소 루트를 뒤지는 grep -r
-  (--exclude가 .env·.env.local을 다 빼면 통과)·rg -uu/--hidden --no-ignore, env·printenv·export·set·declare 전체 출력,
+- Bash 막기(비밀): .env를 읽는 명령(`<` 입력 포함, 글롭은 펼친 결과에 .env*가 있거나 .env*·.e*처럼 노릴 때, --env-file은 통과)·.env에 쓰는 cp·mv, 저장소 루트를 뒤지는 grep -r
+  (--exclude가 .env·.env.local을 다 빼거나 --include가 둘 다에 안 맞으면 통과)·rg -uu/--hidden --no-ignore,
+  env(-u·-i 등 옵션 뒤 실행할 명령이 없을 때)·printenv·export·set·declare 전체 출력,
   키 변수(이름에 KEY·TOKEN·SECRET·PASSWORD 단어) echo
 - Bash 막기(정답·DB 쓰기): ground_truth/·data/*.sqlite로 리디렉션·sed -i·cp·mv·install·ln 대상(폴더 대상이면 그 안 이름)·
   tee·dd of=, sqlite3 쓰기 SQL(인자·-cmd·히어독·echo 파이프 — 문장 시작의 쓰기 키워드·점 명령·pragma 대입)과 파일·다른
   명령 출력으로 먹이는 SQL. -readonly·mode=ro는 통과. make data 같은 정식 명령은 통과
 - Bash 확인 창: 과금·되돌리기 어려운 명령은 사용자 승인 — main으로(HEAD·@는 현재 브랜치)·강제·--mirror·--all push
   (feat 브랜치 push와 PR 만들기는 그냥), PR 머지, CLAUDE.md "(과금)" 명령(make 대상·backend·evaluation 일괄 모듈과 그
-  스크립트 경로, 무료 모드 PLAN=·--plan·--stats·--help·-h는 제외 — 모듈 인자에서만), 모든 --split test 평가, 저장소 안 지우기(보호 경로 밖·worktree
+  스크립트 경로, 무료 모드 PLAN=·--plan·--stats·--help·-h는 제외 — 모듈 인자에서만. 기본이 무료인 stage_eval은
+  --yes-paid가 있을 때만), 모든 --split test·test2 평가, 저장소 안 지우기(보호 경로 밖·worktree
   폴더 자체·필터로 거르는 find), xargs rm, git branch -D·stash drop·clear. 명령을 해석하지 못했는데 위험 단어가 있거나,
   검사 중 예외가 나거나, 훅 입력을 읽지 못하면 확인 창(Bash가 조용히 통과하지 않게)
 - Read·Grep 막기: .env(비밀) — Grep은 glob 인자도 본다. 값이 대화에 남지 않게
@@ -27,7 +30,8 @@ PreToolUse
   — CLAUDE.md 절대 규칙. 편집 내용만 보는 얕은 검사이고 backend 쪽 근거는 tests/test_no_ground_truth_import.py가 지킨다
 - --readonly(리뷰·문서 점검 에이전트): 저장소를 바꾸는 Bash(쓰는 git·make·rm·저장소 안 리디렉션 등)를 막는다.
   명령 문자열만 보므로 프로그램이 속에서 쓰는 것까지는 못 막는다 — 부르는 쪽이 git status 전후를 비교한다
-- Bash 공통: bash·sh·zsh -c '…'와 eval은 안쪽 명령을 같은 규칙으로 본다(스크립트 파일·python -c 속은 못 본다)
+- Bash 공통: bash·sh·zsh -c '…'와 eval은 안쪽 명령을 같은 규칙으로 본다(스크립트 파일·python -c 속은 못 본다).
+  명령 맨 앞에서 S=/절대/경로(export 포함)로 정한 변수는 풀어서 본다 — 다시 묶이거나 풀 수 없는 변수는 저장소 안으로 본다
 PostToolUse
 - 정형 생성 단계·생성 프롬프트를 고치면 캐시 미스 확인을 알린다 — CLAUDE.md 절대 규칙
 
@@ -94,12 +98,15 @@ ROOT = Path(__file__).resolve().parents[2]
 _HEREDOC = re.compile(r"(<<-?\s*['\"]?(\w+)['\"]?[^\n]*)\n.*?\n\2[ \t]*(?=\n|$)", re.S)
 _SEPARATORS = {"&&", "||", ";", "|", "&", "\n", "(", ")"}
 _BACKEND_IMPORT = re.compile(r"^\s*(?:from|import)\s+(?:ground_truth|generator)\b", re.M)
-_TEST_SPLIT = re.compile(r"split\s*={1,2}\s*['\"]test['\"]")
+_TEST_SPLIT = re.compile(r"split\s*={1,2}\s*['\"]test2?['\"]")
 
 
 def _segments(command: str) -> list[list[str]]:
-    """명령 문자열 → 단순 명령들(토큰 목록). 히어독 본문은 지운다(커밋 메시지의 따옴표가 파싱을 깨지 않게)"""
-    lexer = shlex.shlex(_HEREDOC.sub(r"\1", command), posix=True, punctuation_chars=";&|()<>\n")
+    """명령 문자열 → 단순 명령들(토큰 목록). 히어독 본문은 지운다(커밋 메시지의 따옴표가 파싱을 깨지 않게).
+    맨 앞에서 정한 경로 변수(_leading_vars)는 풀어 둔다"""
+    text = _HEREDOC.sub(r"\1", command)
+    known = _leading_vars(text)
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     segments, current = [], []
@@ -111,6 +118,7 @@ def _segments(command: str) -> list[list[str]]:
             current.append(token)
     out = []
     for seg in segments + [current]:
+        seg = [_subst_vars(t, known) for t in seg]
         tokens = _unprefix(seg)
         if seg and Path(seg[0]).name == "env" and (not tokens or tokens[0].startswith("-")):
             # 'env'·'env -0' — 뒤에 실행할 명령 없이 변수 전부 출력
@@ -120,6 +128,33 @@ def _segments(command: str) -> list[list[str]]:
         elif tokens:
             out.append(tokens)
     return out
+
+
+# 명령 맨 앞의 'S=/절대/경로;'·'export S=/절대/경로 &&' — 서브셸·파이프 안이 아니라 뒤 명령에 그대로 남는 대입
+_LEADING_ASSIGN = re.compile(
+    r"\s*(?:export[ \t]+)?([A-Za-z_]\w*)=(/[\w./@%+,:-]*)[ \t]*(?:;|&&|\n)"
+)
+
+
+def _leading_vars(command: str) -> dict[str, str]:
+    """맨 앞에서 절대 경로로 정한 변수 → 값. 그 이름이 명령 안 다른 곳에 또 나오면(다시 묶기·read·for 등) 풀지 않는다"""
+    found, pos = {}, 0
+    while m := _LEADING_ASSIGN.match(command, pos):
+        found[m.group(1)] = m.group(2)
+        pos = m.end()
+    return {
+        k: v
+        for k, v in found.items()
+        if len(re.findall(rf"(?<![\w$])(?<!\$\{{){k}\b", command))
+        == 1  # 쓰임($S·${S}) 말고는 대입 하나
+    }
+
+
+def _subst_vars(token: str, known: dict[str, str]) -> str:
+    """$S·${S}를 _leading_vars 값으로 — 모르는 변수는 그대로 둔다(경로 판정이 저장소 안으로 본다)"""
+    for k, v in known.items():
+        token = re.sub(rf"\$(?:\{{{k}\}}|{k}(?!\w))", lambda _m, v=v: v, token)
+    return token
 
 
 def _shell_inner(tokens: list[str]) -> str | None:
@@ -140,13 +175,45 @@ def _shell_inner(tokens: list[str]) -> str | None:
 
 
 def _unprefix(tokens: list[str]) -> list[str]:
-    """'env A=1 sudo git add .' → ['git', 'add', '.'] — 앞붙임과 변수 대입을 뗀다"""
+    """'env A=1 sudo git add .' → ['git', 'add', '.'] — 앞붙임과 변수 대입을 뗀다(env는 옵션까지)"""
     i = 0
     while i < len(tokens) and (
         Path(tokens[i]).name in _PREFIX or re.fullmatch(r"\w+=.*", tokens[i])
     ):
+        if Path(tokens[i]).name == "env":
+            return _unprefix(_env_rest(tokens[i + 1 :]))
         i += 1
     return tokens[i:]
+
+
+def _env_rest(args: list[str]) -> list[str]:
+    """env 옵션(-i·-0·-u X·-C X·--unset=X 등) 뒤 — 실행할 명령과 인자, -S 문자열은 쪼갠다. 명령이 없으면 []"""
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        a = args[i]
+        if a == "--":
+            return args[i + 1 :]
+        if a.startswith("--"):
+            name, eq, val = a.partition("=")
+            if name == "--split-string":
+                inline = bool(eq)
+                return (
+                    shlex.split(val if inline else "".join(args[i + 1 : i + 2]))
+                    + args[i + (1 if inline else 2) :]
+                )
+            i += 2 if not eq and name in ("--unset", "--chdir") else 1
+            continue
+        for j, c in enumerate(a[1:], 1):  # 묶인 짧은 옵션 -iu X·-uX·-iS '…'
+            if c in "uCS":
+                inline = a[j + 1 :]
+                if c == "S":
+                    s = inline or "".join(args[i + 1 : i + 2])
+                    return shlex.split(s) + args[i + (1 if inline else 2) :]
+                i += 1 if inline else 2
+                break
+        else:
+            i += 1
+    return args[i:]
 
 
 def _git_subcommand(tokens: list[str]) -> tuple[str, list[str]] | None:
@@ -279,10 +346,10 @@ def _ask_why(tokens: list[str], sub, here: Path, text: str) -> tuple[str, str, s
             "LLM API 채우기(배치)",
             "하루 상한 밖으로 비용이 나간다 — 건수는 make data가 알려 준다(기능 정의 §7)",
         )
-    if "evaluation" in text and re.search(r"--split[ =]test\b", text):
+    if "evaluation" in text and re.search(r"--split[ =]test2?\b", text):
         return (
             "test 평가",
-            "--split test 평가",
+            "--split test·test2 평가",
             "묶음마다 한 번뿐인 test를 쓴다(평가 설계 §1 원칙 2)",
         )
     return None
@@ -461,6 +528,19 @@ _FIND_FILTERS = {
     "-newer",
     "-mtime",
 }
+# find -exec가 부르면 지우기로 보는 명령 — 감싼 셸·xargs·eval은 무엇을 할지 몰라 넣는다
+_FIND_DELETERS = {
+    "rm",
+    "rmdir",
+    "unlink",
+    "shred",
+    "truncate",
+    "mv",
+    "xargs",
+    "eval",
+    "find",
+    *_SHELLS,
+}
 _RISKY_WORDS = re.compile(
     r"\brm\b|\.env|ground_truth|data/|sqlite3|reset|clean|push|truncate|unlink"
 )
@@ -486,7 +566,10 @@ PAID_MODULES = {
     "evaluation.claim_check": {"sample", "run"}, "evaluation.claim_appeal": {"run"},
     "evaluation.input_trust": {"run"}, "evaluation.langgraph_recon": {"run"},
     "evaluation.improve": {"run", "hard-check"}, "evaluation.assistant": {"run"},
+    "evaluation.finetune.tools.phrasing": {"fill-api"},
 }  # fmt: skip
+# 기본은 무료(로컬)이고 플래그가 있을 때만 과금하는 모듈 — 모듈 → 과금 플래그
+PAID_FLAG_MODULES = {"evaluation.finetune.tools.stage_eval": "--yes-paid"}
 FREE_FLAGS = {"--plan", "--stats", "--help", "-h"}
 # 확인 창에 모듈 이름 대신 보일 말
 MODULE_LABELS = {
@@ -502,11 +585,13 @@ MODULE_LABELS = {
     "evaluation.claim_check": "청구 점검 평가", "evaluation.claim_appeal": "재심 사유서 초안 평가",
     "evaluation.input_trust": "입력 신뢰 경계 평가", "evaluation.langgraph_recon": "랭그래프 비교 실행",
     "evaluation.improve": "자동 개선(개선 에이전트·관문)", "evaluation.assistant": "AI 비서 시나리오 평가",
+    "evaluation.finetune.tools.phrasing": "툴콜링 학습 말투 생성",
+    "evaluation.finetune.tools.stage_eval": "툴콜링 도구 단계 채점(과금 별칭)",
 }  # fmt: skip
 PROMPT_PART_MAX = 80  # 확인 창의 "걸린 부분" 글자 수
 PAID_THEN = "LLM 호출 비용이 나간다"
 _PYTHON = re.compile(r"python[\d.]*")
-_SCRIPT = re.compile(r"(?:\./)?(backend|evaluation)/(\w+)\.py")
+_SCRIPT = re.compile(r"(?:\./)?((?:backend|evaluation)(?:/\w+)*)/(\w+)\.py")  # 깊은 경로도
 _UV_VALUE_OPTS = {
     "--env-file", "--group", "--only-group", "--no-group", "--extra", "--with",
     "--with-requirements", "--python", "-p", "--package", "--directory", "--project", "--index",
@@ -579,10 +664,7 @@ def _rm_risk(target: str, cwd: Path) -> str | None:
     if target == "$" or "$(" in target or "`" in target:  # 명령 치환 — 무엇을 지울지 모른다
         return "block"
     if any(c in target for c in "*?["):
-        pattern = str(_expand(os.path.dirname(target) or ".", cwd) / os.path.basename(target))
-        hits = glob.glob(pattern)
-        if Path(target).name.startswith("*"):  # '*'·'./*'는 숨김 파일(.env·.git)까지 지운다고 본다
-            hits += glob.glob(str(Path(pattern).parent / ("." + Path(target).name)))
+        hits = _glob_hits(target, cwd)
         risks = [_risk_of(Path(h).resolve()) for h in hits if not _is_temp(h, cwd)]
         return (
             "block" if "block" in risks else "ask" if risks or not _is_temp(target, cwd) else None
@@ -590,6 +672,26 @@ def _rm_risk(target: str, cwd: Path) -> str | None:
     if _is_temp(target, cwd):
         return None
     return _risk_of(_expand(target, cwd))
+
+
+def _glob_hits(target: str, cwd: Path) -> list[str]:
+    """글롭을 펼친 경로들 — '*'·'./*'는 숨김 파일(.env·.git)까지 든다고 본다"""
+    pattern = str(_expand(os.path.dirname(target) or ".", cwd) / os.path.basename(target))
+    hits = glob.glob(pattern)
+    if Path(target).name.startswith("*"):
+        hits += glob.glob(str(Path(pattern).parent / ("." + Path(target).name)))
+    return hits
+
+
+def _reads_env(path: str, cwd: Path) -> bool:
+    """읽을 경로가 비밀 파일인지 — 글롭은 펼친 결과에 .env*가 있거나 '.'로 시작해 .env를 노릴 때(.env*·.e*).
+    펼칠 수 없는 변수·명령 치환이 든 글롭은 이름으로 판단한다(env_like)"""
+    if not any(c in path for c in "*?["):
+        return is_env_file(path)
+    name = Path(path).name
+    if "$" in path or "`" in path or name.startswith(".") and env_like(name):
+        return env_like(path)
+    return any(is_env_file(h) for h in _glob_hits(path, cwd))
 
 
 def _positional(args: list[str], with_value: tuple[str, ...] = ()) -> list[str]:
@@ -619,6 +721,7 @@ def _target_dir(tokens: list[str]) -> str | None:
 
 def _moved(tokens: list[str]) -> tuple[str, list[str]]:
     """(대상, 원본들) — 대상 폴더 옵션이 있으면 위치 인자가 모두 원본"""
+    tokens = _no_redirects(tokens)
     args = _positional(tokens[1:], ("-t", "--target-directory", "-m", "-o", "-g", "-S"))
     target = _target_dir(tokens)
     if target is not None:
@@ -639,13 +742,41 @@ def _delete_risk(tokens: list[str], target: str, cwd: Path) -> str | None:
     return risk
 
 
+def _no_redirects(tokens: list[str]) -> list[str]:
+    """리디렉션(연산자·대상·'2>'의 fd 숫자)을 뗀 토큰 — '2>/dev/null'을 지울 대상·인자로 보지 않게"""
+    out, i = [], 0
+    while i < len(tokens):
+        t = tokens[i]
+        if set(t) & set("<>") and set(t) <= set("<>&|-"):
+            if out and out[-1].isdigit():
+                out.pop()
+            i += 2
+            continue
+        out.append(t)
+        i += 1
+    return out
+
+
+def _find_deletes(tokens: list[str]) -> bool:
+    """find가 지우는지 — -delete, 또는 -exec·-execdir·-ok·-okdir로 지우는 명령(셸·xargs처럼 무엇을 할지 모르는 것 포함)"""
+    if "-delete" in tokens:
+        return True
+    for i, t in enumerate(tokens):
+        if t in ("-exec", "-execdir", "-ok", "-okdir"):
+            run = _unprefix(tokens[i + 1 :])
+            if not run or Path(run[0]).name in _FIND_DELETERS:
+                return True
+    return False
+
+
 def _rm_targets(tokens: list[str]) -> list[str]:
+    tokens = _no_redirects(tokens)
     prog = Path(tokens[0]).name
     if prog in ("rm", "rmdir", "unlink", "shred"):
         return _positional(tokens[1:])
     if prog == "truncate":
         return _positional(tokens[1:], ("-s", "--size", "-r", "--reference"))
-    if prog == "find" and any(t in ("-delete", "-exec", "-execdir") for t in tokens):
+    if prog == "find" and _find_deletes(tokens):
         return [t for t in tokens[1:] if not t.startswith(("-", "(", "!"))][:1] or ["."]
     return []
 
@@ -725,7 +856,7 @@ def _secret_danger(tokens: list[str], prog: str, cwd: Path) -> str | None:
     ):
         return "키 변수를 출력하지 않는다(값이 대화에 남는다)"
     for i, t in enumerate(tokens):
-        if t == "<" and i + 1 < len(tokens) and env_like(tokens[i + 1]):
+        if t == "<" and i + 1 < len(tokens) and _reads_env(tokens[i + 1], cwd):
             return ".env(API 키)를 읽지 않는다"
     if prog in ("cp", "mv", "install") and env_like(_moved(tokens)[0]):
         return ".env(API 키 파일)에 쓰지 않는다 — 키 설정은 사용자에게 맡겨라"
@@ -733,12 +864,16 @@ def _secret_danger(tokens: list[str], prog: str, cwd: Path) -> str | None:
         for i, t in enumerate(tokens[1:], 1):
             if tokens[i - 1] == "--env-file" or t.startswith("--exclude"):
                 continue
-            value = (
-                t.split("=", 1)[1] if t.startswith(("--include=", "--glob=", "--iglob=")) else t
-            )
+            pattern = t.startswith(("--include=", "--glob=", "--iglob=")) or tokens[i - 1] in (
+                "-g",
+                "--glob",
+                "--iglob",
+                "--include",
+            )  # 경로가 아니라 이름 글롭 — 이름으로 판단
+            value = t.split("=", 1)[1] if t.startswith("--") and "=" in t else t
             if value.startswith("!"):  # rg -g '!…'는 빼고 찾기 — .env를 읽지 않는다
                 continue
-            if env_like(value):
+            if env_like(value) if pattern else _reads_env(value, cwd):
                 return ".env(API 키)를 읽지 않는다 — 키가 필요하면 uv run --env-file .env로 실행만 한다"
     if prog in ("grep", "egrep", "fgrep"):
         recursive = any(a in ("--recursive", "--dereference-recursive") for a in tokens) or any(
@@ -748,6 +883,13 @@ def _secret_danger(tokens: list[str], prog: str, cwd: Path) -> str | None:
         excluded = all(  # .env와 .env.local을 모두 빼야 뺀 것
             any(fnmatch.fnmatch(e, v) for v in patterns) for e in (".env", ".env.local")
         )
+        includes = [a.split("=", 1)[1] for a in tokens[1:] if a.startswith("--include=")] + [
+            tokens[i + 1] for i, a in enumerate(tokens[:-1]) if a == "--include"
+        ]
+        if includes and not any(  # --include가 .env·.env.local에 안 맞으면 그 파일은 읽지 않는다
+            fnmatch.fnmatch(e, v) for v in includes for e in (".env", ".env.local")
+        ):
+            excluded = True
         if recursive and not excluded:
             pattern_given = any(a in ("-e", "-f") or a.startswith(("-e", "-f")) for a in tokens)
             paths = _positional(tokens[1:], ("-e", "-f", "-m", "-A", "-B", "-C"))
@@ -871,8 +1013,13 @@ def _push_risk(args: list[str], cwd: Path) -> tuple[str, str, str] | None:
     return None
 
 
+def _script_module(m: re.Match) -> str:
+    """backend/x.py·evaluation/finetune/tools/x.py → 점으로 이은 모듈 이름"""
+    return f"{m.group(1).replace('/', '.')}.{m.group(2)}"
+
+
 def _module(tokens: list[str]) -> tuple[str, list[str]]:
-    """python이 실행하는 -m 모듈 또는 backend/x.py·evaluation/x.py 스크립트 → (모듈 이름, 그 뒤 인자).
+    """python이 실행하는 -m 모듈 또는 backend/…/x.py·evaluation/…/x.py 스크립트 → (모듈 이름, 그 뒤 인자).
     경로를 읽기만 하는 명령(grep·sed·cat·git diff·ruff·pytest)은 실행이 아니라 ("", [])"""
     if tokens[:2] == ["uv", "run"]:  # uv run 옵션(--env-file .env 등)을 건너뛴 첫 프로그램
         i = 2
@@ -880,7 +1027,7 @@ def _module(tokens: list[str]) -> tuple[str, list[str]]:
             i += 2 if tokens[i] in _UV_VALUE_OPTS else 1
         tokens = tokens[i:]
     if tokens and (m := _SCRIPT.fullmatch(tokens[0])):
-        return f"{m.group(1)}.{m.group(2)}", tokens[1:]
+        return _script_module(m), tokens[1:]
     if not tokens or not _PYTHON.fullmatch(Path(tokens[0]).name):
         return "", []
     for i, t in enumerate(tokens[1:], 1):
@@ -888,8 +1035,12 @@ def _module(tokens: list[str]) -> tuple[str, list[str]]:
             return (tokens[i + 1], tokens[i + 2 :]) if i + 1 < len(tokens) else ("", [])
         if not t.startswith("-"):  # 첫 위치 인자가 스크립트(-c 코드는 경로가 아니다)
             m = _SCRIPT.fullmatch(t)
-            return (f"{m.group(1)}.{m.group(2)}", tokens[i + 1 :]) if m else ("", [])
+            return (_script_module(m), tokens[i + 1 :]) if m else ("", [])
     return "", []
+
+
+# PLAN=1이면 LLM 없이 건수만 세는 과금 make 목표(무료)
+PLAN_FREE_MAKE = {"nightly", "assistant-eval"}
 
 
 def _module_args(args: list[str]) -> list[str]:
@@ -902,13 +1053,21 @@ def _ask_more(tokens: list[str], sub, cwd: Path) -> tuple[str, str, str] | None:
     prog = Path(tokens[0]).name
     if prog == "make":
         paid = [t for t in _make_targets(tokens[1:]) if t in PAID_MAKE]
-        if paid and not (paid == ["nightly"] and any(t.startswith("PLAN=") for t in tokens)):
-            free = " — 건수만 보려면 PLAN=1" if paid[0] == "nightly" else ""
+        if paid and not (
+            set(paid) <= PLAN_FREE_MAKE
+            and any(t.startswith("PLAN=") and t != "PLAN=" for t in tokens)
+        ):
+            free = " — 건수만 보려면 PLAN=1" if paid[0] in PLAN_FREE_MAKE else ""
             return ("과금", f"make {paid[0]}", PAID_THEN + free)
     module, args = _module(tokens)
-    if module in PAID_MODULES and not FREE_FLAGS & set(_module_args(args)):
-        subs = PAID_MODULES[module]
-        if subs is None or subs & set(args):
+    margs = _module_args(args)
+    if not FREE_FLAGS & set(margs):
+        subs = PAID_MODULES.get(module, set())
+        if (
+            subs is None
+            or subs & set(args)
+            or (module in PAID_FLAG_MODULES and PAID_FLAG_MODULES[module] in margs)
+        ):
             return (
                 "과금",
                 f"{MODULE_LABELS[module]}({module})",

@@ -321,7 +321,7 @@ def test_test_split_hides_rows(...): ...  # split test면 pair_rows·steps_hist 
 **Files:**
 - Modify: `frontend/lib/finance-api.ts`(타입·`investigate(key, onLine)` — `frontend/lib/chat-api.ts`의 SSE 읽기 꼴, `TOOL_LABEL`), `frontend/components/finance/recon-item.tsx`, `frontend/lib/today-api.ts`, `frontend/components/today/today-view.tsx`, `frontend/e2e/finance.spec.ts`
 
-정한 것(와이어프레임 `index-v2.html` `AUTO_ACTIONS` "일계표 불일치 자동 마감" 문구):
+정한 것("일계표 불일치 자동 마감" 문구):
 - 건 펼침에 "조사 과정" 칸: 실행이 없으면 `조사 시작` 버튼, 누르면 줄이 하나씩. 줄 = 종류 배지(가설·조회 n·비교·결론·막힘 — 생각은 배지 없이 흐린 글) + 글. 조회 줄은 `TOOL_LABEL[tool]` + 요약. `다시 조사` 버튼 없음
 - 결과 줄: `에이전트: <원인>`(2순위 흐리게, 근거 "조회 2·4") 옆에 기존 `규칙 추정`
 - `맞음`은 에이전트 결과가 있으면 에이전트 1순위를, 없으면 규칙을 확정. 에이전트가 `unknown`이면 `맞음`을 끄고 원인 고르기만

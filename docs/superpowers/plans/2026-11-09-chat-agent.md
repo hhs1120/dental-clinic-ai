@@ -270,7 +270,7 @@ def test_chat_without_index_is_503(client):
 **Interfaces:**
 - Consumes: Task 6 SSE 형식
 - Produces: `streamChat(question: string, onEvent: (e: ChatEvent) => void, signal: AbortSignal): Promise<void>` — `fetch` POST 후 `ReadableStream`을 `event:`/`data:` 줄로 나눠 넘긴다. `ChatEvent = {type: "step"; tool: string} | {type: "answer"; status: string; text: string; sources: SearchCard[]} | {type: "error"; message: string}`
-- 화면(와이어프레임 `docs/wireframe/index-v2.html` `askChat`): 질문 입력(탭을 바꿔도 유지 — `AskView` 상태에 둔다) → 질문 말풍선 + 진행 단계 줄(도구 이름을 한국어로: `search_docs` "문서·기록 찾는 중", `query_patient` "환자 조회 중", `query_schedule` "예약 조회 중", `query_claims` "청구 조회 중", `query_charts` "차트 조회 중") → 답변 카드(답 + 출처 카드, 차트는 차트 번호). `refused`·실패 상태는 서버가 준 고정 문구를 그대로. 이 세션의 질문들은 위에서 아래로 쌓인다(멀티턴 아님 — 각 질문은 독립)
+- 화면: 질문 입력(탭을 바꿔도 유지 — `AskView` 상태에 둔다) → 질문 말풍선 + 진행 단계 줄(도구 이름을 한국어로: `search_docs` "문서·기록 찾는 중", `query_patient` "환자 조회 중", `query_schedule` "예약 조회 중", `query_claims` "청구 조회 중", `query_charts` "차트 조회 중") → 답변 카드(답 + 출처 카드, 차트는 차트 번호). `refused`·실패 상태는 서버가 준 고정 문구를 그대로. 이 세션의 질문들은 위에서 아래로 쌓인다(멀티턴 아님 — 각 질문은 독립)
 
 - [ ] **Step 1: 구현** — 위대로, 부품은 `components/ui`만
 - [ ] **Step 2: 검사** — `make lint` PASS, `npm --prefix frontend run build` PASS

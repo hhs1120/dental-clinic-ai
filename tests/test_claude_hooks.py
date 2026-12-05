@@ -366,6 +366,7 @@ def test_main_readonly_flag():
         ("backend/x.py", "from generator import master"),
         ("evaluation/improve.py", "rows = q(\"WHERE split = 'test'\")"),
         ("evaluation/improve_gate.py", 'load(split="test")'),
+        ("evaluation/improve_gate.py", 'load(split="test2")'),
     ],
 )
 def test_content_check_blocks(path, text):
@@ -547,6 +548,8 @@ def test_main_blocks_read_of_env():
         "uv run python -m evaluation.input_trust run --split test",
         "uv run python -m evaluation.recon score --split test",
         "uv run python -m evaluation.expense score --split test",
+        "uv run python -m evaluation.assistant run --split test2",
+        "uv run python -m evaluation.assistant score --split=test2",
         "make classify V=v3",
         "make prep",
         "make claim-check SCOPE=all",
@@ -580,6 +583,8 @@ def test_more_commands_ask(command):
     "command",
     [
         "make nightly PLAN=1",
+        "make assistant-eval PLAN=1",
+        "make assistant-eval TOOL_ALIAS=tools_qwen_sft4_2b PLAN=1",
         "uv run python -m backend.nightly run --plan",
         "uv run --group finetune python -m evaluation.input_trust run --split dev --plan",
         "uv run --group finetune python -m evaluation.input_trust check-judge --split dev",
@@ -814,10 +819,15 @@ def test_review_lookalikes_pass(command, monkeypatch):
         "uv run --group langgraph python -m evaluation.langgraph_recon run",
         "make trust-eval",
         "make assistant-eval",
+        "make assistant-eval PLAN=",  # 빈 값이면 Makefile이 --plan을 붙이지 않는다
         "uv run python -m evaluation.assistant run --split dev",
         "make improve TASK=classify ITEM=has_todo",
         "uv run python -m evaluation.improve run --task classify --item has_todo",
         "uv run python -m evaluation.improve hard-check --a v2 --b v2-imp1",
+        "uv run --env-file .env python -m evaluation.finetune.tools.phrasing fill-api",
+        "uv run python -m evaluation.finetune.tools.stage_eval --alias chat --yes-paid",
+        "uv run python evaluation/finetune/tools/phrasing.py fill-api",  # 깊은 경로 스크립트
+        "python ./evaluation/finetune/tools/stage_eval.py --alias chat --yes-paid",
         "uv run python backend/prep.py run",
         "python3 evaluation/prompt_gate.py --a v2 --b v3 --item purpose",
         "./backend/report.py",
@@ -837,6 +847,9 @@ def test_review_more_asks(command):
         "uv run python -m evaluation.claim_qa score --split dev",
         "uv run python -m evaluation.gold_audit audit",
         "uv run python -m evaluation.recon score --split dev",
+        "uv run python -m evaluation.finetune.tools.phrasing export",
+        "uv run python -m evaluation.finetune.tools.stage_eval --alias qwen-tools",
+        "uv run python evaluation/finetune/tools/phrasing.py export",
     ],
 )
 def test_review_free_evaluation_do_not_ask(command):
@@ -1082,7 +1095,7 @@ def test_ask_prompt_cuts_long_part():
 
 
 def test_every_paid_module_has_label():
-    assert set(guard.MODULE_LABELS) == set(guard.PAID_MODULES)
+    assert set(guard.MODULE_LABELS) == set(guard.PAID_MODULES) | set(guard.PAID_FLAG_MODULES)
 
 
 def test_ask_prompt_unparsable():
@@ -1110,3 +1123,191 @@ def test_rg_exclude_glob_is_not_secret_read(command):
 @pytest.mark.parametrize("command", ['rg -n x -g "*" .', "rg -n x --glob '.env*' ."])
 def test_rg_include_glob_matching_env_still_blocked(command):
     assert guard.check_bash(command, ROOT)
+
+
+# ── 8. 오탐 줄이기 — 통과해야 할 것과 바로 옆의 여전히 막을 것 ──────────
+
+
+def test_glob_read_passes_when_expansion_has_no_env(tmp_path, monkeypatch):
+    """글롭은 펼친 결과에 .env·.env.*가 있을 때만 비밀 읽기다"""
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "a.jsonl").touch()
+    (tmp_path / "d" / ".env.example").touch()
+    assert guard.check_bash("cp d/* /private/tmp/x/", tmp_path) is None
+    assert guard.check_bash("cat d/*.jsonl", tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["cp d/* /private/tmp/x/", "cat d/.e*", "cat d/*", "head d/*.local", "base64 < d/.env*"],
+)
+def test_glob_read_blocked_when_expansion_has_env(command, tmp_path, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / ".env").touch()
+    (tmp_path / "d" / ".env.local").touch()
+    assert guard.check_bash(command, tmp_path)
+
+
+def test_glob_read_with_unknown_variable_still_blocked(monkeypatch):
+    """펼칠 수 없는 변수가 든 글롭은 예전처럼 이름으로 판단한다"""
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash("cat $NOPE_DIR/*", ROOT)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd ~/.cache/huggingface/hub; find -L m/snapshots -type f -exec du -k {} + 2>/dev/null",
+        "find /private/tmp/x -type f -exec wc -l {} +",
+        "find ~/x -name '*.json' -execdir cat {} \\;",
+        "rm -f /private/tmp/claude-501/x/a 2>/dev/null",  # 2>/dev/null은 지울 대상이 아니다
+        "rm -rf /private/tmp/claude-501/x/old >/dev/null 2>&1",
+    ],
+)
+def test_find_without_delete_passes(command, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(command, ROOT) is None
+    assert guard.check_ask(command, ROOT) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find ~/.cache -delete",
+        "find ~/x -type f -exec rm {} +",
+        "find /Users/x -exec rm -f {} \\;",
+        "find data -exec shred -u {} +",
+        "find ~/x -execdir rm {} +",
+        "find ~/x -ok rm {} \\;",
+        "find ~/x -exec /bin/rm {} +",
+        "find ~/x -exec sh -c 'rm \"$1\"' _ {} \\;",  # 감싼 셸은 무엇을 할지 모른다
+        "find ~/x -type f -exec du -k {} + -exec rm {} +",
+        "rm -rf data 2>/dev/null",
+        "rm -rf ~ >/dev/null 2>&1",
+    ],
+)
+def test_find_delete_still_blocked(command, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(command, ROOT)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "env -u ANTHROPIC_API_KEY uv run python -V",
+        "env -i PATH=/usr/bin ls",
+        "env -u A -u B python3 -V",
+        "env --unset=A uv run pytest -q",
+        "env -- ls",
+    ],
+)
+def test_env_with_command_passes(command, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(command, ROOT) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "env",
+        "env -u ANTHROPIC_API_KEY",
+        "env -0",
+        "env -i",
+        "env FOO=1",
+        "env -u X cat .env",
+        "env -u X rm -rf data",
+        "env -S 'cat .env'",
+        "env -iS 'rm -rf data'",
+        "env -u X echo $ANTHROPIC_API_KEY",
+    ],
+)
+def test_env_without_command_still_blocked(command, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(command, ROOT)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -rn foo --include=*.py .",
+        "grep -rn foo --include='*.py' --include='*.md' .",
+        "grep -rln foo --include '*.ts' frontend",
+    ],
+)
+def test_grep_include_without_env_passes(command, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(command, ROOT) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -rn foo --include=* .",
+        "grep -rn foo --include=.env* .",
+        "grep -rn foo --include=*.py --include=*.local .",
+        "grep -rn foo .",
+    ],
+)
+def test_grep_include_matching_env_still_blocked(command, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(command, ROOT)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"S={SCRATCH}; echo hi > $S/probe1.py",
+        f"S={SCRATCH}; mkdir -p $S/tmp",
+        f"export S={SCRATCH} && mkdir -p ${{S}}/tmp",
+        f"S={SCRATCH}\nT=/private/tmp/y; cp a.py $S/a.py; touch $T/b",
+    ],
+)
+def test_readonly_resolves_leading_path_variable(command):
+    assert guard.check_readonly(command, ROOT) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo hi > $X/probe.py",  # 풀 수 없는 변수
+        "S=$PWD/foo; echo x > $S/a",
+        f"S={SCRATCH}; S=docs; echo x > $S/a",  # 다시 묶으면 풀지 않는다
+        f"S={SCRATCH}; read S; mkdir -p $S/x",
+        f"(S={SCRATCH}); echo x > $S/a",  # 서브셸 대입은 밖에 남지 않는다
+        f"echo x > $S/a; S={SCRATCH}",  # 정하기 전에 쓴다
+        f"S={ROOT}/docs; mkdir -p $S/x",
+        f"S={ROOT}; echo x > $S/a.md",
+    ],
+)
+def test_readonly_unresolved_or_repo_variable_still_blocked(command):
+    assert guard.check_readonly(command, ROOT)
+
+
+def test_delete_resolves_leading_path_variable(monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    cmd = "S=/private/tmp/claude-501/x; rm -rf $S/old"
+    assert guard.check_bash(cmd, ROOT) is None
+    assert guard.check_ask(cmd, ROOT) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "S=$PWD/foo; rm -rf $S",
+        f"S={ROOT}/data; rm -rf $S",
+        f"S={ROOT}; rm -rf $S/docs",
+        "S=/private/tmp/claude-501/x; read S; rm -rf $S",
+        "S=/private/tmp/claude-501/x | rm -rf $S/docs",
+    ],
+)
+def test_delete_with_variable_still_guarded(command, monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(command, ROOT) or guard.check_ask(command, ROOT)
+
+
+def test_delete_variable_to_protected_path_blocks(monkeypatch):
+    monkeypatch.setattr(guard, "lint_failure", lambda root: None)
+    assert guard.check_bash(f"S={ROOT}/data; rm -rf $S", ROOT)
+    assert guard.check_bash(f"export S={ROOT}/ground_truth && rm -rf ${{S}}/x.json", ROOT)

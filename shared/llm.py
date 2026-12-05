@@ -13,7 +13,7 @@ Anthropic, OpenAI(Chat Completions — 어려운 통화 녹취, 어려운 통화
 - Batch(생성기 API 채우기·분류 일괄): Anthropic·OpenAI(Chat Completions 배치 — 상태·결과는 별칭의 프로바이더로), 별칭의 첫 모델만, 서버 측 폴백 없음(Batch에서 거부), 비용은 단가 × BATCH_PRICE_SHARE.
   결과 1건 = 기록 1행. 처리 안 된 건(오류·취소·만료)은 기록하지 않고 None
 - 로컬 MLX: 모델·어댑터는 처음 부를 때 한 번 올려 프로세스 안에서 다시 쓰고, 적재·생성은 잠금 하나로 한 번에 하나씩.
-  출력 상한 LOCAL_MAX_TOKENS(요청 max_tokens는 안 씀), 비용 0, 구조화 출력이 없어 첫 JSON 객체를 data로. 모델·어댑터가
+  출력 상한 LOCAL_MAX_TOKENS(도구 호출은 LOCAL_TOOL_MAX_TOKENS, 요청 max_tokens는 안 씀), 비용 0, 구조화 출력이 없어 첫 JSON 객체를 data로. 모델·어댑터가
   없으면 예외 대신 실패 결과. 응답 모델은 "<설정 이름>@<어댑터 지문>"
 의존성: anthropic은 generator·backend 그룹, openai는 backend 그룹(OpenAI·Upstage 모델을 처음 부를 때 import),
 mlx-lm은 finetune 그룹(로컬 모델을 처음 부를 때 import — uv run --group finetune)
@@ -28,9 +28,12 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import anthropic
 import yaml
+
+from shared import gemma_tools, qwen_tools
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / "config" / "llm.yaml"
@@ -45,8 +48,22 @@ UPSTAGE_BASE_URL = "https://api.upstage.ai/v1"
 OPENAI_BATCH_ENDPOINT = "/v1/chat/completions"
 OPENAI_BATCH_DONE = ("completed", "failed", "expired", "cancelled")
 LOCAL_MAX_TOKENS = 256  # 로컬 판정기 출력 상한 — 정답 JSON은 100토큰 안팎(evaluation/finetune/qwen/infer.py와 같음)
+# 로컬 도구 호출(게이트웨이 tools 갈래) 출력 상한 — 한 응답에 호출 여럿(학습 목표는 입력당 266토큰까지)이 잘리지 않게.
+# 노트북 valid 예측·convert 맞춰 보기·grpo_pick은 LOCAL_MAX_TOKENS(노트북 MAX_NEW_TOKENS와 같게)
+LOCAL_TOOL_MAX_TOKENS = 1024
 _LOCAL_MODELS: dict = {}  # (설정 이름, base, adapter) → (model, tokenizer, 응답 모델 이름) — 게이트웨이는 요청마다 새로 만들어진다
 _LOCAL_LOCK = threading.Lock()  # MLX 적재·생성은 한 번에 하나(API 스레드가 동시에 부를 수 있다)
+# 모델 줄 tool_format → (메시지·도구 변환, 출력 파서(글, 도구 목록)). 없으면 qwen(Qwen·Kanana — `<tool_call>` 형식,
+# XML 인자는 도구 입력 스키마의 타입대로)
+TOOL_FORMATS = {
+    "qwen": (
+        qwen_tools.to_qwen,
+        lambda text, tools: qwen_tools.parse_tool_calls(
+            text, {t["name"]: t["input_schema"] for t in tools}
+        ),
+    ),
+    "gemma": (gemma_tools.to_gemma, lambda text, _tools: gemma_tools.parse_tool_calls(text)),
+}
 
 
 def load_config(path: Path = CONFIG_PATH) -> dict:
@@ -112,26 +129,38 @@ def _local_model(name: str, cfg: dict) -> tuple:
     if key not in _LOCAL_MODELS:
         if adapter is not None and not (adapter / "adapters.safetensors").exists():
             raise FileNotFoundError(f"어댑터 없음 {adapter}")
-        model, tokenizer = mlx_lm.load(cfg["base"], adapter_path=str(adapter) if adapter else None)
+        # base는 저장소 루트 아래 경로면 루트 기준(변환한 모델), 아니면 HF 저장소 id 그대로
+        base = str(ROOT / cfg["base"]) if (ROOT / cfg["base"]).exists() else cfg["base"]
+        model, tokenizer = mlx_lm.load(base, adapter_path=str(adapter) if adapter else None)
         label = f"{name}@{adapter_fingerprint(adapter)}" if adapter else name
         _LOCAL_MODELS[key] = (model, tokenizer, label)
     return _LOCAL_MODELS[key]
 
 
-def _chat_prompt(tokenizer, messages: list[dict]) -> str:
+def _chat_prompt(tokenizer, messages: list[dict], tools: list[dict] | None = None) -> str:
+    extra = {"tools": tools} if tools else {}
     return tokenizer.apply_chat_template(
-        messages, add_generation_prompt=True, enable_thinking=False, tokenize=False
+        messages, add_generation_prompt=True, enable_thinking=False, tokenize=False, **extra
     )
 
 
-def _mlx_generate(name: str, cfg: dict, messages: list[dict]) -> LocalOutput:
-    """학습·실험 추론(infer.py)과 같은 채팅 템플릿(생각 끔)·탐욕 디코딩. 오류는 부른 쪽(_local)이 실패 결과로"""
+def _mlx_generate(
+    name: str,
+    cfg: dict,
+    messages: list[dict],
+    tools: list[dict] | None = None,
+    max_tokens: int | None = None,
+) -> LocalOutput:
+    """학습·실험 추론(infer.py)과 같은 채팅 템플릿(생각 끔)·탐욕 디코딩. 오류는 부른 쪽(_local)이 실패 결과로.
+    출력 상한은 max_tokens, 없으면 도구가 있으면 LOCAL_TOOL_MAX_TOKENS·없으면 LOCAL_MAX_TOKENS"""
     import mlx_lm
 
+    if max_tokens is None:
+        max_tokens = LOCAL_TOOL_MAX_TOKENS if tools else LOCAL_MAX_TOKENS
     with _LOCAL_LOCK:
         model, tokenizer, label = _local_model(name, cfg)
-        prompt = _chat_prompt(tokenizer, messages)
-        text = mlx_lm.generate(model, tokenizer, prompt=prompt, max_tokens=LOCAL_MAX_TOKENS)
+        prompt = _chat_prompt(tokenizer, messages, tools)
+        text = mlx_lm.generate(model, tokenizer, prompt=prompt, max_tokens=max_tokens)
     return LocalOutput(text, len(tokenizer.encode(prompt)), len(tokenizer.encode(text)), label)
 
 
@@ -424,11 +453,21 @@ class Gateway(_Base):
             state["errors"].append(f"{model}: JSON 파싱 실패")
             return "stop", None
 
-    def _local(self, model: str, system, messages, schema, state) -> tuple:
-        """로컬 MLX 한 시도 — _upstage와 같은 ("stop" | "ok", (text, data)). 폴백 대상 오류는 없다"""
+    def _local(self, model: str, system, messages, schema, state, tools=None) -> tuple:
+        """로컬 MLX 한 시도 — _upstage와 같은 ("stop" | "ok", (text, data)). 폴백 대상 오류는 없다.
+        tools가 있으면 모델 줄 tool_format(기본 Qwen)의 도구 형식으로 부르고 (text, None, 응답 모양 객체)를 돌려준다(툴콜링 튜닝 설계 §3)"""
         head = [{"role": "system", "content": system}] if system is not None else []
         try:
-            out = self.local_generate(model, self.config["models"][model], head + list(messages))
+            if tools:
+                convert, parse = TOOL_FORMATS[
+                    self.config["models"][model].get("tool_format", "qwen")
+                ]
+                hf, hf_tools = convert(system, list(messages), tools)
+                out = self.local_generate(model, self.config["models"][model], hf, tools=hf_tools)
+            else:
+                out = self.local_generate(
+                    model, self.config["models"][model], head + list(messages)
+                )
         except ImportError:
             state["errors"].append(f"{model}: mlx_lm 없음 — uv run --group finetune으로 실행")
             return "stop", None
@@ -447,6 +486,8 @@ class Gateway(_Base):
                 "model": out.model,
             }
         )
+        if tools:
+            return self._local_tool_turn(model, out.text, tools, state, parse)
         if schema is None:
             return "ok", (out.text, None)
         data = first_json(out.text)
@@ -465,6 +506,26 @@ class Gateway(_Base):
             state["errors"].append(f"{model}: JSON 파싱 실패")
             return "stop", None
         return "ok", (out.text, data)
+
+    @staticmethod
+    def _local_tool_turn(
+        model: str, raw: str, tools: list, state, parse=TOOL_FORMATS["qwen"][1]
+    ) -> tuple:
+        """로컬 출력 → 글·도구 호출(parse(글, 도구)는 모델 줄 tool_format의 파서). 형식이 깨졌거나 모르는 도구면 실패
+        (도구 호출 형식)"""
+        parsed = parse(raw, tools)
+        known = {t["name"] for t in tools}
+        if parsed is None or any(c["name"] not in known for c in parsed[1]):
+            state["errors"].append(f"{model}: 도구 호출 형식 오류")
+            return "stop", None
+        text, calls = parsed
+        content = [SimpleNamespace(type="text", text=text)] if text else []
+        content += [
+            SimpleNamespace(type="tool_use", id=f"local_{i}", name=c["name"], input=c["input"])
+            for i, c in enumerate(calls)
+        ]
+        stop = "tool_use" if calls else "end_turn"
+        return "ok", (text, None, SimpleNamespace(stop_reason=stop, content=content))
 
     def complete(
         self,
@@ -526,7 +587,7 @@ class Gateway(_Base):
                     outcome, got = (
                         self._upstage(model, system, messages, max_tokens, schema, effort, state)
                         if self._provider(model) != "mlx"
-                        else self._local(model, system, messages, schema, state)
+                        else self._local(model, system, messages, schema, state, tools)
                     )
                     if outcome == "next":
                         continue

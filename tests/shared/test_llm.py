@@ -920,6 +920,19 @@ def test_mlx_cache_key_includes_name(tmp_path, monkeypatch):
     assert a.model.startswith("qwen@") and b.model.startswith("qwen2@")
 
 
+def test_mlx_local_base_path_resolves_from_root(tmp_path, monkeypatch):
+    """base가 저장소 루트 아래 있는 경로면 루트 기준 절대 경로로, 아니면 HF 저장소 id 그대로 적재(adapter와 같은
+    규칙 — 작업 폴더에 기대지 않는다)"""
+    loads = []
+    _fake_mlx(monkeypatch, loads, [])
+    monkeypatch.setattr(llm, "ROOT", tmp_path)
+    (tmp_path / "models" / "m").mkdir(parents=True)
+    with llm._LOCAL_LOCK:
+        llm._local_model("a", {"base": "models/m"})
+        llm._local_model("b", {"base": "org/repo"})
+    assert loads == [(str(tmp_path / "models" / "m"), None), ("org/repo", None)]
+
+
 # ── 로컬 보기 강제 (제약 디코딩 — 자유 생성이 스키마 밖일 때만) ─────────────────
 
 ENUM_SCHEMA = {
