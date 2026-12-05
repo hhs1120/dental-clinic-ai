@@ -3,6 +3,7 @@ emr_bridge 테스트의 손으로 만든 source에 환자·예약·청구를 더
 
 # ruff: noqa: F401, F811  (다른 테스트 모듈의 fixture를 가져와 쓴다)
 
+import copy
 import hashlib
 import json
 import random
@@ -328,12 +329,17 @@ def _print(sks: list[dict]) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+_STACKED: list = []  # 작업자 프로세스마다 한 번만 만든다 — rich·seed가 같으면 결과도 같다
+
+
 @pytest.fixture
 def stacked(rich):
-    """(기존 + 균형 뼈대, 추가 뼈대)"""
-    base = sk.skeletons(rich, CLINIC, n=40, seed=3)
-    base += sk.balance(rich, CLINIC, base, seed=3)
-    return base, sk.extra(rich, CLINIC, base, seed=3)
+    """(기존 + 균형 뼈대, 추가 뼈대) — 만들기가 1분 넘게 걸려 처음 한 번만 만들고 테스트마다 사본을 준다"""
+    if not _STACKED:
+        base = sk.skeletons(rich, CLINIC, n=40, seed=3)
+        base += sk.balance(rich, CLINIC, base, seed=3)
+        _STACKED.append((base, sk.extra(rich, CLINIC, base, seed=3)))
+    return copy.deepcopy(_STACKED[0])
 
 
 def _draft_call(gold: dict) -> dict:

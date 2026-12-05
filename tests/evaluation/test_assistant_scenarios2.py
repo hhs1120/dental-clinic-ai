@@ -7,6 +7,8 @@ from collections import Counter
 from datetime import date
 from types import SimpleNamespace
 
+import pytest
+
 from evaluation import assistant_scenarios2 as s2
 from generator.paths import output_paths
 from generator.verify import assistant_scenarios as av
@@ -123,6 +125,8 @@ def test_today_tomorrow_never_as_bare_number():
 def test_doc_questions_have_answers_in_body():
     """문서 질문 후보마다 근거 문장이 그 문서 본문에 있다(답이 본문에 없는 질문 0)"""
     paths = output_paths()
+    if not paths["source"].exists():
+        pytest.skip("실제 data/source.sqlite가 없음(CI) — 로컬 make test에서 본다")
     conn = s2.sc.gold_conn(paths["source"], paths["app"])
     try:
         assert s2.doc_problems(conn) == []
