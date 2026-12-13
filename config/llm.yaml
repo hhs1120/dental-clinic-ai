@@ -28,7 +28,6 @@ aliases:
   tools_qwen_sft2_2b: [qwen3.5-2b-tools-sft2]       # 2차 SFT 2B(같은 이유)
   tools_qwen: [qwen3.5-2b-tools]                    # 옛 이름 — 3차 SFT 2B(models/2b-sft, 도구 단계 결과 라벨 sft3-2b)에 고정
   tools_qwen_sft4_2b: [qwen3.5-2b-tools-sft4]       # 4차 SFT 2B
-  tools_qwen_sft4_4b: [qwen3.5-4b-tools-sft4]       # 4차 SFT 4B
   tools_qwen_sft5_2b: [qwen3.5-2b-tools-sft5]       # 5차 SFT 2B
   tools_qwen_grpo5_2b: [qwen3.5-2b-tools-grpo5]     # 5차 SFT 2B + GRPO 600단계
   tools_base_kanana: [kanana-2-3b-base-tools]       # 도구 단계 제로샷 다른 계열 비교 — 카카오 Kanana 2 3B(Qwen3 구조·같은 도구 호출 형식), 폴백 없음
@@ -51,7 +50,6 @@ models:
   qwen3.5-2b-tools-sft1: { provider: mlx, base: evaluation/finetune/tools/models/2b-sft1, input: 0, output: 0 }  # 1차 SFT 2B
   qwen3.5-2b-tools-sft2: { provider: mlx, base: evaluation/finetune/tools/models/2b-sft2, input: 0, output: 0 }  # 2차 SFT 2B
   qwen3.5-2b-tools-sft4: { provider: mlx, base: evaluation/finetune/tools/models/2b-sft4, input: 0, output: 0 }  # 4차 SFT 2B(convert … 2b-sft4)
-  qwen3.5-4b-tools-sft4: { provider: mlx, base: evaluation/finetune/tools/models/4b-sft4, input: 0, output: 0 }  # 4차 SFT 4B(convert … 4b-sft4)
   qwen3.5-2b-tools-sft5: { provider: mlx, base: evaluation/finetune/tools/models/2b-sft5, input: 0, output: 0 }  # 5차 SFT 2B(convert … 2b-sft5)
   qwen3.5-2b-tools-grpo5: { provider: mlx, base: evaluation/finetune/tools/models/2b-grpo5, input: 0, output: 0 }  # 5차 SFT 2B + GRPO 600단계(convert … 2b-grpo5)
   kanana-2-3b-base-tools: { provider: mlx, base: kakaocorp/kanana-2-3b-instruct, input: 0, output: 0 }  # 도구 단계 제로샷 Kanana(kanana-open-license) — HF 원본을 mlx_lm이 그대로 읽는다

@@ -1,6 +1,6 @@
 """② 자동 개선 — 개선 에이전트가 silver 재료의 오류로 ① 분류 프롬프트 후보를 쓰고, 프롬프트 관문
 (evaluation/prompt_gate.py)이 거른다. 넘으면 대기 버전(ax_settings.pending_prompt_version), 전환은 사람이 재분류로.
-원본: 평가 설계 §2.7, 설계 docs/superpowers/specs/2026-11-17-auto-improve-design.md.
+원본: 평가 설계 §2.7, 설계 `docs/superpowers/specs/2026-11-17-auto-improve-design.md`.
 골드를 보므로 evaluation/에서만 돌고, 에이전트 실행 기록·탈락 후보는 RUNS(커밋 안 함), 앱으로 넘기는 것은
 REPORT(라벨 없는 집계)와 대기 버전 설정뿐이다. 루프는 silver만 읽고 test·dev·hard 행은 읽지 않는다.
 hard_check는 관문 밖 사람의 한 번 점검으로 hard만 읽는다(결과로 후보를 고르지 않는다)."""

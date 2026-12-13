@@ -44,7 +44,7 @@ eval.py가 읽는 칸(아래 분류·판정기 판정·투표, §2 LLM 로그)�
 
 **색인**(`make index EMBEDDING=<모델>` — 모델 필수, 벡터가 없거나 글이 바뀐 청크만 계산): 크기는 `backend/rag_index.py` `MAX_CHARS`. 문서는 마크다운 헤더 우선 + 글자 겹침 `OVERLAP`, 통화는 발화 사이에서만 자르고 다음 조각을 직전 발화로 시작한다(`split_dialog`, 직전 발화 상한 `CARRY_MAX`, 화자 표기가 없으면 글자 기준). 문자는 건별이 아니라 **환자별 월 스레드 1청크**(`[환자: 김○○(C-00001) | 2026-07] 07-03 예약 확인 … 07-10 답장: …`). 색인 코드는 앱 쪽이고 `app.sqlite`에 쓴다 — 생성기는 `source.sqlite`만 쓰고, `make index`는 `make data`와 따로 실행한다([[치과 AX - 가상 데이터 생성 설계]] §5.1). 색인 상태는 `ax_chunks`로 판단한다(생성 테이블에 색인 칸을 두지 않음). 새로 추가한 통화(`ax_pasted_calls`)도 통화 청크에 들고(`backend/rag_index.py` `_calls`), `make index` 또는 `make nightly` 색인 단계에서 들어간다 — 야간 색인은 새·바뀐 청크만 벡터를 먼저 계산해 청크와 한 트랜잭션에 쓴다(`update_index`, 임베딩이 실패해도 검색이 벡터 없는 청크로 막히지 않게, 색인이 없으면 건너뜀, 모델 `backend/rag_search.py` `DEFAULT_EMBEDDING`). 청크 id의 통화 부분은 `call_uid`.
 
-**`ax_chunks`**: id는 출처에서 결정적으로(`'doc:12:3'` / `'call:c-0481:0'` / `'thread:C-00001:2026-07'`), `source_type(document/call/message_thread/chart_note/doc_draft)`(id `'chart:<treatment_id>'`, 진료 1건 = 1청크. 게시한 문서 초안은 `'draft:<id>:<순번>'`이고 문서 버킷에 들고 RAG 평가 색인에서 뺀다), 필터용 실컬럼(`chart_no`·`event_date`)과 카드 표시용 `doc_type`.
+**`ax_chunks`**: id는 출처에서 결정적으로(`'doc:12:3'` / `'call:c-0481:0'` / `'thread:C-00001:2026-07'`), `source_type(document/call/message_thread/chart_note — `doc_draft`는 문서 초안 착수 때)`(id `'chart:<treatment_id>'`, 진료 1건 = 1청크. 게시한 문서 초안은 `'draft:<id>:<순번>'`이고 문서 버킷에 들고 RAG 평가 색인에서 뺀다), 필터용 실컬럼(`chart_no`·`event_date`)과 카드 표시용 `doc_type`.
 `text`는 **출처 prefix 의무**: 문서 `제목 > 섹션`(섹션이 제목과 같으면 제목만), 통화 `[환자: 김○○(C-00001) | 2026-07-03 | 수신]`(환자 없는 통화는 `[상대: 보험사 | 2026-07-03 | 수신]`), 스레드 `[환자: … | 2026-07]`, 차트 `[차트 C-00001 | 2026-07-03 | 스케일링]`(환자 이름 없음 — 케이스 내용으로 찾고 차트 번호로 환자에 닿는다). 차트는 서술 끝 괄호에 다른 표현을 더한다 — 치아 번호의 부위, 그 차트 시술의 별칭, 정해 둔 동의어, 기간의 다른 표기(`backend/rag_index.py` `chart_terms`). 다른 시술 이름은 따라가지 않는다 — 받지 않은 시술이 붙는다. 괄호는 검색용이라 화면과 챗 모델에는 내지 않는다.
 - FTS5 `ax_chunks_fts(chunk_id, text)` — `unicode61` + 질의 측 `원본어절* OR 조사제거어절*`.
 - 벡터 `ax_chunk_vectors(chunk_id = ax_chunks.id, model, embedding)` — sqlite-vec, float32 BLOB, 임베딩 모델마다 한 벌. 필터는 `ax_chunks` 실컬럼으로 먼저 거르고 남은 행만 `vec_distance_cosine` 전수 계산(정확 검색 — 근사 인덱스 없음, top-k가 필터에 깎이지 않음). 다중 조건 필터도 SQL 그대로
@@ -77,16 +77,13 @@ eval.py가 읽는 칸(아래 분류·판정기 판정·투표, §2 LLM 로그)�
 
 **질문 입구**: 화면에서 질문하는 곳은 AI 비서(§3b)다. AI 비서가 도구 `ask_records`로 질문을 남기면 도구 단계가 끝난 뒤 `chat.chat`을 부르고 그 답·출처·거절을 답 단계에 그대로 넘긴다. 색인이 없으면 `no_index` 결과로 답 단계에 넘어간다. `POST /chat`·`GET /chat/{log_id}`는 API로 남고 평가는 §3 규칙을 따른다. ③ 조회 도구(`query_tools`)는 기본이 원본 예약만이고, AI 비서만 AX 예약 합치기 인자를 켠다
 
-**문서 초안 에이전트의 입력** = `ax_search_logs` 중 `refuse(not_found)`로 끝난 질문. 오늘 화면에는 초안이 오른다. **문서함**은 `ax_documents`를 그대로 보여 주고, 공지는 최신 버전만(`GET /documents`·`/documents/{id}`, `backend/documents.py` — 최신 규칙은 검색의 옛 공지 정렬과 같다. 본문에는 같은 제목 공지의 모든 버전과 `latest_id`). `source.sqlite`만 읽어 색인 없이도 열린다.
+**문서 초안 에이전트(보류)의 입력** = `ax_search_logs` 중 `refuse(not_found)`로 끝난 질문. 오늘 화면에는 초안이 오른다. **문서함**은 `ax_documents`를 그대로 보여 주고, 공지는 최신 버전만(`GET /documents`·`/documents/{id}`, `backend/documents.py` — 최신 규칙은 검색의 옛 공지 정렬과 같다. 본문에는 같은 제목 공지의 모든 버전과 `latest_id`). `source.sqlite`만 읽어 색인 없이도 열린다.
 
 ## 3b. 에이전트 하네스
 
 코드 위치는 `backend/harness/`. 다섯 축의 뜻은 [[치과 AX - 기능 정의]] §4 에이전트 하네스. 게이트웨이(§7.1)는 그대로 쓰고 모든 LLM 호출은 그곳을 지난다(임베딩·Voyage 리랭커는 밖 — 비용 기록은 §2).
 
-**랭체인·랭그래프(LangGraph) 대신 직접 구현** — 권한·훅·자동 처리·저장소 주입처럼 코드로 강제할 부분이 하네스의 본체라 프레임워크가 덜어 주는 것은 도구 루프와 재개 정도다. 같은 조사 에이전트(⑧-1)를 LangGraph로 한 벌 더 만들어 잰 결과([[치과 AX - AI 실험 기록]] §37, `evaluation/langgraph_recon.py`):
-- 정확도(70 vs 71/73)·모델 호출(평균 3.14 둘 다)·일반 호출 기준 건당 비용($0.072 vs $0.071)이 같다
-- LangGraph가 맡은 것은 루프 분기와 체크포인트뿐이고, 기성 부품(`create_react_agent`·`ToolNode`)은 게이트웨이를 우회하게 되어 쓸 수 없다
-- 여러 실행을 Batch로 묶는 라운드 배치는 건마다 끝까지 도는 그래프로는 그대로 안 되고, 체크포인트는 `ax_agent_steps`와 상태를 둘로 가른다
+**랭체인·랭그래프(LangGraph) 대신 직접 구현** — 권한·훅·자동 처리·저장소 주입처럼 코드로 강제할 부분이 하네스의 본체라 프레임워크가 덜어 주는 것은 도구 루프와 재개 정도다. 같은 조사 에이전트(⑧-1)를 LangGraph로 한 벌 더 만들어 쟀다(`evaluation/langgraph_recon.py`) — 결과는 [[치과 AX - AI 실험 기록]] §37
 
 **상태·제약 테이블**
 | 테이블 | 목적 · 핵심 제약 |
@@ -94,10 +91,10 @@ eval.py가 읽는 칸(아래 분류·판정기 판정·투표, §2 LLM 로그)�
 | `ax_agent_runs` | 실행 1건 — 에이전트 이름·대상·상태·비용·`prompt_version`·부모 실행(운영 에이전트가 부른 경우)·실행 잠금(하트비트). 재개해도 비용과 호출 수는 누적하고 `prompt_version`은 처음 값을 쓴다 |
 | `ax_agent_steps` | 단계 — 입력·모델 응답·도구 호출과 결과 전체(재생·재개용)·실행 뒤 막힌 건의 원래 결과·훅 결과. 쓰기와 같은 트랜잭션으로 기록한다. 화면의 조사 과정은 이 표를 읽는다 |
 | `ax_auto_actions` | 자동 처리 — 작업 종류·대상·결과값(증빙 id·계정 과목 등)·이유·실행 id·되돌린 사람·시각. UNIQUE 중복 방지 키(작업 종류·대상·기간 — ⑨ 안내처럼 반복되는 일은 기간이 키. 기간은 코드가 계산하고, LLM은 실행 대상에만 요청할 수 있다). 되돌리면 앱 상태만 복원하고 해당 큐로 돌려보낸다 — 사람이 되돌린 건은 다시 처리하지 않는다. 조건이 바뀌어 시스템이 푸는 경우(① 자동 종결 — 활성 버전이 바뀌어 조건을 못 넘음)는 행을 지워, 다시 조건을 넘으면 다시 처리된다. 판정 풀 통화는 대상이 아니다 |
-| `ax_patient_flags` | 운영 에이전트가 묶은 환자 — 신호 목록·이유·실행 id. UNIQUE (환자·날짜). 오늘 화면이 읽는다 |
-| `ax_outbox` | ⑨ 자동 안내 기록(2단계 — [[치과 AX - 기능 정의]] §5 ⑨) — 환자·문구·실행 id·되돌린 상태. 실제 발송 없음. |
-| `ax_doc_drafts` | ③ 문서 초안 — 원 질문·초안·근거·게시 결정. 게시한 초안은 문서함과 색인에 합쳐 보인다(`ax_documents`는 쓰지 않음) |
-| `ax_failure_cases` | 재발 방지 — 출처(되돌리기·훅 차단·표본 오류·관문 탈락)·실행 id(문자열 참조, 외래 키 없음)·원인 분류(enum)·재현 테스트 경로·고칠 곳·승인 상태. 라벨·녹취 인용은 넣지 않는다(쓰기 전 검사는 [[치과 AX - 평가 설계]] §2.7) |
+| `ax_patient_flags`(보류 — 테이블 없음) | 운영 에이전트가 묶은 환자 — 신호 목록·이유·실행 id. UNIQUE (환자·날짜). 오늘 화면이 읽는다 |
+| `ax_outbox`(보류 — 테이블 없음) | ⑨ 자동 안내 기록(2단계 — [[치과 AX - 기능 정의]] §5 ⑨) — 환자·문구·실행 id·되돌린 상태. 실제 발송 없음. |
+| `ax_doc_drafts`(보류 — 테이블 없음) | ③ 문서 초안 — 원 질문·초안·근거·게시 결정. 게시한 초안은 문서함과 색인에 합쳐 보인다(`ax_documents`는 쓰지 않음) |
+| `ax_failure_cases`(보류 — 테이블 없음) | 재발 방지 — 출처(되돌리기·훅 차단·표본 오류·관문 탈락)·실행 id(문자열 참조, 외래 키 없음)·원인 분류(enum)·재현 테스트 경로·고칠 곳·승인 상태. 라벨·녹취 인용은 넣지 않는다(쓰기 전 검사는 [[치과 AX - 평가 설계]] §2.7) |
 | `ax_rule_counts` | 규칙 id별 차단 누계 |
 | `ax_emr_writes` | AI 비서가 만든 EMR 쓰기 — 지금은 예약(`kind='appointment'`): 환자·담당·시각·소요·종류·시술·체어·근거 통화·대화 id·턴, 상태 `draft/approved/cancelled/rejected`·사유·승인 파트·시각(실제 시계). 원본과 같은 모양이라 예약표·준비표가 그대로 그린다. 쓰기는 `backend/emr_bridge.py`만 한다. 환자·통화 id가 원본 키라 재생성 때 버린다(§7.3) |
 | `ax_chart_imports` | 종이 차트 이관([[치과 AX - 기능 정의]] §5) — 스캔 한 장 = 한 행: 이미지·업스테이지 OCR 응답·정리한 항목(`chart_ocr.fields`)·사람이 고친 항목(승인 때)·환자·상태 `draft/approved/rejected`·파트·시각(실제 시계). 초안의 기계 정리(날짜 교차검증·약어 제안·빈 생년월일)는 상세를 읽을 때 원문에서 다시 계산하고(채운 근거 `head_notes`는 남김), 환자를 못 맞춘 초안은 그때 다시 맞춰 보인다. 쓰기는 `backend/emr_bridge.py`만. 환자 id가 원본 키라 재생성 때 버린다(§7.3) |
@@ -108,7 +105,7 @@ eval.py가 읽는 칸(아래 분류·판정기 판정·투표, §2 LLM 로그)�
 |---|---|
 | ③ 챗 | §3 도구 6개 |
 | ① 후속 | `query_patient`, `query_schedule`, `search_docs`(색인이 있을 때), `submit_followup`(끝내는 도구 — 인자는 `backend/followup.py` `SubmitArgs`) |
-| ③ 문서 초안 | `search_docs` |
+| ③ 문서 초안(보류) | `search_docs` |
 | ④ 조사 | `query_patient`, `search_docs` |
 | ⑥ 조사 | `query_schedule`, `query_claims`, 지출 조회 |
 | ⑧-1 원인 | 조회 도구(`backend/recon_tools.py` `LOOKUPS` — 그날 장부·카드 승인·정산 입금·통장·그날 내원·환자 미수·가족·구강용품 가격표·금액으로 다른 날 찾기, 읽기 전용), `submit_cause`(끝내는 도구 — 인자는 `backend/recon_agent.py` `SubmitArgs`, 근거 조회 번호를 훅 `recon.evidence`가 검사). `request_auto_action`은 주지 않는다 — 자동 마감은 코드 경로(`backend/recon_auto.py`) |
@@ -134,7 +131,7 @@ eval.py가 읽는 칸(아래 분류·판정기 판정·투표, §2 LLM 로그)�
 
 **`ax_prep_sheets`**: 날짜·환자·예약별 준비표 행 — 칸은 `shared/app_schema.sql`. `facts`는 `backend/prep.py` `prep_facts` 행 그대로, `facts_hash`는 제안 입력(`llm_facts`)의 해시 — 해시·`prompt_version`·`model`이 같고 `suggestion_valid`면 다시 부르지 않는다. 예약당 1행이라 새 버전으로 만들면 덮어쓴다. 준비표·체어 보기가 같은 행을 쓴다
 
-**오늘 화면**(`GET /today`, `backend/today.py` `sheet`): 쿼리로 모으고 LLM을 부르지 않는다. 숫자마다 그 화면과 같은 함수로 센다 — 예약·신환·주의·내원 확인 전은 `backend/prep.py` `prep_facts` 칩, 할 일·급한 통화는 `backend/calls.py` `today_board`, 확인할 통화는 같은 모듈 `review_calls`, 판정 대기는 `backend/judge_queue.py` `pending_count`(다음 건과 같은 대상), 재심 신청 기한 임박·청구 전 상병 경고·청구 전 AI 줄은 `backend/claims.py` `adjusted`(`soon` 칩)·`pre_claim`(경고 줄·`counts.ai_missing`), 일계표 불일치는 `backend/recon.py` `open_summary`(확정·자동 마감 안 된 건), 지출 증빙 확인은 `backend/expense.py` `open_summary`(기준일의 지난달). 미예약 환자 줄은 숫자 없는 고정 링크라 세지 않는다. 기준은 앱 기준일, 근거 없는 질문(`ax_search_logs`)만 실제 시계. 자동 처리·환자 묶음은 §3b 테이블을 읽는다(항목은 [[치과 AX - 기능 정의]] §4 앱 구성). **⑦ 브리핑** 1단계는 `backend/briefing.py`가 그때 계산한다(준비표 사실 + 마지막 야간 실행, 저장 없음). 2단계(LLM)에서 `ax_briefings`(날짜, 문장, 쓴 숫자, 후검증 통과 여부 — ④와 같은 틀)를 더한다.
+**오늘 화면**(`GET /today`, `backend/today.py` `sheet`): 쿼리로 모으고 LLM을 부르지 않는다. 숫자마다 그 화면과 같은 함수로 센다 — 예약·신환·주의·내원 확인 전은 `backend/prep.py` `prep_facts` 칩, 할 일·급한 통화는 `backend/calls.py` `today_board`, 확인할 통화는 같은 모듈 `review_calls`, 판정 대기는 `backend/judge_queue.py` `pending_count`(다음 건과 같은 대상), 재심 신청 기한 임박·청구 전 상병 경고·청구 전 AI 줄은 `backend/claims.py` `adjusted`(`soon` 칩)·`pre_claim`(경고 줄·`counts.ai_missing`), 일계표 불일치는 `backend/recon.py` `open_summary`(확정·자동 마감 안 된 건), 지출 증빙 확인은 `backend/expense.py` `open_summary`(기준일의 지난달). 미예약 환자 줄은 숫자 없는 고정 링크라 세지 않는다. 기준은 앱 기준일, 근거 없는 질문(`ax_search_logs`)만 실제 시계. 자동 처리·환자 묶음은 §3b 테이블을 읽는다(항목은 [[치과 AX - 기능 정의]] §4 앱 구성). **⑦ 브리핑** 1단계는 `backend/briefing.py`가 그때 계산한다(준비표 사실 + 마지막 야간 실행, 저장 없음). 2단계(LLM — 보류, 테이블 없음)에서 `ax_briefings`(날짜, 문장, 쓴 숫자, 후검증 통과 여부 — ④와 같은 틀)를 더한다.
 **⑥ 리포트**(`backend/report.py`): 끝난 기간(종류별 수는 `backend/report.py` `COUNTS`, 진료일은 취소 뺀 예약이 있는 날)마다 숫자와 이전 기간 대비 변화 분해를 `metrics`(키 → 정수)로 모은다 — 재료비 과목은 `backend/expense.py` `sheet` 줄 과목. `ax_reports`(기간 종류·기간당 1행, 칸은 `shared/app_schema.sql`)는 해석을 만든 때의 `metrics`·해시와 점 목록을 저장한다 — 해시·버전·모델이 같고 통과한 기간은 다시 부르지 않고(`make report`), 지금 숫자와 해시가 다르면 `stale`. 시술별 표(`procedures` — 분류별 이번·이전 기간 건수·매출)는 `metrics` 밖에서 센다 — 넣으면 해시가 바뀌어 저장된 해석이 모두 `stale`이 된다. API `GET /report?scope=&period=`(모르는 기간 400, LLM을 부르지 않음). 튄 숫자 조사 결과는 3단계에서 근거 쿼리·실행 id와 함께 저장한다. 항목은 [[치과 AX - 기능 정의]] §5 ⑥.
 
 ## 5. 슬롯 테이블
@@ -149,11 +146,11 @@ eval.py가 읽는 칸(아래 분류·판정기 판정·투표, §2 LLM 로그)�
 
 **`ax_settings(key, value)`**: `active_prompt_version`, `pending_prompt_version`(관문을 넘고 재분류를 기다리는 classify 버전 — `make improve`가 쓰고 전환 때 비움), `source_fingerprint`(§7.3), `prompt_versions`(classify 밖 task → 활성 버전), `auto_policy`(작업 종류 → 켬/끔, 기본 끔), `active_models`(쓰는 모델의 model_actual), `blind_versions`(블라인드 비교할 두 `prompt_version` — 평가 설계 §2.4), `daily_usd_limit`, `missed_weights`(⑨ 점수 값 중 바꾼 것만 — 기본값과 값마다 이유는 `backend/missed.py` `WEIGHTS`·`REASONS`)
 **기준일 TODAY** (원본은 여기): `config` `today` 고정, 앱은 `shared/clinic.py`로 읽는다. 앱에서 바꾸는 기능은 두지 않는다 — 데이터가 그날 개원 전 스냅샷이라 앱에서만 옮기면 예약 상태·기록·청구 구간이 어긋난다. 바꾸려면 config를 고치고 재생성
-**동시 쓰기**: 앱 연결은 WAL + `busy_timeout`(`backend/db.py`) — 챗 SSE가 쓰는 동안 다른 쓰기가 막히지 않게. 그래서 `app.sqlite`를 복사하는 곳(`save-demo`, `make e2e` — `frontend/playwright.config.ts`)은 `-wal` 파일까지 함께 복사한다(또는 체크포인트 뒤 복사)
+**동시 쓰기**: 앱 연결은 WAL + `busy_timeout`(`backend/db.py`) — 챗 SSE가 쓰는 동안 다른 쓰기가 막히지 않게. 그래서 `app.sqlite`를 복사하는 곳(`make e2e` — `frontend/playwright.config.ts`)은 `-wal` 파일까지 함께 복사한다(또는 체크포인트 뒤 복사)
 **`ax_jobs`**: 30초 넘는 작업의 상태·진행률 — 칸은 `shared/app_schema.sql`, 종류는 준비표 AI 제안 갱신(`kind` `prep`)·⑤ AI 점검(`claim_check` — 2a·2b·⑤-3 차트 문장)·야간 실행(`nightly`, §3b — 단계별 `detail`). 같은 작업이 `running`이면 새로 만들지 않고, `backend/api.py` `JOB_STALE`(야간 실행은 `backend/nightly.py` `NIGHTLY_STALE`)보다 오래 `running`인 행은 죽은 것으로 본다. 화면이 시작한 작업은 프론트가 폴링
 
 **판정 큐 "다음 건"**: 대상 = `ax_judge_state` pending/skipped인 판정 풀 밖 통화·새로 추가한 통화 중 엇갈림 또는 무작위 표본이고 활성 버전 분류 `ok`. 순서 = 건너뛴 건 뒤로 → 새로 추가한 통화 먼저 → 핵심 엇갈림 → 나머지 엇갈림 → 표본. 표본은 엇갈림 없는 대상 중 `call_uid` 해시로(비율 `backend/judge_queue.py` `SAMPLE_SHARE`). 엇갈림을 계산하거나 새 통화를 분류하면 큐를 채우고, 활성 쌍의 엇갈림을 다시 계산하면 대상이 아니게 된 pending 건을 지운다(`backend/judge_queue.py` `prune` — skipped·done·사람 판정은 그대로). 저장 뒤 두 모델 라벨이 보인다
-**dev 판정 풀**: `in_eval_pool`이고 `eval_sort_order ≤ ⌈config eval_pool_size ÷ 2⌉`(순번 앞 절반이 dev — [[치과 AX - 평가 설계]] §2.1). 앱 화면의 판정 풀 수치와 LLM 쌍 비교는 이것만 쓴다(최종 비교의 예외는 [[치과 AX - 평가 설계]] §2.4)
+**dev 판정 풀**: `in_eval_pool`이고 `eval_sort_order ≤ ⌈config eval_pool_size ÷ 2⌉`(순번 앞 절반이 dev — [[치과 AX - 평가 설계]] §2.1). 앱 화면의 판정 풀 수치와 LLM 쌍 비교는 이것만 쓴다(test 블라인드 통화는 [[치과 AX - 평가 설계]] §2.4)
 **블라인드 큐**: [[치과 AX - 평가 설계]] §2.4.
 
 ## 7. 기술 선택
@@ -162,17 +159,17 @@ eval.py가 읽는 칸(아래 분류·판정기 판정·투표, §2 LLM 로그)�
 |---|---|
 | 스택 | **Next.js + TypeScript**(Tailwind CSS + shadcn/ui) / **FastAPI** / **SQLite**(FTS5 + **sqlite-vec** 벡터) |
 | DB | SQLite 2파일 — `source.sqlite`(생성기 출력, 읽기 전용으로 ATTACH) + `app.sqlite`(앱 테이블, 색인 `ax_chunks`·FTS5·벡터). DDL 원본도 `shared/`에서 두 파일로 나눈다. 벡터 접근은 `VectorStore` 인터페이스 뒤, 두 번째 구현 안 함 |
-| 벡터 저장소 결정 근거 | **규모**: 청크 수만 건(실측은 [[치과 AX - AI 실험 기록]] §1·§3)이면 전수 계산도 빨라서 근사 인덱스(ANN)가 필요 없다. **한 파일**: `ax_chunks`·FTS5·벡터가 `app.sqlite` 하나라 하이브리드 검색·메타데이터 필터가 SQL 조인 하나이고 두 저장소 동기화가 없다. **fixture**: `make fixture`·`save-demo`가 두 sqlite 파일만 복사. Chroma는 이 규모에서 얻는 것(ANN·서버 모드) 없이 저장소만 늘린다 |
+| 벡터 저장소 결정 근거 | **규모**: 청크 수만 건(실측은 [[치과 AX - AI 실험 기록]] §1·§3)이면 전수 계산도 빨라서 근사 인덱스(ANN)가 필요 없다. **한 파일**: `ax_chunks`·FTS5·벡터가 `app.sqlite` 하나라 하이브리드 검색·메타데이터 필터가 SQL 조인 하나이고 두 저장소 동기화가 없다. Chroma는 이 규모에서 얻는 것(ANN·서버 모드) 없이 저장소만 늘린다 |
 | Chroma로 옮길 때 | 조건: 청크가 수십만 이상으로 늘어 전수 계산이 느려질 때. 벡터는 `VectorStore`(`upsert(ids, vectors)`·`query(vector, where, k)`) 뒤에만 있어 청킹·임베딩·`ax_chunks`·FTS5·리랭커는 그대로 — 구현 하나 추가 + 필터용 메타데이터 복사·다중 조건 필터는 Chroma `where`(`$and`)로 번역("SQL 조인 하나" 이점은 사라짐) + `make index` 재실행(임베딩은 다시 계산하거나 `ax_chunk_vectors`에서 복사) |
 | FTS | SQLite FTS5 — 토크나이저·질의 방식은 §3 |
 | 리랭커·임베딩 | Voyage — 모델은 `backend/rag_search.py` `DEFAULT_EMBEDDING`·`DEFAULT_RERANKER`, `haiku`는 비교용 조건(`backend/eval_hooks.py`). 근거는 [[치과 AX - AI 실험 기록]]. 리랭커가 실패하면 합친 순서로 답하고 로그를 남긴다(평가는 실패 횟수를 알린다). 벡터가 없는 청크가 있으면 검색기를 만들지 않는다(`MissingVectors`) |
-| 모델 (확정) | 프로바이더 **Anthropic**·**Upstage**·**OpenAI**·로컬 **MLX**(LLM). ① 분류기 라벨·요약·할 일 경량 `claude-haiku-5-5` → 최종 vN-final `claude-sonnet-5-5`, 판정기(모델 B) 파인튜닝한 Qwen3.5-2B 로컬(`judge v3`, 분류기와 다른 계열 — 옛 v1·v2는 `solar-mini4`, 별칭은 `config/llm.yaml`, 근거는 `docs/superpowers/specs/2026-11-09-qwen-judge-design.md`), 쌍 비교 판정기는 `config/llm.yaml` `blind_judge`, 골드 점검 중재는 `gold_audit`(평가 설계 §2.3 — `evaluation/`에서만), 처리 정답 라벨은 `action_label`(평가 설계 §5 — `evaluation/`에서만), 개선 에이전트는 `improve`(평가 설계 §2.7 — `evaluation/`에서만), 그 밖의 에이전트·③ 챗·④ 제안·⑤-4 초안·⑦ 브리핑·⑨ 문자·종이 차트 이관 정리(`chart_ocr`) `claude-sonnet-5-5`, 생성기(통화 녹취록·문서·차트 서술) `claude-sonnet-5-5`, 어려운 통화 녹취 `gen_hard`(OpenAI — 녹취·분류·라벨이 서로 다른 계열이 되게), 어려운 통화 정답 라벨 `hard_label`(평가 설계 §2.1 — `evaluation/`에서만) |
+| 모델 (확정) | 프로바이더 **Anthropic**·**Upstage**·**OpenAI**·로컬 **MLX**(LLM). ① 분류기 라벨·요약·할 일 경량 `claude-haiku-5-5`(최종 구성도 같다 — 상위 모델로 바꾼 구성은 돌리지 않았다), 판정기(모델 B) 파인튜닝한 Qwen3.5-2B 로컬(`judge v3`, 분류기와 다른 계열 — 옛 v1·v2는 `solar-mini4`, 별칭은 `config/llm.yaml`, 근거는 `docs/superpowers/specs/2026-11-09-qwen-judge-design.md`), 쌍 비교 판정기는 `config/llm.yaml` `blind_judge`, 골드 점검 중재는 `gold_audit`(평가 설계 §2.3 — `evaluation/`에서만), 처리 정답 라벨은 `action_label`(평가 설계 §5 — `evaluation/`에서만), 개선 에이전트는 `improve`(평가 설계 §2.7 — `evaluation/`에서만), 그 밖의 에이전트·③ 챗·④ 제안·⑤-4 초안·⑦ 브리핑·⑨ 문자·종이 차트 이관 정리(`chart_ocr`) `claude-sonnet-5-5`, 생성기(통화 녹취록·문서·차트 서술) `claude-sonnet-5-5`, 어려운 통화 녹취 `gen_hard`(OpenAI — 녹취·분류·라벨이 서로 다른 계열이 되게), 어려운 통화 정답 라벨 `hard_label`(평가 설계 §2.1 — `evaluation/`에서만) |
 | LLM | 게이트웨이 모듈 1개 `shared/llm.py` — §7.1 |
 | 프롬프트 | `prompts/` — §7.2 |
-| 테스트 fixture | **`make fixture`**: fake 게이트웨이로 생성한 데이터로 판정 풀 전체와 판정 풀 밖 일부 통화를 가짜 프롬프트 버전 v1·v2 두 벌로 분류하고 판정기 판정까지 적재(판정 큐에 엇갈림·표본이 생기고 블라인드 큐가 돌게) + 해시 기반 결정적 fake 임베딩으로 벡터 테이블까지 → `tests/fixtures/` 커밋. 테스트는 복사본 사용. CI 키 없이 판정 큐·검색이 동작 |
+| 테스트 데이터 | 테스트가 같은 생성을 가짜 게이트웨이로 임시 폴더에 돌린다(`make test`). CI는 키 없이 돈다 |
 | 사람 데이터 보존 | 재생성해도 `app.sqlite`는 덮어쓰지 않는다 — 테이블별 처리는 §7.3 |
 | 시간 | DB naive KST, API `+09:00`. `ax_*` 활동은 실제 시계. 기준일은 §6 |
-| 실행 | `make dev`(API + 화면) · `make index / fixture / save-demo / reset-demo / set KEY=… VALUE=…`(설정 변경, 허용 키는 [[치과 AX - 기능 정의]] §7) |
+| 실행 | `make dev`(API + 화면) · `make index`(검색 색인, §3) |
 
 ### 7.1 LLM (원본은 여기)
 
@@ -184,7 +181,7 @@ eval.py가 읽는 칸(아래 분류·판정기 판정·투표, §2 LLM 로그)�
 - **게이트웨이 밖**: 종이 차트 이관의 업스테이지 Document OCR(`backend/chart_ocr.py` `ocr`)은 LLM이 아닌 문서 인식 API라 직접 부른다 — 호출 기록·하루 상한 밖. 그 결과를 항목으로 정리하는 호출(별칭 `chart_ocr`)은 게이트웨이를 지난다
 - **기록**: 호출 1건 = 기록 1행 — 생성기와 골드가 든 `evaluation/` 호출(평가 설계 §2.3·§2.7)은 jsonl, 앱은 `ax_llm_calls`
 - **Batch**(생성기 API 채우기·① 일괄 분류): Anthropic·OpenAI 모델(Upstage·로컬 MLX는 일반 호출). OpenAI는 요청 JSONL을 올려 `/v1/chat/completions` 배치로 내고 결과·오류 파일을 읽는다. 배치 상태·결과를 볼 프로바이더는 배치 id가 아니라 별칭으로 고른다. 별칭의 첫 모델만 쓰고 서버 측 거절 폴백을 쓰지 않으며(Batch에서 거부) Batch 단가(`config/llm.yaml` 단가 × `shared/llm.py` `BATCH_PRICE_SHARE`)로 비용을 센다 — 거절 건은 생성기 들여오기에서 실패로 남아 다음 시도로 다시 나온다
-- **`FakeGateway`**: 같은 인터페이스로 입력 해시에서 결정적 응답(스키마가 있으면 스키마에 맞는 JSON) — 테스트·CI·fixture용
+- **`FakeGateway`**: 같은 인터페이스로 입력 해시에서 결정적 응답(스키마가 있으면 스키마에 맞는 JSON) — 테스트·CI용
 - **도구 호출**: `complete(tools=…)`는 `tool_use` 종료도 성공으로 받아 호출과 블록을 돌려준다. 도구를 주지 않은 호출의 `tool_use`는 실패다. 루프는 §3b
 
 ### 7.2 프롬프트
@@ -202,7 +199,7 @@ eval.py가 읽는 칸(아래 분류·판정기 판정·투표, §2 LLM 로그)�
 
 재생성해도 `app.sqlite`는 덮어쓰지 않는다. 다만 앱 테이블이 가리키는 생성 데이터의 키(`call_uid`·환자·예약·`fin_` id)가 다른 실체를 가리킬 수 있어 테이블마다 처리를 정한다.
 - **다시 만듦**: 색인(`ax_chunks`·FTS·벡터)·분류·판정기 판정·LLM 쌍 비교·엇갈림·준비표·⑥ 리포트(`ax_reports`)·⑤ AI 점검(`ax_claim_checks`·`ax_claim_omissions`·`ax_claim_evidence`)·에이전트 실행 기록·되돌리지 않은 자동 처리·환자 묶음·발송함·`ax_jobs`
-- **해시로 다시 붙임**: 판정(메모 포함)·투표 — `hash(transcript)`로만(`export-human/import-human`), 미스 시 버리고 "복원 실패 N건" 리포트. 투표는 `(hash, left_model, left_version, right_model, right_version, choice)`. 판정 상태는 판정 유무에서 파생한다
+- **해시로 다시 붙임**: 판정(메모 포함)·투표 — `hash(transcript)`로만, 미스 시 버리고 "복원 실패 N건" 리포트. 투표는 `(hash, left_model, left_version, right_model, right_version, choice)`. 판정 상태는 판정 유무에서 파생한다
 - **자연키로 보존**: 되돌린 자동 처리 — 아래 키로 다시 붙이고, 못 붙이면 리포트한다. 되돌린 건은 같은 키로 다시 자동 처리하지 않는다
 
   | 작업 | 자연키 |
