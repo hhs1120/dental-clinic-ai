@@ -1,6 +1,5 @@
 # PR·main 푸시마다 코드 컨벤션 검사(파이썬·프론트), 테스트, 프론트 빌드 (CLAUDE.md '명령') — 셋은 서로 기다리지 않게
 # 따로 돈다. 테스트는 가짜 LLM 게이트웨이와 커밋된 LLM 캐시로 돌아 API 키가 필요 없다.
-# fixture·Playwright까지 도는 make ci는 fixture가 생긴 뒤(기능 정의 §6)
 name: CI
 
 on:

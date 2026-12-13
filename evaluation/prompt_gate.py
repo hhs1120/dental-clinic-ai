@@ -1,6 +1,6 @@
 """① 분류 프롬프트 관문 — 기준·후보 버전을 silver 검증 구간에서 각각 GATE_RUNS번 분류하고 통화·항목마다 다수결로
 같은 통화 짝 비교(McNemar)를 해 합격/불합격을 낸다. 같은 프롬프트도 돌릴 때마다 답이 흔들리므로 한 번씩 비교하지 않는다.
-원본: 평가 설계 §2.5(급함은 urgent 여부)·§2.7, 설계 docs/superpowers/specs/2026-11-09-prompt-gate-design.md."""
+원본: 평가 설계 §2.5(급함은 urgent 여부)·§2.7, 설계 `docs/superpowers/specs/2026-11-09-prompt-gate-design.md`."""
 
 import argparse
 import hashlib

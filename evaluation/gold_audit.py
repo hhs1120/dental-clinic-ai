@@ -1,5 +1,5 @@
 """골드 점검 — 판정기와 골드가 다른 통화를 중재 판정기(LLM)가 가리고 사람이 표본으로 확인한다.
-원본은 평가 설계 §2.3 "골드 점검", 이 모듈이 정한 세부는 docs/superpowers/specs/2026-11-06-gold-audit-design.md.
+원본은 평가 설계 §2.3 "골드 점검", 이 모듈이 정한 세부는 `docs/superpowers/specs/2026-11-06-gold-audit-design.md`.
 골드를 보므로 evaluation/에서만 돌고, 기록·호출 로그도 evaluation/에 쓴다(app.sqlite에 쓰지 않는다 — CLAUDE.md 절대 규칙).
 """
 
